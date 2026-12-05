@@ -32,6 +32,10 @@ let jobRefresh = 0;
 let auditRefresh = 0;
 let renderedJobs = "";
 let pendingSubmission = null;
+let monitorFeed;
+let monitorReconnect;
+let monitorRevision = 0;
+let latestIncident = 0;
 const monthlyStatuses = {
   anomaly: "Аномалия", normal: "В пределах порога", insufficient_history: "Мало данных",
   missing_target: "Нет отчёта за выбранный месяц", missing_previous: "Нет отчёта за предыдущий месяц",
@@ -71,6 +75,7 @@ function controlState() {
   for (const id of ["show-tables", "remove-connection", "analyze"]) el(id).disabled = busy || !selected;
   el("compare-history").disabled = busy || !activeMart || !historyForm.elements.day_column.value;
   el("track-mart").disabled = busy || !activeMart;
+  el("pause-mart").disabled = busy || !activeMart;
   analysis.elements.use_model.disabled = busy || !selected;
   el("compare-monthly").disabled = busy || !activeMart || !monthlyForm.elements.metric.value;
   el("compare-cohort").disabled = el("compare-monthly").disabled;
@@ -109,10 +114,18 @@ function showAccount(username) {
   el("signed-in").hidden = !username;
   el("account").hidden = !username;
   el("jobs-link").hidden = !username;
+  el("incidents-link").hidden = !username;
   el("investigations-link").hidden = !username;
   el("agent-link").hidden = !username;
   el("account-name").textContent = username || "";
   if (!username) {
+    monitorRevision += 1;
+    clearTimeout(monitorReconnect);
+    monitorFeed?.close();
+    el("monitor-incidents-rows").replaceChildren();
+    el("monitor-incidents-table").hidden = true;
+    el("monitor-live-note").textContent = "";
+    el("incident-toast").hidden = true;
     connections = [];
     analysis.elements.use_model.checked = false;
     investigations.reset();
@@ -140,6 +153,65 @@ function showAccount(username) {
   } else {
     void refreshJobs();
     void refreshExcelLog();
+    void startIncidentFeed();
+  }
+}
+
+function addIncident(event, live) {
+  latestIncident = Math.max(latestIncident, event.id);
+  const rows = el("monitor-incidents-rows");
+  const status = event.status === "opened" ? "Открыт" : "Устранён";
+  const row = rows.insertRow(0);
+  for (const cell of [event.table_name, event.label, status, new Date(event.observed_at).toLocaleString("ru")]) {
+    row.insertCell().textContent = cell;
+  }
+  row.cells[2].className = event.status === "opened" ? "attention" : "positive";
+  if (rows.rows.length > 50) rows.deleteRow(-1);
+  el("monitor-incidents-table").hidden = false;
+  if (live) {
+    el("monitor-live-note").textContent = `${status} · ${event.table_name} · ${event.label}`;
+    const toast = el("incident-toast");
+    toast.dataset.status = event.status;
+    toast.hidden = false;
+    el("incident-toast-text").textContent = el("monitor-live-note").textContent;
+    if (activeMart?.id === event.connection_id && !el("demo-stage-panel").hidden) {
+      el("demo-stage-note").textContent = event.status === "opened"
+        ? "Инцидент получен. Опубликуй исправленную книгу." : "Мониторинг подтвердил исправление.";
+    }
+  }
+}
+
+el("dismiss-incident").addEventListener("click", () => { el("incident-toast").hidden = true; });
+el("incident-toast-text").addEventListener("click", () => { el("incident-toast").hidden = true; });
+
+async function startIncidentFeed() {
+  const revision = ++monitorRevision;
+  monitorFeed?.close();
+  clearTimeout(monitorReconnect);
+  try {
+    const history = await api("monitor/incidents");
+    if (revision !== monitorRevision) return;
+    el("monitor-incidents-rows").replaceChildren();
+    el("monitor-incidents-table").hidden = true;
+    latestIncident = 0;
+    for (const event of history) addIncident(event, false);
+    monitorFeed = new EventSource("/api/monitor/events?after=" + latestIncident);
+    monitorFeed.onopen = () => { el("monitor-feed-status").textContent = "Лента подключена"; };
+    monitorFeed.addEventListener("incident", (message) => {
+      const event = JSON.parse(message.data);
+      if (event.id > latestIncident) addIncident(event, true);
+    });
+    monitorFeed.onerror = () => {
+      if (revision !== monitorRevision) return;
+      el("monitor-feed-status").textContent = "Восстанавливаю соединение";
+      if (monitorFeed.readyState === EventSource.CLOSED) {
+        monitorReconnect = setTimeout(startIncidentFeed, 2000);
+      }
+    };
+  } catch {
+    if (revision !== monitorRevision) return;
+    el("monitor-feed-status").textContent = "Не удалось открыть ленту. Повторяю подключение.";
+    monitorReconnect = setTimeout(startIncidentFeed, 2000);
   }
 }
 
@@ -268,9 +340,15 @@ function renderTemporal(temporal) {
   el("temporal-table").hidden = !temporal?.columns.length;
 }
 
-function renderMartMonitor(monitoring) {
+function renderMartMonitor(monitoring, demo) {
   const button = el("track-mart");
-  button.textContent = monitoring ? "Повторить наблюдение" : "Подключить мониторинг";
+  button.textContent = monitoring?.interval_seconds ? "Сохранить интервал" : "Подключить мониторинг";
+  el("pause-mart").hidden = !monitoring?.interval_seconds;
+  el("monitor-schedule").elements.interval_seconds.value = monitoring?.interval_seconds ?? (demo ? 5 : 30);
+  el("demo-stage-panel").hidden = !(demo && monitoring?.schedule_status === "scheduled");
+  if (!el("demo-stage-panel").hidden) {
+    el("demo-stage-note").textContent = "Мониторинг запущен. Воспроизведи сбой и дождись инцидента.";
+  }
   if (!monitoring) {
     el("mart-monitor-note").textContent = "Сохраняет схему и полный объём строк при чтении витрины.";
     return;
@@ -280,7 +358,10 @@ function renderMartMonitor(monitoring) {
   const signals = monitoring.last_change?.codes.map((code) => changes[code]).join(", ");
   const lastChange = signals ? ` Последнее изменение · ${new Date(monitoring.last_change.at).toLocaleString("ru")} · ${signals}.` : "";
   const count = monitoring.row_count == null ? "Полный объём за пределами выборки." : `Строк ${number.format(monitoring.row_count)}.`;
-  el("mart-monitor-note").textContent = `Наблюдений ${monitoring.observations}. ${count}` + lastChange;
+  const schedule = monitoring.schedule_status === "needs_secret"
+    ? ` Для фоновых проверок задай ${monitoring.credential_env} в окружении сервера.`
+    : monitoring.interval_seconds ? ` Проверка каждые ${monitoring.interval_seconds} с.` : " Проверка по запросу.";
+  el("mart-monitor-note").textContent = `Наблюдений ${monitoring.observations}. ${count}` + schedule + lastChange;
 }
 
 function renderAccounting(accounting) {
@@ -841,7 +922,7 @@ function renderReport(report) {
   };
   el("classification").textContent = [review[report.product.reason], basis].filter(Boolean).join(" ");
   renderTemporal(report.temporal);
-  renderMartMonitor(report.monitoring);
+  renderMartMonitor(report.monitoring, report.monitor_demo);
   renderAccounting(report.accounting);
   renderRoleResolution(report.role_resolution);
   el("profiles").replaceChildren();
@@ -1139,17 +1220,55 @@ analysis.addEventListener("submit", (event) => {
 });
 
 historyForm.elements.day_column.addEventListener("change", controlState);
-el("track-mart").addEventListener("click", () => {
+el("monitor-schedule").addEventListener("submit", (event) => {
+  event.preventDefault();
   if (!activeMart || busy) return;
+  const interval = Number(event.currentTarget.elements.interval_seconds.value);
   perform(async () => {
     const report = await api("profile", {
       ...activeMart, monitor: true, password: sourcePassword.value, limit: Number(analysis.elements.limit.value),
-      use_model: analysis.elements.use_model.checked,
+      use_model: analysis.elements.use_model.checked, interval_seconds: interval,
     });
     renderReport(report);
     message("Наблюдение записано.");
   }, "Обновляю общий мониторинг…");
 });
+el("pause-mart").addEventListener("click", () => {
+  if (!activeMart) return;
+  perform(async () => {
+    await api("monitor/pause", activeMart);
+    el("track-mart").textContent = "Подключить мониторинг";
+    el("pause-mart").hidden = true;
+    el("demo-stage-panel").hidden = true;
+    el("mart-monitor-note").textContent = "Плановые проверки приостановлены. Инциденты остались в истории.";
+  });
+});
+el("monitor-demo-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const scenario = event.currentTarget.elements.scenario.value;
+  perform(async () => {
+    const fixture = await api("monitor-demo", { scenario });
+    await refreshConnections(fixture.id);
+    tableName.value = fixture.table;
+    const selected = { id: fixture.id, table: fixture.table };
+    const report = await api("profile", selected);
+    activeMart = selected;
+    renderReport(report);
+    el("mart-monitor").scrollIntoView({ block: "start" });
+    message("Учебная книга готова. Укажи интервал и подключи мониторинг.");
+  }, "Загружаю учебную книгу…");
+});
+for (const [button, stage] of [["demo-break", "fault"], ["demo-recover", "recover"]]) {
+  el(button).addEventListener("click", () => {
+    if (!activeMart) return;
+    perform(async () => {
+      await api("monitor-demo/stage", { id: activeMart.id, stage });
+      el("demo-stage-note").textContent = stage === "fault"
+        ? "Сбой внесён. Следующая плановая проверка откроет инцидент." : "Исправление опубликовано. Ждём повторную проверку.";
+      message("");
+    });
+  });
+}
 historyForm.addEventListener("submit", (event) => {
   event.preventDefault();
   if (!activeMart) return;

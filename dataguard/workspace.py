@@ -16,8 +16,8 @@ from datetime import date, datetime, timezone
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import BoundedSemaphore
-from urllib.parse import unquote, urlsplit
+from threading import BoundedSemaphore, Event
+from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import UUID, uuid4
 
 from .analysis_jobs import AnalysisJobError, AnalysisJobs
@@ -27,6 +27,10 @@ from .excel_source import EXCEL_IMPORT_VERSION, EXCEL_MIME, MAX_UPLOAD_BYTES, im
 from .investigations import (
     MAX_LINEAGE_BYTES, InvestigationStore, canonical, demo_incident, evidence_for, investigation_answer, utc_stamp,
 )
+from .monitoring import (
+    LABELS, MAX_INTERVAL, MIN_INTERVAL, MonitorWorker, credential_key, observation_conditions, transition,
+)
+from .monitor_demo import SCENARIOS, demo_workbook, publish_demo
 from .parquet_reports import PARQUET_MIME, report_folder, saved_parquet, write_cohort_parquet
 from .reconciliation import reconcile
 from .relational import SourceInputError
@@ -185,6 +189,28 @@ class State:
                     snapshot TEXT NOT NULL,
                     PRIMARY KEY (connection_id, table_name)
                 );
+                CREATE TABLE IF NOT EXISTS mart_watch_settings (
+                    connection_id INTEGER NOT NULL,
+                    table_name TEXT NOT NULL,
+                    interval_seconds INTEGER NOT NULL,
+                    next_at REAL NOT NULL,
+                    sample_limit INTEGER NOT NULL,
+                    requires_secret INTEGER NOT NULL,
+                    PRIMARY KEY (connection_id, table_name),
+                    FOREIGN KEY (connection_id, table_name)
+                        REFERENCES mart_monitors(connection_id, table_name) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS monitor_due ON mart_watch_settings(next_at);
+                CREATE TABLE IF NOT EXISTS monitor_incidents (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    connection_id INTEGER NOT NULL,
+                    table_name TEXT NOT NULL,
+                    observed_at TEXT NOT NULL,
+                    code TEXT NOT NULL,
+                    status TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS monitor_incidents_owner ON monitor_incidents(user_id, id);
                 CREATE TABLE IF NOT EXISTS workspace_audit (
                     id INTEGER PRIMARY KEY,
                     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -218,15 +244,18 @@ class State:
             db.execute("PRAGMA foreign_keys=ON")
             yield db
 
-    def observe_mart(self, owner, connection_id, table, report, *, register):
+    def observe_mart(self, owner, connection_id, table, report, *, register,
+                     interval=None, limit=300, requires_secret=False, scheduled_source=None):
         with self.transaction() as db:
             db.execute("BEGIN IMMEDIATE")
             previous = db.execute("""
-                SELECT m.observations, m.observed_at, m.snapshot FROM mart_monitors m
+                SELECT m.observations, m.observed_at, m.snapshot, c.profile FROM mart_monitors m
                 JOIN connections c ON c.id = m.connection_id
                 WHERE c.user_id = ? AND m.connection_id = ? AND m.table_name = ?
             """, (owner, connection_id, table)).fetchone()
             if previous is None and not register:
+                return None
+            if scheduled_source is not None and (previous is None or previous[3] != scheduled_source):
                 return None
             accounting = report.get("accounting")
             full_accounting = accounting is not None and accounting["complete"]
@@ -236,13 +265,18 @@ class State:
                 "schema": sorted([field["name"], field["type"]] for field in report["columns"])
                 if not report["columns_limited"] else None,
                 "row_count": row_count,
+                "sample_has_rows": sample["rows"] > 0,
                 "accounting_findings": {item["id"]: item["violations"] for item in report["checks"]}
-                if full_accounting else None,
+                if full_accounting and accounting["rows"] else None,
             }
             changes = []
             last_change = None
+            before = {}
             if previous is not None:
                 before = json.loads(previous[2])
+                for key in ("baseline_schema", "has_had_rows", "active_issues"):
+                    if key in before:
+                        snapshot[key] = before[key]
                 last_change = before.get("last_change")
                 for key in ("schema", "row_count", "accounting_findings"):
                     if before.get(key) is not None and snapshot[key] is not None and before[key] != snapshot[key]:
@@ -261,11 +295,69 @@ class State:
             """, (table, observations, observed, json.dumps(snapshot, ensure_ascii=False), connection_id, owner))
             if not updated.rowcount:
                 raise RequestError(404, "Подключение не найдено.")
+            if interval is not None:
+                db.execute("""
+                    INSERT INTO mart_watch_settings
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(connection_id, table_name) DO UPDATE SET interval_seconds=excluded.interval_seconds,
+                        next_at=excluded.next_at, sample_limit=excluded.sample_limit, requires_secret=excluded.requires_secret
+                """, (connection_id, table, interval, time.time() + interval, limit, int(requires_secret)))
+            schedule = db.execute("""
+                SELECT s.interval_seconds, s.requires_secret, c.profile
+                FROM mart_watch_settings s JOIN connections c ON c.id = s.connection_id
+                WHERE s.connection_id = ? AND s.table_name = ?
+            """, (connection_id, table)).fetchone()
+            secret_key = None
+            if schedule:
+                if schedule[1]:
+                    secret_key = credential_key(connection_id, owner, schedule[2])
+                conditions = observation_conditions(snapshot, before)
+                snapshot["active_issues"] = transition(db, owner, connection_id, table, observed, before, conditions)
+                db.execute("UPDATE mart_monitors SET snapshot = ? WHERE connection_id = ? AND table_name = ?",
+                           (json.dumps(snapshot, ensure_ascii=False), connection_id, table))
             return {
                 "observations": observations, "observed_at": observed,
                 "previous_at": previous[1] if previous is not None else None, "changes": changes,
                 "row_count": snapshot["row_count"], "last_change": last_change,
+                "interval_seconds": schedule[0] if schedule else None,
+                "schedule_status": ("needs_secret" if secret_key and not os.environ.get(secret_key) else "scheduled")
+                if schedule else "manual",
+                "credential_env": secret_key,
             }
+
+    def monitor_failed(self, owner, connection_id, table, stored_profile):
+        with self.transaction() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT m.snapshot FROM mart_monitors m
+                JOIN connections c ON c.id = m.connection_id
+                JOIN mart_watch_settings s USING(connection_id, table_name)
+                WHERE m.connection_id = ? AND m.table_name = ? AND c.user_id = ? AND c.profile = ?
+            """, (connection_id, table, owner, stored_profile)).fetchone()
+            if row is not None:
+                before = json.loads(row[0])
+                observed = datetime.now(timezone.utc).isoformat()
+                before["active_issues"] = transition(db, owner, connection_id, table, observed, before,
+                                                     {"source_unavailable": True})
+                db.execute("UPDATE mart_monitors SET snapshot = ? WHERE connection_id = ? AND table_name = ?",
+                           (json.dumps(before, ensure_ascii=False), connection_id, table))
+
+    def monitor_incidents(self, owner, after=None):
+        with self.transaction() as db:
+            db.row_factory = sqlite3.Row
+            rows = db.execute("""
+                SELECT id, connection_id, table_name, observed_at, code, status
+                FROM monitor_incidents WHERE user_id = ? AND (? IS NULL OR id > ?)
+                ORDER BY id """ + ("DESC" if after is None else "ASC") + " LIMIT 50",
+                (owner, after, after)).fetchall()
+            return [{**dict(row), "label": LABELS[row["code"]]} for row in (reversed(rows) if after is None else rows)]
+
+    def pause_monitor(self, owner, connection_id, table):
+        with self.transaction() as db:
+            db.execute("""
+                DELETE FROM mart_watch_settings WHERE connection_id = ? AND table_name = ?
+                AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND user_id = ?)
+            """, (connection_id, table, connection_id, owner))
 
     def authenticate(self, body, signup):
         username = text_field(body, "username", 32).casefold()
@@ -428,7 +520,7 @@ class State:
             return {**profile, "_sandbox_path": str(self.sandbox_file(owner, profile["_sandbox_key"]))}
         return profile
 
-    def import_excel(self, owner, filename, content):
+    def import_excel(self, owner, filename, content, *, demo_scenario=None):
         key = uuid4().hex
         path = self.sandbox_file(owner, key)
         try:
@@ -437,6 +529,8 @@ class State:
                        "label": filename, "sheets": sheets, "_sandbox_key": key,
                        "_excel_sha256": hashlib.sha256(content).hexdigest(),
                        "_excel_import_version": EXCEL_IMPORT_VERSION}
+            if demo_scenario is not None:
+                profile["_monitor_demo"] = demo_scenario
             with self.transaction() as db:
                 connection_id = db.execute(
                     "INSERT INTO connections (user_id, profile) VALUES (?, ?)", (owner, json.dumps(profile)),
@@ -531,6 +625,46 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             return None
         token = jar.get(SESSION_COOKIE)
         return token.value if token else None
+
+    def monitor_stream(self, query):
+        state = self.server.state
+        token = self.token()
+        user = state.user(token)
+        if not user:
+            raise RequestError(401, "Войди в рабочее пространство.")
+        values = parse_qs(query, max_num_fields=4)
+        cursor = self.headers.get("Last-Event-ID") or values.get("after", ["0"])[0]
+        if not re.fullmatch(r"[0-9]{1,18}", cursor):
+            raise RequestError(400, "Недопустимый номер события.")
+        if not self.server.stream_slots.acquire(blocking=False):
+            raise RequestError(503, "Достигнут лимит открытых трансляций.")
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            self.wfile.write(b"retry: 500\n: connected\n\n")
+            self.wfile.flush()
+            after = int(cursor)
+            expires = time.monotonic() + 18
+            heartbeat = time.monotonic() + 4
+            while time.monotonic() < expires and not self.server.monitor_stop.is_set():
+                if not state.user(token):
+                    return
+                for event in state.monitor_incidents(user[0], after):
+                    after = event["id"]
+                    self.wfile.write(f"id: {after}\nevent: incident\ndata: {canonical(event)}\n\n".encode())
+                    self.wfile.flush()
+                if time.monotonic() >= heartbeat:
+                    self.wfile.write(b": alive\n\n")
+                    self.wfile.flush()
+                    heartbeat = time.monotonic() + 4
+                self.server.monitor_stop.wait(0.35)
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            return
+        finally:
+            self.server.stream_slots.release()
 
     def accept_lineage(self):
         state = self.server.state
@@ -775,6 +909,35 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
         if not user:
             raise RequestError(401, "Войди в рабочее пространство.")
         owner = user[0]
+        if path == "/api/monitor/incidents" and body is None:
+            return self.json(200, state.monitor_incidents(owner))
+        if path == "/api/monitor/pause" and body is not None:
+            profile = state.connection(owner, body.get("id"))
+            state.pause_monitor(owner, profile["id"], text_field(body, "table", 256, strip=False))
+            return self.json(200, {"paused": True})
+        if path == "/api/monitor-demo" and body is not None:
+            scenario = text_field(body, "scenario", 32)
+            if scenario not in SCENARIOS:
+                raise RequestError(404, "Сценарий не найден.")
+            label, table = SCENARIOS[scenario]
+            source = state.import_excel(owner, label + ".xlsx", demo_workbook(scenario), demo_scenario=scenario)
+            return self.json(201, {"id": source["id"], "table": table, "label": label})
+        if path == "/api/monitor-demo/stage" and body is not None:
+            profile = state.connection(owner, body.get("id"))
+            scenario = profile.get("_monitor_demo")
+            if scenario not in SCENARIOS:
+                raise RequestError(404, "Учебное подключение не найдено.")
+            stage = text_field(body, "stage", 10)
+            if stage not in {"fault", "recover"}:
+                raise RequestError(400, "Выбери сбой или исправление.")
+            table = SCENARIOS[scenario][1]
+            with state.transaction() as db:
+                active = db.execute("SELECT 1 FROM mart_watch_settings WHERE connection_id=? AND table_name=?",
+                                    (profile["id"], table)).fetchone()
+            if active is None:
+                raise RequestError(409, "Сначала настрой интервал и подключи мониторинг.")
+            publish_demo(profile["_sandbox_path"], scenario, faulty=stage == "fault")
+            return self.json(200, {"stage": stage})
         if path == "/api/agent/search" and body is not None:
             if self.server.agent_memory is None:
                 raise RequestError(503, "Для памяти агента установи зависимости из deploy/requirements.txt.")
@@ -842,14 +1005,21 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             if path == "/api/profile":
                 register_monitor = body.get("monitor", False)
                 use_model = body.get("use_model", False)
+                interval = body.get("interval_seconds")
                 if type(register_monitor) is not bool or type(use_model) is not bool:
                     raise ValueError("Опции мониторинга и агента должны быть логическими значениями.")
+                if interval is not None and (not register_monitor or type(interval) is not int
+                                             or not MIN_INTERVAL <= interval <= MAX_INTERVAL):
+                    raise ValueError(f"Интервал мониторинга должен быть от {MIN_INTERVAL} до {MAX_INTERVAL} секунд.")
                 options = {}
                 if use_model:
                     model = os.environ.get("DATAGUARD_OLLAMA_MODEL")
                     options["role_advisor"] = lambda context, allowed: ask_column_roles(model, context, allowed)
-                report = profile_table(profile, password, table, body.get("limit", 300), **options)
-                report["monitoring"] = state.observe_mart(owner, profile["id"], table, report, register=register_monitor)
+                limit = body.get("limit", 300)
+                report = profile_table(profile, password, table, limit, **options)
+                report["monitoring"] = state.observe_mart(owner, profile["id"], table, report, register=register_monitor,
+                                                           interval=interval, limit=limit, requires_secret=bool(password))
+                report["monitor_demo"] = profile.get("_monitor_demo")
                 lineage = state.dbt_report(owner, profile, table)
                 if lineage is not None:
                     report["dbt_lineage"] = lineage
@@ -918,7 +1088,10 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             hosts = self.headers.get_all("Host", [])
             if [host.lower() for host in hosts] != [self.server.expected_host]:
                 raise RequestError(403, "Открой DataGuard по адресу рабочего пространства.")
-            path = urlsplit(self.path).path
+            url = urlsplit(self.path)
+            path = url.path
+            if not post and path == "/api/monitor/events":
+                return self.monitor_stream(url.query)
             if post and path == "/api/v1/lineage":
                 return self.accept_lineage()
             if post and self.headers.get_all("Origin") != [self.server.origin]:
@@ -964,9 +1137,12 @@ class WorkspaceServer(ThreadingHTTPServer):
     jobs = None
     agent_memory = None
     state_lock = None
+    monitor_worker = None
 
     def __init__(self, *args, **kwargs):
         self.request_slots = BoundedSemaphore(24)
+        self.stream_slots = BoundedSemaphore(8)
+        self.monitor_stop = Event()
         super().__init__(*args, **kwargs)
 
     def get_request(self):
@@ -997,8 +1173,12 @@ class WorkspaceServer(ThreadingHTTPServer):
             self.request_slots.release()
 
     def server_close(self):
+        self.monitor_stop.set()
         super().server_close()
         try:
+            if self.monitor_worker is not None:
+                self.monitor_worker.thread.join()
+                self.monitor_worker = None
             if self.jobs is not None:
                 self.jobs.close()
                 self.jobs = None
@@ -1068,6 +1248,7 @@ def create_server(port, state_path, *, public_origin=None, signup_code=None):
         server.lineage_token = f"Bearer {lineage_key}".encode() if lineage_key else None
         server.server_activate()
         server.state = State(path)
+        server.monitor_worker = MonitorWorker(server.state, server.monitor_stop)
         server.jobs = AnalysisJobs(server.state, lambda *args, **kwargs: analyze_job(*args, state=server.state, **kwargs),
                                    workers=2)
         try:

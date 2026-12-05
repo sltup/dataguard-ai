@@ -19,6 +19,7 @@
       <nav aria-label="Навигация">
         <a class="nav-link active" href="/" aria-current="page">Мои подключения</a>
         <a class="nav-link" id="jobs-link" href="#analysis-jobs" hidden>Фоновые расчёты</a>
+        <a class="nav-link" id="incidents-link" href="#live-incidents" hidden>Инциденты</a>
         <a class="nav-link" id="investigations-link" href="#investigations" hidden>Расследования</a>
         <a class="nav-link" id="agent-link" href="#workspace-agent" hidden>Мой агент</a>
         <a class="nav-link" href="/demo/">Демо моделей</a>
@@ -35,6 +36,10 @@
       </header>
       <div class="workspace">
         <div id="banner" role="status" aria-live="polite"></div>
+        <aside id="incident-toast" class="card incident-toast" hidden>
+          <a id="incident-toast-text" href="#live-incidents" role="status" aria-live="polite"></a>
+          <button type="button" class="secondary" id="dismiss-incident">Закрыть</button>
+        </aside>
 
         <section id="signed-out" class="card auth-card" hidden>
           <h1>Вход в DataGuard</h1>
@@ -57,6 +62,30 @@
               <p class="subtitle">Выбери витрину, чтобы посмотреть её профиль, признаки продукта и доступные проверки.</p>
             </div>
           </div>
+
+          <details class="card panel-demo">
+            <summary>Пройти сквозной сценарий</summary>
+            <form id="monitor-demo-form" class="workspace-form">
+              <label>Сценарий<select name="scenario">
+                <option value="cashflow">Пропавший платёж в отчёте ДДС</option>
+                <option value="journal">Повтор проводки при закрытии дня</option>
+              </select></label>
+              <button type="submit" class="primary">Открыть учебную книгу</button>
+            </form>
+          </details>
+
+          <section id="live-incidents" class="card table-panel" aria-labelledby="incidents-title">
+            <div class="panel-header">
+              <div><h2 id="incidents-title">Инциденты</h2><p id="monitor-feed-status">Подключаю ленту</p></div>
+            </div>
+            <p id="monitor-live-note" class="hint incident-message" role="status" aria-live="polite"></p>
+            <div id="monitor-incidents-table" class="table-wrap" hidden>
+              <table>
+                <thead><tr><th>Витрина</th><th>Сигнал</th><th>Статус</th><th>Когда</th></tr></thead>
+                <tbody id="monitor-incidents-rows"></tbody>
+              </table>
+            </div>
+          </section>
 
           <div class="connection-grid">
             <section class="card connection-panel">
@@ -377,7 +406,21 @@
             <article id="mart-monitor" class="card table-panel" aria-labelledby="mart-monitor-title">
               <div class="panel-header">
                 <div><h2 id="mart-monitor-title">Общий мониторинг</h2><p id="mart-monitor-note" role="status"></p></div>
-                <button class="secondary" type="button" id="track-mart">Подключить мониторинг</button>
+              </div>
+              <form id="monitor-schedule" class="workspace-form">
+                <label>Интервал, секунд<input name="interval_seconds" type="number" min="5" max="86400" value="30" required></label>
+                <div class="actions">
+                  <button class="secondary" type="submit" id="track-mart">Подключить мониторинг</button>
+                  <button class="secondary" type="button" id="pause-mart" hidden>Приостановить</button>
+                </div>
+              </form>
+              <div class="workspace-form" id="demo-stage-panel" hidden>
+                <p id="demo-stage-note" class="hint" role="status"></p>
+                <div class="actions">
+                  <button class="secondary" type="button" id="demo-break">Воспроизвести сбой</button>
+                  <button class="secondary" type="button" id="demo-recover">Исправить загрузку</button>
+                  <a class="secondary" href="#live-incidents">К ленте инцидентов</a>
+                </div>
               </div>
             </article>
             <article id="temporal-panel" class="card table-panel" aria-labelledby="temporal-title">

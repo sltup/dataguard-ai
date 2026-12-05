@@ -61,6 +61,20 @@
 .monthly-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 #analysis-jobs h2 { margin: 0; }
 #analysis-jobs { scroll-margin-top: 20px; }
+.panel-demo { margin-top: 16px; }
+.panel-demo summary { cursor: pointer; padding: 14px 18px; font-weight: 650; }
+#monitor-schedule { max-width: 290px; }
+.incident-message { margin: 0 18px 12px; }
+.incident-message:empty { display: none; }
+#monitor-incidents-rows td { white-space: normal; }
+.incident-toast {
+  position: fixed; z-index: 4; right: 16px; bottom: 16px;
+  width: min(390px, calc(100vw - 32px)); padding: 14px; display: grid; gap: 8px;
+  border-left: 4px solid var(--accent); box-shadow: 0 6px 24px #172a2430;
+}
+.incident-toast[data-status="opened"] { border-left-color: var(--attention); }
+.incident-toast a { line-height: 1.4; font-weight: 650; }
+.incident-toast button { justify-self: end; }
 #investigations { scroll-margin-top: 20px; }
 #investigations fieldset { display: grid; gap: 8px; margin: 0; min-width: 0; border: 1px solid var(--edge); border-radius: 8px; }
 #investigations summary { cursor: pointer; color: var(--muted); margin-block: 4px; }

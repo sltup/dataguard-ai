@@ -28,6 +28,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_column_roles.py
       - run: python -m unittest discover -s tests -p test_excel_source.py
       - run: python -m unittest discover -s tests -p test_workspace.py -k unknown_mart_can_be_monitored
+      - run: python -m unittest discover -s tests -p test_live_monitoring.py
       - run: python -m dataguard.investigations
       - run: python -m pip install scikit-learn==1.8.0
       - run: python -m unittest discover -s tests -p test_bank_ml.py
