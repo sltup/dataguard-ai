@@ -28,7 +28,7 @@ from .investigations import (
     MAX_LINEAGE_BYTES, InvestigationStore, canonical, demo_incident, evidence_for, investigation_answer, utc_stamp,
 )
 from .monitoring import (
-    LABELS, MAX_INTERVAL, MIN_INTERVAL, MonitorWorker, credential_key, observation_conditions, transition,
+    LABELS, MAX_INTERVAL, MIN_INTERVAL, MonitorWorker, credential_key, migrate_incidents, observation_conditions, transition,
 )
 from .monitor_demo import SCENARIOS, demo_workbook, publish_demo
 from .parquet_reports import PARQUET_MIME, report_folder, saved_parquet, write_cohort_parquet
@@ -236,6 +236,7 @@ class State:
                     PRIMARY KEY (connection_id, invocation_id)
                 );
             """)
+            migrate_incidents(db)
         self.investigations = InvestigationStore(self.transaction)
 
     @contextmanager
@@ -266,15 +267,19 @@ class State:
                 if not report["columns_limited"] else None,
                 "row_count": row_count,
                 "sample_has_rows": sample["rows"] > 0,
+                "sample_rows": sample["rows"],
                 "accounting_findings": {item["id"]: item["violations"] for item in report["checks"]}
                 if full_accounting and accounting["rows"] else None,
+                "accounting_checks": [
+                    {key: item[key] for key in ("id", "label", "evaluated", "violations")} for item in report["checks"]
+                ] if full_accounting else [],
             }
             changes = []
             last_change = None
             before = {}
             if previous is not None:
                 before = json.loads(previous[2])
-                for key in ("baseline_schema", "has_had_rows", "active_issues"):
+                for key in ("baseline_schema", "has_had_rows", "active_issues", "accounting_open_checks"):
                     if key in before:
                         snapshot[key] = before[key]
                 last_change = before.get("last_change")
@@ -312,7 +317,7 @@ class State:
                 if schedule[1]:
                     secret_key = credential_key(connection_id, owner, schedule[2])
                 conditions = observation_conditions(snapshot, before)
-                snapshot["active_issues"] = transition(db, owner, connection_id, table, observed, before, conditions)
+                snapshot["active_issues"] = transition(db, owner, connection_id, table, observed, before, conditions, snapshot)
                 db.execute("UPDATE mart_monitors SET snapshot = ? WHERE connection_id = ? AND table_name = ?",
                            (json.dumps(snapshot, ensure_ascii=False), connection_id, table))
             return {
@@ -338,7 +343,7 @@ class State:
                 before = json.loads(row[0])
                 observed = datetime.now(timezone.utc).isoformat()
                 before["active_issues"] = transition(db, owner, connection_id, table, observed, before,
-                                                     {"source_unavailable": True})
+                                                     {"source_unavailable": True}, before)
                 db.execute("UPDATE mart_monitors SET snapshot = ? WHERE connection_id = ? AND table_name = ?",
                            (json.dumps(before, ensure_ascii=False), connection_id, table))
 
@@ -346,11 +351,31 @@ class State:
         with self.transaction() as db:
             db.row_factory = sqlite3.Row
             rows = db.execute("""
-                SELECT id, connection_id, table_name, observed_at, code, status
+                SELECT id, incident_id, connection_id, table_name, observed_at, code, status
                 FROM monitor_incidents WHERE user_id = ? AND (? IS NULL OR id > ?)
                 ORDER BY id """ + ("DESC" if after is None else "ASC") + " LIMIT 50",
                 (owner, after, after)).fetchall()
             return [{**dict(row), "label": LABELS[row["code"]]} for row in (reversed(rows) if after is None else rows)]
+
+    def monitor_incident_details(self, owner, event):
+        with self.transaction() as db:
+            db.row_factory = sqlite3.Row
+            rows = db.execute("""
+                SELECT id, incident_id, connection_id, table_name, observed_at, code, status, evidence
+                FROM monitor_incidents
+                WHERE user_id = ? AND incident_id = (SELECT incident_id FROM monitor_incidents WHERE user_id = ? AND id = ?)
+                ORDER BY id
+            """, (owner, owner, event)).fetchall()
+        if not rows:
+            raise RequestError(404, "Инцидент не найден.")
+        latest = rows[-1]
+        return {
+            "id": latest["incident_id"], "connection_id": latest["connection_id"], "table_name": latest["table_name"],
+            "code": latest["code"], "label": LABELS[latest["code"]], "status": latest["status"],
+            "timeline": [{"id": row["id"], "observed_at": row["observed_at"], "status": row["status"],
+                          "evidence": json.loads(row["evidence"]) if row["evidence"] is not None else None}
+                         for row in rows],
+        }
 
     def pause_monitor(self, owner, connection_id, table):
         with self.transaction() as db:
@@ -910,7 +935,14 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             raise RequestError(401, "Войди в рабочее пространство.")
         owner = user[0]
         if path == "/api/monitor/incidents" and body is None:
-            return self.json(200, state.monitor_incidents(owner))
+            query = parse_qs(urlsplit(self.path).query, max_num_fields=4)
+            after = query.get("after", [None])[0]
+            if after is not None and not re.fullmatch(r"[0-9]{1,18}", after):
+                raise RequestError(400, "Недопустимый номер события.")
+            return self.json(200, state.monitor_incidents(owner, int(after) if after is not None else None))
+        incident = re.fullmatch(r"/api/monitor/incidents/([0-9]{1,18})", path)
+        if incident and body is None:
+            return self.json(200, state.monitor_incident_details(owner, int(incident[1])))
         if path == "/api/monitor/pause" and body is not None:
             profile = state.connection(owner, body.get("id"))
             state.pause_monitor(owner, profile["id"], text_field(body, "table", 256, strip=False))

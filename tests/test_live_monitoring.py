@@ -1,12 +1,13 @@
 import http.client
 import json
+import sqlite3
 import threading
 import unittest
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from dataguard.monitoring import observation_conditions
+from dataguard.monitoring import migrate_incidents, observation_conditions
 from dataguard.workspace import create_server
 
 
@@ -66,11 +67,31 @@ class LiveMonitoringTest(unittest.TestCase):
                 self.assertEqual(payload["status"], expected)
                 self.assertEqual(payload["code"], "accounting_findings")
                 if stage == "fault":
+                    incident_id = payload["incident_id"]
+                    self.assertEqual(incident_id, payload["id"])
+                    status, _, details = self.call(f"monitor/incidents/{incident_id}", cookie=self.owner)
+                    self.assertEqual(status, 200)
+                    self.assertEqual(details["status"], "opened")
+                    checks = details["timeline"][0]["evidence"]["checks"]
+                    self.assertEqual([(c["id"], c["evaluated"], c["violations"]) for c in checks],
+                                     [("cashflow_balance", 2, 1)])
+                    self.assertEqual(self.call(f"monitor/incidents/{incident_id}", cookie=self.other)[0], 404)
                     self.call("profile", {"id": fixture["id"], "table": fixture["table"]}, self.owner)
                     self.assertEqual(len(self.call("monitor/incidents", cookie=self.owner)[2]), 1)
+                else:
+                    self.assertEqual(payload["incident_id"], incident_id)
+                    status, _, details = self.call(f"monitor/incidents/{payload['id']}", cookie=self.owner)
+                    self.assertEqual(status, 200)
+                    self.assertEqual(details["id"], incident_id)
+                    self.assertEqual(details["status"], "resolved")
+                    self.assertEqual([item["status"] for item in details["timeline"]], ["opened", "resolved"])
+                    self.assertEqual(details["timeline"][0]["evidence"]["checks"][0]["violations"], 1)
+                    check = details["timeline"][1]["evidence"]["checks"][0]
+                    self.assertEqual((check["id"], check["evaluated"], check["violations"]), ("cashflow_balance", 2, 0))
         self.assertEqual(self.call("monitor/incidents", cookie=self.other)[2], [])
         history = self.call("monitor/incidents", cookie=self.owner)[2]
         self.assertEqual([item["status"] for item in history], ["opened", "resolved"])
+        self.assertEqual(self.call(f"monitor/incidents?after={history[0]['id']}", cookie=self.owner)[2], history[1:])
         with closing(http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=4)) as stream:
             stream.request("GET", "/api/monitor/events?after=0",
                            headers={"Cookie": self.owner, "Last-Event-ID": str(history[0]["id"])})
@@ -104,3 +125,38 @@ class ObservationConditionsTest(unittest.TestCase):
         empty = {"schema": [], "row_count": 0, "sample_has_rows": False, "accounting_findings": None}
         observation_conditions(large, {})
         self.assertTrue(observation_conditions(empty, large)["empty_mart"])
+
+    def test_a_missing_accounting_check_cannot_confirm_recovery(self):
+        fixed = {"schema": [], "row_count": 1, "sample_has_rows": True,
+                 "accounting_findings": {"cashflow_balance": 0},
+                 "accounting_checks": [{"id": "cashflow_balance", "evaluated": 0, "violations": 0}]}
+        before = {"accounting_open_checks": {"cashflow_balance": 1}, "active_issues": ["accounting_findings"]}
+        self.assertNotIn("accounting_findings", observation_conditions(fixed, before))
+        self.assertEqual(fixed["accounting_open_checks"], {"cashflow_balance": 1})
+        fixed["accounting_checks"][0]["evaluated"] = 1
+        self.assertFalse(observation_conditions(fixed, before)["accounting_findings"])
+
+    def test_accounting_checks_must_cover_the_failed_observation_to_close(self):
+        broken = {"schema": [], "row_count": 5, "sample_has_rows": True,
+                  "accounting_checks": [{"id": "cashflow_balance", "evaluated": 5, "violations": 1}]}
+        self.assertTrue(observation_conditions(broken, {})["accounting_findings"])
+        broken["active_issues"] = ["accounting_findings"]
+        tested_fewer = {"schema": [], "row_count": 5, "sample_has_rows": True,
+                        "accounting_checks": [{"id": "cashflow_balance", "evaluated": 3, "violations": 0}]}
+        self.assertNotIn("accounting_findings", observation_conditions(tested_fewer, broken))
+
+    def test_existing_openings_and_resolutions_remain_accessible_as_separate_episodes(self):
+        with closing(sqlite3.connect(":memory:")) as db, db:
+            db.execute("""
+                CREATE TABLE monitor_incidents (
+                    id INTEGER PRIMARY KEY, user_id INTEGER, connection_id INTEGER,
+                    table_name TEXT, code TEXT, status TEXT
+                )
+            """)
+            db.executemany("INSERT INTO monitor_incidents VALUES (?, ?, 1, 'mart', 'empty_mart', ?)", [
+                (1, 21, "opened"), (2, 22, "opened"), (3, 21, "resolved"), (4, 21, "opened"),
+            ])
+            db.commit()
+            migrate_incidents(db)
+            self.assertEqual(db.execute("SELECT id, incident_id, evidence FROM monitor_incidents ORDER BY id").fetchall(),
+                             [(1, 1, None), (2, 2, None), (3, 1, None), (4, 4, None)])

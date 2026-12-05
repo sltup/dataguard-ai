@@ -20,6 +20,31 @@ LABELS = {
 }
 
 
+def migrate_incidents(db):
+    db.execute("BEGIN IMMEDIATE")
+    columns = {row[1] for row in db.execute("PRAGMA table_info(monitor_incidents)")}
+    if "incident_id" not in columns:
+        db.execute("ALTER TABLE monitor_incidents ADD COLUMN incident_id INTEGER")
+        db.execute("""
+            WITH history AS (
+                SELECT id, MAX(CASE WHEN status = 'opened' THEN id END) OVER (
+                    PARTITION BY user_id, connection_id, table_name, code ORDER BY id
+                ) AS opening
+                FROM monitor_incidents
+            )
+            UPDATE monitor_incidents SET incident_id = COALESCE(
+                (SELECT opening FROM history WHERE history.id = monitor_incidents.id), id
+            )
+        """)
+    if "evidence" not in columns:
+        db.execute("ALTER TABLE monitor_incidents ADD COLUMN evidence TEXT")
+    db.execute("CREATE INDEX IF NOT EXISTS monitor_incident_timeline ON monitor_incidents(user_id, incident_id, id)")
+    db.execute("""
+        CREATE INDEX IF NOT EXISTS monitor_incident_openings
+        ON monitor_incidents(user_id, connection_id, table_name, code, id) WHERE status = 'opened'
+    """)
+
+
 def observation_conditions(snapshot, before):
     baseline = before.get("baseline_schema")
     if baseline is None:
@@ -32,14 +57,49 @@ def observation_conditions(snapshot, before):
     conditions = {"source_unavailable": False}
     if baseline is not None and snapshot["schema"] is not None:
         conditions["schema_changed"] = snapshot["schema"] != baseline
-    if snapshot["row_count"] is not None:
+    if snapshot["sample_has_rows"] or snapshot["row_count"] is not None:
         conditions["empty_mart"] = expected_rows and snapshot["row_count"] == 0
-    if snapshot["accounting_findings"] is not None:
-        conditions["accounting_findings"] = any(snapshot["accounting_findings"].values())
+    outstanding = {}
+    if "accounting_findings" in before.get("active_issues", ()):
+        outstanding.update(before.get("accounting_open_checks") or {
+            check: 1 for check, count in (before.get("accounting_findings") or {}).items() if count
+        })
+    measured = {check["id"]: check for check in snapshot.get("accounting_checks", ())
+                if check["evaluated"] > 0}
+    failed = {key: check["evaluated"] for key, check in measured.items() if check["violations"]}
+    if failed:
+        conditions["accounting_findings"] = True
+        for key, coverage in failed.items():
+            outstanding[key] = max(outstanding.get(key, 0), coverage)
+    elif measured and all(key in measured and measured[key]["evaluated"] >= coverage
+                          for key, coverage in outstanding.items()):
+        conditions["accounting_findings"] = False
+        outstanding.clear()
+    snapshot["accounting_open_checks"] = outstanding
     return conditions
 
 
-def transition(db, owner, connection_id, table, at, before, conditions):
+def observation_evidence(code, detected, snapshot, before):
+    if code == "source_unavailable":
+        return {"source_readable": not detected}
+    if code == "accounting_findings":
+        check_ids = set(snapshot["accounting_open_checks"] if detected else before.get("accounting_open_checks", ()))
+        return {"checks": [check for check in snapshot["accounting_checks"]
+                           if check["evaluated"] > 0 and (not check_ids or check["id"] in check_ids)]}
+    if code == "schema_changed":
+        baseline = dict(snapshot["baseline_schema"] or [])
+        current = dict(snapshot["schema"] or [])
+        return {
+            "columns_matched": baseline == current,
+            "added_columns": sorted(current.keys() - baseline.keys()),
+            "removed_columns": sorted(baseline.keys() - current.keys()),
+            "changed_types": sorted(name for name in baseline.keys() & current.keys()
+                                    if baseline[name] != current[name]),
+        }
+    return {"rows": snapshot["row_count"], "sample_rows": snapshot["sample_rows"]}
+
+
+def transition(db, owner, connection_id, table, at, before, conditions, snapshot):
     active = set(before.get("active_issues", ()))
     for code, detected in conditions.items():
         if detected == (code in active):
@@ -48,10 +108,24 @@ def transition(db, owner, connection_id, table, at, before, conditions):
             active.add(code)
         else:
             active.remove(code)
-        db.execute("""
-            INSERT INTO monitor_incidents (user_id, connection_id, table_name, observed_at, code, status)
-            VALUES (?, ?, ?, ?, ?, ?)
-        """, (owner, connection_id, table, at, code, "opened" if detected else "resolved"))
+        incident_id = None
+        if not detected:
+            opening = db.execute("""
+                SELECT id FROM monitor_incidents WHERE user_id = ? AND connection_id = ?
+                    AND table_name = ? AND code = ? AND status = 'opened'
+                ORDER BY id DESC LIMIT 1
+            """, (owner, connection_id, table, code)).fetchone()
+            if opening is not None:
+                incident_id = opening[0]
+        evidence = observation_evidence(code, detected, snapshot, before)
+        event = db.execute("""
+            INSERT INTO monitor_incidents
+                (user_id, connection_id, table_name, observed_at, code, status, incident_id, evidence)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (owner, connection_id, table, at, code, "opened" if detected else "resolved",
+              incident_id, json.dumps(evidence, ensure_ascii=False)))
+        if incident_id is None:
+            db.execute("UPDATE monitor_incidents SET incident_id = id WHERE id = ?", (event.lastrowid,))
     return sorted(active)
 
 
