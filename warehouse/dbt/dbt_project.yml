@@ -1,0 +1,11 @@
+name: dataguard
+version: '1.0.0'
+config-version: 2
+profile: dataguard
+require-dbt-version: ['>=1.8.0', '<1.12.0']
+model-paths: [models]
+macro-paths: [macros]
+
+models:
+  dataguard:
+    +materialized: view

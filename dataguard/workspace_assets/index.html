@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>DataGuard AI · Мои подключения</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/workspace.css">
+  <script type="module" src="/workspace.mjs"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span>DataGuard<span class="brand-ai"> AI</span></span>
+      </a>
+      <nav aria-label="Навигация">
+        <a class="nav-link active" href="/" aria-current="page"><span aria-hidden="true">▦</span> Мои подключения</a>
+        <a class="nav-link" id="jobs-link" href="#analysis-jobs" hidden>Фоновые расчёты</a>
+        <a class="nav-link" href="/demo/"><span aria-hidden="true">∿</span> Демо моделей</a>
+      </nav>
+      <div class="sidebar-footer">
+        <span class="workspace-icon" aria-hidden="true">DG</span>
+        <div><strong>Рабочее пространство</strong><small>Профилирование витрин</small></div>
+      </div>
+    </aside>
+    <main>
+      <header class="topbar">
+        <strong>Аналитика витрин</strong>
+        <div id="account" class="account" hidden><span id="account-name"></span><button class="secondary" id="logout" type="button">Выйти</button></div>
+      </header>
+      <div class="workspace">
+        <div id="banner" role="status" aria-live="polite"></div>
+
+        <section id="signed-out" class="card auth-card" hidden>
+          <h1>Вход в DataGuard</h1>
+          <p>Подключай кластеры и открывай отчёты по своим продуктовым витринам.</p>
+          <form id="auth" method="post">
+            <label>Логин<input name="username" autocomplete="username" required minlength="3" maxlength="32"></label>
+            <label>Пароль аккаунта<input name="password" type="password" autocomplete="current-password" required maxlength="160"></label>
+            <label id="signup-invite" hidden>Код приглашения к регистрации<input name="signup_code" type="password" autocomplete="off"></label>
+            <div class="actions">
+              <button class="primary" type="submit" value="login">Войти</button>
+              <button class="secondary" id="signup-button" type="submit" value="signup">Создать аккаунт</button>
+            </div>
+          </form>
+        </section>
+
+        <div id="signed-in" hidden>
+          <div class="intro">
+            <div>
+              <h1>Мои подключения</h1>
+              <p class="subtitle">Выбери витрину. DataGuard определит банковский продукт и применит подходящие проверки.</p>
+            </div>
+          </div>
+
+          <div class="connection-grid">
+            <section class="card connection-panel">
+              <div class="panel-header"><div><h2>Проверить витрину</h2><p id="connection-recap">Добавь подключение для начала.</p></div></div>
+              <form id="analysis" class="workspace-form" method="post">
+                <label>Подключение<select id="pick-connection" name="id" required></select></label>
+                <label>Пароль кластера<input name="password" type="password" autocomplete="off" placeholder="Для этой сессии"></label>
+                <div class="actions">
+                  <button type="button" class="secondary" id="show-tables">Найти витрины</button>
+                  <button type="button" class="secondary quiet" id="remove-connection">Удалить подключение</button>
+                </div>
+                <p id="table-list-info" class="hint" hidden></p>
+                <div class="field-pair">
+                  <label>Витрина<input name="table" list="table-names" required placeholder="Выбери таблицу или представление"><datalist id="table-names"></datalist></label>
+                  <label>Размер выборки<input name="limit" type="number" min="1" max="1000" value="300" required></label>
+                </div>
+                <div class="monthly-actions">
+                  <button class="primary" type="submit" id="analyze">Профилировать витрину</button>
+                  <button class="secondary" type="button" id="inspect-dbt" hidden>Проверить сборку dbt</button>
+                </div>
+              </form>
+            </section>
+
+            <section class="card connection-panel">
+              <div class="panel-header"><div><h2>Новое подключение</h2><p>Параметры сохраняются в твоём аккаунте.</p></div></div>
+              <form class="workspace-form" id="add-connection" method="post">
+                <div class="field-pair">
+                  <label>Название<input name="label" required placeholder="Хранилище банка"></label>
+                  <label>Движок<select name="engine">
+                    <option value="postgres">PostgreSQL</option>
+                    <option value="greenplum">Greenplum</option>
+                    <option value="impala">Hadoop · Impala</option>
+                    <option value="mysql">MySQL</option>
+                    <option value="mariadb">MariaDB</option>
+                    <option value="mssql">SQL Server</option>
+                    <option value="oracle">Oracle</option>
+                    <option value="sqlite">SQLite</option>
+                    <option value="sqlalchemy">Другой SQLAlchemy-диалект</option>
+                  </select></label>
+                </div>
+                <div class="field-pair" id="network-address">
+                  <label>Хост<input name="host" required placeholder="db.example"></label>
+                  <label>Порт<input name="port" type="number" min="1" max="65535" value="5432" required></label>
+                </div>
+                <div class="field-pair">
+                  <label id="db-label"><span id="database-title">База данных</span><input name="database" required placeholder="bank"></label>
+                  <label id="schema-label">Схема<input name="schema" value="public" required></label>
+                </div>
+                <div class="field-pair" id="network-user">
+                  <label>Пользователь БД<input name="username" required placeholder="reader"></label>
+                  <label id="impala-auth" hidden>Аутентификация<select name="auth"><option>NOSASL</option><option>LDAP</option><option>GSSAPI</option></select></label>
+                </div>
+                <label id="dialect-label" hidden>Дополнительный диалект<input name="dialect" placeholder="backend+driver"></label>
+                <p id="sqlite-note" class="hint" hidden></p>
+                <p id="dialect-note" class="hint" hidden>Используй разрешённый на сервере диалект. TLS настраивается драйвером.</p>
+                <label class="checkbox" id="tls-label"><input type="checkbox" name="tls" checked> TLS с проверкой сертификата</label>
+                <button class="secondary" type="submit">Сохранить подключение</button>
+              </form>
+            </section>
+          </div>
+
+          <section class="card table-panel" id="dbt-import-panel" aria-labelledby="dbt-import-title" hidden>
+            <div class="panel-header"><div><h2 id="dbt-import-title">Артефакты dbt</h2><p id="dbt-profile-note"></p></div></div>
+            <form id="dbt-import" class="workspace-form" method="post">
+              <div class="field-pair">
+                <label>manifest.json<input name="manifest" type="file" accept=".json,application/json" required></label>
+                <label>run_results.json<input name="run_results" type="file" accept=".json,application/json" required></label>
+              </div>
+              <button type="submit" class="primary" id="import-dbt">Загрузить артефакты</button>
+            </form>
+          </section>
+
+          <section class="card table-panel" id="excel-sandbox" aria-labelledby="excel-title">
+            <div class="panel-header"><div><h2 id="excel-title">Песочница Excel</h2><p>Загрузи .xlsx до 8 МБ. Каждый видимый лист с данными станет отдельной таблицей.</p></div></div>
+            <form id="excel-upload" class="workspace-form" method="post">
+              <label>Книга Excel<input name="workbook" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label>
+              <button type="submit" class="primary">Загрузить в песочницу</button>
+            </form>
+            <details id="excel-log-panel" class="psk-details" hidden>
+              <summary>Журнал импорта</summary>
+              <div class="table-wrap">
+                <table><thead><tr><th>Файл</th><th>Результат</th><th>Листы</th><th>Строки</th><th>Время</th></tr></thead><tbody id="excel-log"></tbody></table>
+              </div>
+            </details>
+          </section>
+
+          <section id="analysis-jobs" class="card table-panel" aria-labelledby="jobs-title">
+            <div class="panel-header">
+              <div><h2 id="jobs-title">Фоновые расчёты</h2><p id="jobs-note" role="status"></p></div>
+              <button type="button" class="secondary" id="refresh-jobs">Обновить</button>
+            </div>
+            <div class="table-wrap" id="jobs-table" hidden>
+              <table>
+                <thead><tr><th>Витрина и показатель</th><th>Бизнес-дата</th><th>Состояние</th><th>Создано</th><th>Действие</th></tr></thead>
+                <tbody id="jobs-list"></tbody>
+              </table>
+            </div>
+            <form id="job-retry" class="workspace-form" method="post" hidden>
+              <p id="job-retry-title" class="hint"></p>
+              <label>Пароль кластера для повтора<input name="password" type="password" autocomplete="off"></label>
+              <div class="monthly-actions">
+                <button type="submit" class="primary">Повторить расчёт</button>
+                <button type="button" class="secondary" id="close-job-retry">Закрыть</button>
+              </div>
+            </form>
+            <div id="job-result" hidden>
+              <div class="panel-header">
+                <div><h3 id="job-title"></h3><p id="job-coverage"></p></div>
+                <a class="secondary" id="job-parquet" hidden download>Скачать Parquet</a>
+              </div>
+              <div class="table-wrap">
+                <table><thead><tr><th>Сигнал</th><th>Результат</th><th>Клиентов с признаком</th><th>Доля</th><th>Порог</th></tr></thead><tbody id="job-signals"></tbody></table>
+              </div>
+            </div>
+            <div id="portfolio-risk-result" hidden>
+              <div class="panel-header"><div><h3 id="portfolio-risk-title"></h3><p id="portfolio-risk-coverage"></p></div></div>
+              <div class="table-wrap">
+                <table><thead><tr><th>Проверка</th><th>Пройдено</th><th>Нарушений</th><th>Неполные входы</th><th>Не применима</th></tr></thead><tbody id="portfolio-risk-checks"></tbody></table>
+              </div>
+              <div class="table-wrap">
+                <table><thead><tr><th>Валюта</th><th>Метрика</th><th>Позиций</th><th>В витрине</th><th>Пересчитано</th><th>Разница итогов</th><th>Сумма отклонений по модулю</th></tr></thead><tbody id="portfolio-risk-amounts"></tbody></table>
+              </div>
+              <div class="table-wrap">
+                <table><thead><tr><th>Валюта</th><th>Метрика</th><th>Среднее по EAD</th><th>Позиций</th><th>Сумма EAD</th></tr></thead><tbody id="portfolio-risk-weighted"></tbody></table>
+              </div>
+            </div>
+          </section>
+
+          <section id="dbt-lineage-panel" class="card table-panel" aria-labelledby="dbt-lineage-title" hidden>
+            <div class="panel-header"><div><h2 id="dbt-lineage-title">Зависимости и запуск dbt</h2><p id="dbt-lineage-note"></p></div></div>
+            <div id="dbt-lineage-results" hidden>
+              <div id="dbt-incident" role="status" hidden>
+                <strong id="dbt-incident-title"></strong>
+                <p id="dbt-incident-note" class="hint"></p>
+                <ul id="dbt-incident-findings"></ul>
+              </div>
+              <div class="table-wrap">
+                <table><thead><tr><th>Источник или модель</th><th>Зависит от</th><th>Статус</th><th>Секунд</th></tr></thead><tbody id="dbt-nodes"></tbody></table>
+              </div>
+              <div class="table-wrap" id="dbt-test-table" hidden>
+                <table><thead><tr><th>Проверка dbt</th><th>Шагов до витрины</th><th>Статус</th><th>Нарушений</th></tr></thead><tbody id="dbt-tests"></tbody></table>
+              </div>
+              <details id="dbt-history-panel" class="psk-details" open hidden>
+                <summary>История сборок</summary>
+                <div class="table-wrap">
+                  <table><thead><tr><th>Запуск</th><th>Результат</th><th>Шаг или тест</th><th>До восстановления</th></tr></thead><tbody id="dbt-history"></tbody></table>
+                </div>
+              </details>
+            </div>
+          </section>
+
+          <section id="report" hidden aria-labelledby="report-title">
+            <div class="report-heading">
+              <div><h2 id="report-title"></h2><p id="sample-explanation" class="hint"></p></div>
+              <span class="model-badge" id="product"></span>
+            </div>
+            <div class="report-grid">
+              <article class="card kpi"><span class="kpi-label">Строки в выборке</span><strong class="metric-value" id="sample-rows"></strong></article>
+              <article class="card kpi"><span class="kpi-label">Колонки в отчёте</span><strong class="metric-value" id="column-count"></strong></article>
+              <article class="card kpi"><span class="kpi-label">Колонки с NULL</span><strong class="metric-value" id="columns-with-nulls"></strong></article>
+            </div>
+            <article class="card table-panel">
+              <div class="panel-header"><div><h2>Общий профиль</h2><p>Все показатели рассчитаны по выбранным строкам.</p></div></div>
+              <div class="table-wrap">
+                <table><thead><tr><th>Колонка</th><th>Тип</th><th>NULL</th><th>Различных</th><th>Мин.</th><th>Макс.</th><th>Среднее</th><th>Медиана</th></tr></thead><tbody id="profiles"></tbody></table>
+              </div>
+            </article>
+            <article class="card table-panel">
+              <div class="panel-header"><div><h2>Проверки продукта</h2><p id="classification"></p></div></div>
+              <p class="empty" id="checks-empty" hidden>Предметные проверки недоступны для этой выборки.</p>
+              <div class="table-wrap" id="checks-table">
+                <table><thead><tr><th>Сигнал</th><th>Поля</th><th>Проверено</th><th>Отмечено</th></tr></thead><tbody id="checks"></tbody></table>
+              </div>
+            </article>
+            <article id="psk-panel" class="card table-panel" hidden>
+              <div class="panel-header"><div><h2>Проверка ПСК</h2><p id="psk-note"></p></div></div>
+              <div id="psk-results" hidden>
+                <div class="table-wrap">
+                  <table><thead><tr><th>Результат сверки</th><th>Строки выборки</th></tr></thead><tbody id="psk-counts"></tbody></table>
+                </div>
+                <details id="psk-reference-details" class="psk-details" hidden>
+                  <summary>Применённые правила и источники</summary>
+                  <div class="table-wrap">
+                    <table><thead><tr><th>Кредитор и категория</th><th>Период действия</th><th>Лимит, % годовых</th><th>Строки</th><th>Источник</th></tr></thead><tbody id="psk-rules"></tbody></table>
+                  </div>
+                </details>
+              </div>
+            </article>
+            <article id="mart-history" class="card table-panel">
+              <div class="panel-header"><div><h2>Сравнение с историей</h2><p>Дневные агрегаты витрины за выбранное окно.</p></div></div>
+              <form id="history-form" class="workspace-form" method="post">
+                <div class="field-pair">
+                  <label>Колонка операционной даты<select id="history-day-column" name="day_column" required></select></label>
+                  <label>Операционная дата<input name="date" type="date" required></label>
+                </div>
+                <div class="field-pair">
+                  <label>Дней истории<input name="history_days" type="number" min="1" max="366" value="90" required></label>
+                  <label>Колонка для доли NULL<select name="null_column"></select></label>
+                </div>
+                <label>Колонка для среднего<select name="mean_column"></select></label>
+                <p class="hint">Используй завершённый операционный день. Колонка даты должна иметь тип DATE или формат YYYY-MM-DD.</p>
+                <button class="primary" type="submit" id="compare-history">Сравнить с историей</button>
+              </form>
+              <div id="history-result" hidden>
+                <div class="panel-header"><div><h3 id="history-result-title"></h3><p id="history-result-note"></p></div><span class="model-badge" id="history-badge"></span></div>
+                <div class="chart-box history-chart"><canvas id="history-chart" role="img" aria-label="Число строк по операционным датам"></canvas></div>
+                <div class="table-wrap">
+                  <table><thead><tr><th>Метрика</th><th>Выбранная дата</th><th>Медиана</th><th>Оценка редкости</th><th>Дней калибровки</th><th>Результат</th></tr></thead><tbody id="history-signals"></tbody></table>
+                </div>
+              </div>
+            </article>
+            <article id="portfolio-risk" class="card table-panel" hidden>
+              <div class="panel-header"><div><h2>Контроль риск-метрик</h2><p id="portfolio-risk-note"></p></div></div>
+              <form id="portfolio-risk-form" class="workspace-form" method="post" hidden>
+                <div class="field-pair">
+                  <label>Бизнес-дата портфеля<input name="date" type="date" required></label>
+                  <label>Срез портфеля в DWH (UTC)<input name="as_of" type="datetime-local" step="1" required></label>
+                </div>
+                <button class="primary" type="submit" id="start-portfolio-risk">Проверить портфель в фоне</button>
+              </form>
+            </article>
+            <article id="monthly-panel" class="card table-panel" hidden>
+              <div class="panel-header"><div><h2>Месячная отчётность клиента</h2><p id="monthly-note"></p></div></div>
+              <form id="monthly-form" class="workspace-form" method="post" hidden>
+                <div class="field-pair">
+                  <label>ID клиента<input name="client_id" type="text" maxlength="128" autocomplete="off"></label>
+                  <label>Показатель<select name="metric" required></select></label>
+                </div>
+                <div class="field-pair">
+                  <label>Дата закрытия месяца<input name="date" type="date" required></label>
+                  <label>Момент доступности в DWH (UTC)<input name="as_of" type="datetime-local" step="1" required></label>
+                </div>
+                <label>Месяцев истории<input name="history_months" type="number" min="12" max="36" value="24" required></label>
+                <label class="checkbox"><input type="checkbox" name="parquet">Сохранить значения по клиентам в Parquet при анализе в фоне</label>
+                <div class="monthly-actions">
+                  <button class="primary" type="submit" id="compare-monthly">Анализ клиента</button>
+                  <button class="secondary" type="submit" id="compare-cohort">Анализ всей витрины</button>
+                  <button class="secondary" type="submit" id="background-cohort">Анализ в фоне</button>
+                </div>
+              </form>
+              <div id="monthly-result" hidden>
+                <div class="panel-header">
+                  <div><h3 id="monthly-result-title"></h3><p id="monthly-summary"></p></div>
+                  <span class="model-badge" id="monthly-badge"></span>
+                </div>
+                <div class="table-wrap">
+                  <table><thead><tr><th>Модель</th><th>Результат</th><th>Что повлияло</th></tr></thead><tbody id="monthly-models"></tbody></table>
+                </div>
+                <div class="table-wrap">
+                  <table><thead><tr><th>Отчётная дата</th><th>Значение</th><th>Версия отчёта</th></tr></thead><tbody id="monthly-points"></tbody></table>
+                </div>
+              </div>
+              <div id="cohort-result" hidden>
+                <div class="panel-header"><div><h3 id="cohort-title"></h3><p id="cohort-coverage"></p></div></div>
+                <div class="table-wrap">
+                  <table><thead><tr><th>Сигнал</th><th>Результат</th><th>Клиентов с признаком</th><th>Доля</th><th>Порог</th></tr></thead><tbody id="cohort-signals"></tbody></table>
+                </div>
+              </div>
+            </article>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

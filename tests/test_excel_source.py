@@ -1,0 +1,220 @@
+import http.client
+import importlib.util
+import json
+import threading
+import time as clock
+import unittest
+from contextlib import closing
+from datetime import date, datetime, timezone
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import quote
+from xml.sax.saxutils import escape
+from uuid import uuid4
+from zipfile import ZipFile
+
+from dataguard.excel_source import EXCEL_MIME, import_workbook
+from dataguard.table_source import profile_monthly_reporting, profile_table
+from dataguard.workspace import create_server
+
+
+HAS_EXCEL = all(importlib.util.find_spec(name) for name in ("duckdb", "openpyxl", "defusedxml", "pytz"))
+MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+OFFICE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+PACKAGE_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
+
+
+def fixture_xlsx():
+    """Make a small OOXML fixture with an uncached formula and a hidden sheet."""
+    data = BytesIO()
+    rows = []
+    for index, values in enumerate([
+        ["date", "client_id", "revenue", "valid_from", "valid_to", "recorded_at", "superseded_at", "product_type", "revenue"],
+        [date(2026, 8, 31), "001", 100.25, date(2026, 8, 31), None, datetime(2026, 9, 2), None, "mortgage", 100],
+        [date(2026, 9, 30), "001", 400.25, date(2026, 9, 30), None, datetime(2026, 10, 2), None, "mortgage", "formula"],
+    ], start=1):
+        cells = []
+        for column, value in zip("ABCDEFGHI", values, strict=True):
+            ref = f'{column}{index}'
+            if value is None:
+                continue
+            if value == "formula":
+                cells.append(f'<c r="{ref}"><f>1+2</f><v></v></c>')
+            elif isinstance(value, date):
+                cells.append(f'<c r="{ref}" t="d"><v>{value.isoformat()}</v></c>')
+            elif isinstance(value, str):
+                cells.append(f'<c r="{ref}" t="inlineStr"><is><t>{escape(value)}</t></is></c>')
+            else:
+                cells.append(f'<c r="{ref}"><v>{value}</v></c>')
+        rows.append(f'<row r="{index}">{"".join(cells)}</row>')
+    with ZipFile(data, "w") as archive:
+        archive.writestr("[Content_Types].xml", """
+            <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+                <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+                <Default Extension="xml" ContentType="application/xml"/>
+                <Override PartName="/xl/workbook.xml"
+                          ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+            </Types>""")
+        archive.writestr("_rels/.rels",
+                         f'<Relationships xmlns="{PACKAGE_REL}"><Relationship Id="rId1" Type="{OFFICE_REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>')
+        archive.writestr("xl/workbook.xml", f"""<workbook xmlns="{MAIN}" xmlns:r="{OFFICE_REL}"><sheets>
+            <sheet name="Кредиты %" sheetId="1" r:id="rId1"/>
+            <sheet name="Скрытый лист" sheetId="2" state="hidden" r:id="rId2"/>
+        </sheets></workbook>""")
+        archive.writestr("xl/_rels/workbook.xml.rels", f"""<Relationships xmlns="{PACKAGE_REL}">
+            <Relationship Id="rId1" Type="{OFFICE_REL}/worksheet" Target="worksheets/sheet1.xml"/>
+            <Relationship Id="rId2" Type="{OFFICE_REL}/worksheet" Target="worksheets/sheet2.xml"/>
+        </Relationships>""")
+        archive.writestr("xl/worksheets/sheet1.xml",
+                         f'<worksheet xmlns="{MAIN}"><dimension ref="A1:A1"/><sheetData>{"".join(rows)}</sheetData></worksheet>')
+        archive.writestr("xl/worksheets/sheet2.xml", f'<worksheet xmlns="{MAIN}"><sheetData/></worksheet>')
+    return data.getvalue()
+
+
+@unittest.skipUnless(HAS_EXCEL, "install the optional spreadsheet import dependencies")
+class ExcelSourceTest(unittest.TestCase):
+    def test_import_preserves_numeric_types_and_uses_existing_analytics(self):
+        from duckdb import connect
+
+        with TemporaryDirectory() as place:
+            path = Path(place) / "book.duckdb"
+            tables = import_workbook(fixture_xlsx(), path)
+            self.assertEqual([(t["table"], t["rows"], t["columns"]) for t in tables], [("Кредиты %", 2, 9)])
+            with connect(str(path), read_only=True) as db:
+                row = db.execute('SELECT client_id, revenue, recorded_at, revenue_2 FROM "Кредиты %" ORDER BY date DESC').fetchone()
+                self.assertEqual(row[0], "001")
+                self.assertEqual(str(row[1]), "400.25")
+                self.assertEqual(row[2], datetime(2026, 10, 2, tzinfo=timezone.utc))
+                self.assertIsNone(row[3])
+            profile = {"engine": "duckdb", "auth": "LOCAL", "schema": "main", "_sandbox_path": str(path)}
+            report = profile_table(profile, "", "Кредиты %", 300)
+            self.assertEqual(report["product"]["product_id"], "mortgage")
+            self.assertEqual(report["monthly_reporting"]["schema_issues"], [])
+            result = profile_monthly_reporting(
+                profile, "", table="Кредиты %", metric="revenue", client_id="001",
+                target=date(2026, 9, 30), as_of=datetime(2026, 10, 2, tzinfo=timezone.utc),
+            )
+            self.assertEqual(result["points"][-1]["value"], "400.25")
+
+    def test_invalid_archive_creates_no_database(self):
+        with TemporaryDirectory() as place:
+            path = Path(place) / "book.duckdb"
+            with self.assertRaisesRegex(ValueError, "xlsx"):
+                import_workbook(b"not an Excel file", path)
+            self.assertFalse(path.exists())
+
+    def test_upload_profiles_owned_sheet_and_logs_import_without_values(self):
+        with TemporaryDirectory() as place, create_server(0, Path(place) / "state.sqlite3") as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            self.addCleanup(worker.join)
+            try:
+                def call(path, body=None, cookie=None, filename=None):
+                    headers = {"Origin": f"http://127.0.0.1:{server.server_port}"}
+                    if cookie:
+                        headers["Cookie"] = cookie
+                    if filename:
+                        headers.update({"Content-Type": EXCEL_MIME, "X-DataGuard-Filename": quote(filename)})
+                    elif body is not None:
+                        headers["Content-Type"] = "application/json"
+                        body = json.dumps(body)
+                    with closing(http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)) as connection:
+                        connection.request("POST" if body is not None else "GET", path, body=body, headers=headers)
+                        response = connection.getresponse()
+                        raw = response.read()
+                        if response.getheader("Content-Type") == "application/vnd.apache.parquet":
+                            return response.status, response.getheader("Content-Disposition"), raw
+                        return response.status, response.getheader("Set-Cookie"), json.loads(raw)
+
+                def signup(name):
+                    status, header, _ = call("/api/signup", {"username": name, "password": "excel-qa-password"})
+                    self.assertEqual(status, 201)
+                    return header.split(";", 1)[0]
+
+                def wait_for_job(job_id, cookie):
+                    deadline = clock.monotonic() + 4
+                    while clock.monotonic() < deadline:
+                        _, _, result = call(f"/api/jobs/{job_id}", cookie=cookie)
+                        if result["status"] in {"succeeded", "failed"}:
+                            self.assertEqual(result["status"], "succeeded", result)
+                            return result
+                        clock.sleep(0.02)
+                    self.fail("Background job did not finish.")
+
+                owner, other = signup("excel_owner"), signup("excel_other")
+                payload = fixture_xlsx()
+                self.assertEqual(call("/api/excel", payload, filename="Книга.xlsx")[0], 401)
+                status, _, entry = call("/api/excel", payload, owner, "Книга.xlsx")
+                self.assertEqual(status, 201, entry)
+                self.assertEqual(entry["engine"], "duckdb")
+                self.assertFalse(any(key.startswith("_") for key in entry))
+                body = {"id": entry["id"], "table": "Кредиты %"}
+                self.assertEqual(call("/api/tables", {"id": entry["id"]}, owner)[2]["tables"], ["Кредиты %"])
+                self.assertEqual(call("/api/profile", body, owner)[2]["sample"]["rows"], 2)
+                self.assertEqual(call("/api/profile", body, other)[0], 404)
+                daily = call("/api/mart-history", {
+                    **body, "date": "2026-09-30", "day_column": "date", "mean_column": "revenue", "history_days": 35,
+                }, owner)
+                self.assertEqual(daily[0], 200, daily[2])
+                self.assertFalse(daily[2]["missing_target"])
+                request = {**body, "metric": "revenue", "date": "2026-09-30", "as_of": "2026-10-15T00:00:00Z"}
+                cohort = call("/api/monthly-cohort", request, owner)
+                self.assertEqual(cohort[0], 200, cohort[2])
+                self.assertEqual(cohort[2]["coverage"]["comparable_pairs"], 1)
+                status, _, job = call("/api/jobs/monthly-cohort", {**request, "request_id": str(uuid4())}, owner)
+                self.assertEqual(status, 202, job)
+                saved = wait_for_job(job["id"], owner)
+                self.assertEqual(saved["result"]["coverage"]["comparable_pairs"], 1)
+                self.assertEqual(call(f"/api/jobs/{job['id']}/parquet", cookie=owner)[0], 404)
+                status, _, export_job = call("/api/jobs/monthly-cohort", {
+                    **request, "parquet": True, "request_id": str(uuid4()),
+                }, owner)
+                self.assertEqual(status, 202)
+                export = wait_for_job(export_job["id"], owner)
+                self.assertFalse(export["cached"])
+                self.assertEqual(export["result"]["parquet"]["rows"], 1)
+                parquet_url = f"/api/jobs/{export_job['id']}/parquet"
+                status, disposition, raw = call(parquet_url, cookie=owner)
+                self.assertEqual(status, 200)
+                self.assertTrue(disposition.startswith("attachment;"))
+                self.assertEqual((raw[:4], raw[-4:]), (b"PAR1", b"PAR1"))
+                self.assertEqual(call(parquet_url, cookie=other)[0], 404)
+                _, _, cached_export = call("/api/jobs/monthly-cohort", {
+                    **request, "parquet": True, "request_id": str(uuid4()),
+                }, owner)
+                self.assertTrue(cached_export["cached"])
+                self.assertEqual(call(f"/api/jobs/{cached_export['id']}/parquet", cookie=owner)[2], raw)
+                artifact = next(Path(place).glob("state.sqlite3.reports/*/*.parquet"))
+                artifact.unlink()
+                self.assertEqual(call(parquet_url, cookie=owner)[0], 404)
+                _, _, rebuilt = call("/api/jobs/monthly-cohort", {
+                    **request, "parquet": True, "request_id": str(uuid4()),
+                }, owner)
+                rebuilt = wait_for_job(rebuilt["id"], owner)
+                self.assertFalse(rebuilt["cached"])
+                self.assertEqual(call(f"/api/jobs/{rebuilt['id']}/parquet", cookie=owner)[2], raw)
+                self.assertEqual(call("/api/excel", b"bad", owner, "невалидная.xlsx")[0], 400)
+                self.assertEqual(len(call("/api/connections", cookie=owner)[2]), 1)
+                audit = call("/api/import-log", cookie=owner)[2]
+                self.assertEqual([event["status"] for event in audit], ["rejected", "imported"])
+                self.assertEqual(call("/api/import-log", cookie=other)[2], [])
+                self.assertNotIn("400.25", json.dumps(audit))
+                sandbox_files = list(Path(place).glob("state.sqlite3.excel/*/*.duckdb"))
+                self.assertEqual(len(sandbox_files), 1)
+                self.assertEqual(call("/api/connections/delete", {"id": entry["id"]}, other)[0], 404)
+                self.assertTrue(sandbox_files[0].is_file())
+                self.assertEqual(call("/api/connections/delete", {"id": entry["id"]}, owner)[0], 200)
+                self.assertFalse(sandbox_files[0].exists())
+                status, _, reimported = call("/api/excel", payload, owner, "Копия.xlsx")
+                self.assertEqual(status, 201, reimported)
+                status, _, cache_hit = call("/api/jobs/monthly-cohort", {
+                    **request, "id": reimported["id"], "request_id": str(uuid4()),
+                }, owner)
+                self.assertEqual(status, 202)
+                self.assertEqual(cache_hit["status"], "succeeded", cache_hit)
+                self.assertTrue(cache_hit["cached"])
+                self.assertEqual(call(f"/api/jobs/{cache_hit['id']}", cookie=owner)[2]["result"], saved["result"])
+                self.assertEqual(call(f"/api/jobs/{cache_hit['id']}", cookie=other)[0], 404)
+            finally:
+                server.shutdown()

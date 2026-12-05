@@ -1,0 +1,18 @@
+# Synthetic values for testing a product mart. Verify and version your real reference before use.
+version = "synthetic-psk-v1"
+kind = "synthetic"
+
+[[rules]]
+lender = "bank"
+category = "demo_bank_consumer"
+valid_from = 2026-10-01
+valid_until = 2027-01-01
+mode = "active"
+limit_percent = "30.125"
+
+[[rules]]
+lender = "bank"
+category = "demo_bank_consumer"
+valid_from = 2027-01-01
+valid_until = 2027-04-01
+mode = "suspended"

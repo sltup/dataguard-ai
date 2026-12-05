@@ -1,0 +1,7 @@
+SQLAlchemy>=2.0,<2.1
+psycopg2-binary>=2.9,<3
+impyla>=0.24,<1
+duckdb>=1.4,<2
+openpyxl>=3.1.5,<4
+defusedxml>=0.7,<1
+pytz>=2025.2

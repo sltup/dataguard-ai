@@ -1,0 +1,19 @@
+[[datasets]]
+id = "loans"
+product = "Кредиты"
+engine = "greenplum"
+table = "banking.loan_movements"
+day_column = "business_date"
+day_kind = "date"
+null_columns = ["contract_id"]
+mean_columns = ["amount_minor"]
+
+[[datasets]]
+id = "deposits"
+product = "Вклады"
+engine = "impala"
+table = "banking.deposit_movements"
+day_column = "business_date"
+day_kind = "iso-string"
+null_columns = ["contract_id"]
+mean_columns = ["amount_minor"]

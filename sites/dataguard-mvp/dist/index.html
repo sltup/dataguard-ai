@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Мониторинг качества банковских данных и прогноз риска ETL на синтетическом стенде.">
+  <title>DataGuard AI · Мониторинг данных</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="#overview" aria-label="DataGuard AI, обзор">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span>DataGuard<span class="brand-ai"> AI</span></span>
+      </a>
+      <nav aria-label="Навигация">
+        <a class="nav-link" href="#overview" data-section="overview"><span aria-hidden="true">▦</span> Обзор</a>
+        <a class="nav-link" href="#models" data-section="models"><span aria-hidden="true">∿</span> Модели</a>
+        <a class="nav-link" href="#runs" data-section="runs"><span aria-hidden="true">◷</span> История запусков</a>
+      </nav>
+      <div class="sidebar-footer">
+        <span class="workspace-icon" aria-hidden="true">DG</span>
+        <div><strong>Банковский стенд</strong><small>Синтетические данные</small></div>
+      </div>
+    </aside>
+    <main>
+      <header class="topbar">
+        <span>Рабочая область <span class="divider">/</span> <strong>Мониторинг</strong></span>
+        <span class="demo-badge"><i></i> Деморежим</span>
+      </header>
+      <div class="workspace">
+        <section id="overview" aria-labelledby="heading">
+          <div class="intro">
+            <div>
+              <h1 id="heading">Качество банковских данных</h1>
+              <p class="subtitle">Аномалии в таблицах и прогноз срыва срока ETL.</p>
+            </div>
+            <time class="date-chip" datetime="2026-12-04">4 декабря 2026</time>
+          </div>
+          <div class="toolbar">
+            <label>Сценарий
+              <select id="scenario">
+                <option value="loan_duplicate">Дубль погашения</option>
+                <option value="deposit_delay">Задержка снимка АБС</option>
+                <option value="healthy">Штатный запуск</option>
+              </select>
+            </label>
+            <button type="button" class="primary" id="run-check" disabled><span aria-hidden="true">▶</span> Запустить проверку</button>
+            <p class="pipeline" id="pipeline-summary"></p>
+          </div>
+
+          <p id="run-status" class="visually-hidden" role="status"></p>
+          <p id="app-error" class="error" role="alert" hidden></p>
+
+          <div class="summary-grid">
+            <article class="card kpi">
+              <div class="kpi-label">Строки в поставке <span aria-hidden="true">▤</span></div>
+              <strong class="metric-value" id="row-total">—</strong>
+              <small id="row-change">Дневной профиль</small>
+            </article>
+            <article class="card kpi">
+              <div class="kpi-label">Аномальные метрики <span aria-hidden="true">◉</span></div>
+              <strong class="metric-value" id="flag-count">—</strong>
+              <small id="flag-description">Сравнение с 90 днями</small>
+            </article>
+            <article class="card kpi">
+              <div class="kpi-label">Риск срыва срока ETL <span aria-hidden="true">∿</span></div>
+              <strong class="metric-value" id="risk-top">—</strong>
+              <small>Горизонт прогноза 30 минут</small>
+            </article>
+          </div>
+        </section>
+
+        <section id="models" class="panel-grid" aria-label="Модели">
+          <article class="card chart-panel">
+            <div class="panel-header">
+              <div>
+                <h2>Профиль поставок</h2>
+                <p id="plot-subtitle">Последние 30 дней и текущий срез</p>
+              </div>
+              <label class="visually-hidden" for="metric">Метрика графика</label>
+              <select id="metric">
+                <option value="row_count">Число строк</option>
+                <option value="null_rate">Доля NULL</option>
+                <option value="mean_amount">Средняя сумма</option>
+              </select>
+            </div>
+            <div class="chart-box">
+              <canvas id="profile-chart" role="img" aria-label="Дневные значения выбранной метрики"></canvas>
+              <p id="chart-empty" hidden>В выбранной поставке показатель недоступен. На графике показана история.</p>
+            </div>
+            <div class="chart-legend">
+              <span><i class="series"></i> История</span>
+              <span><i class="baseline"></i> Медиана</span>
+              <span><i class="current"></i> Текущий день</span>
+            </div>
+          </article>
+
+          <article class="card risk-panel">
+            <div class="panel-header"><div><h2>Прогноз ETL</h2><p>Логистическая регрессия</p></div><span class="model-badge" id="risk-label">—</span></div>
+            <div class="risk-body">
+              <div class="risk-number"><strong id="risk-value">—</strong><span>оценка риска</span></div>
+              <meter id="risk-meter" min="0" max="1" value="0" aria-label="Оценка риска"></meter>
+              <p class="threshold" id="risk-threshold"></p>
+              <fieldset id="telemetry">
+                <legend>Телеметрия запуска</legend>
+                <label for="lag">Задержка входа <output id="lag-value" for="lag"></output></label>
+                <input id="lag" name="lag" type="range" min="0" max="65">
+                <label for="retries">Повторы шагов <output id="retries-value" for="retries"></output></label>
+                <input id="retries" name="retries" type="range" min="0" max="5">
+                <label for="queue">Заполнение очереди <output id="queue-value" for="queue"></output></label>
+                <input id="queue" name="queue" type="range" min="0" max="100">
+                <label for="throughput">Скорость от нормы <output id="throughput-value" for="throughput"></output></label>
+                <input id="throughput" name="throughput" type="range" min="10" max="100">
+              </fieldset>
+            </div>
+          </article>
+        </section>
+
+        <section class="card table-panel" aria-labelledby="signals-title">
+          <div class="panel-header">
+            <div><h2 id="signals-title">Результаты проверок</h2><p id="scenario-event"></p></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Метрика</th><th>Текущий день</th><th>Медиана</th><th>Оценка редкости</th><th>Результат</th></tr></thead>
+              <tbody id="signal-rows"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="runs" class="card table-panel" aria-labelledby="history-title">
+          <div class="panel-header"><div><h2 id="history-title">История запусков</h2><p>Проверки в этом браузере</p></div></div>
+          <div id="history-empty" class="empty">Запусти проверку, чтобы сохранить первый результат.</div>
+          <div class="table-wrap" id="history-table" hidden>
+            <table>
+              <thead><tr><th>Время</th><th>Сценарий</th><th>Аномалии</th><th>Риск ETL</th></tr></thead>
+              <tbody id="history-rows"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <details class="card model-details">
+          <summary>Как оценены модели</summary>
+          <p>Детектор оценивает отклонение от медианы на отдельном историческом окне. При пороге 0,05 флаг означает, что подобные отклонения были редки в синтетической истории.</p>
+          <p id="evaluation"></p>
+        </details>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

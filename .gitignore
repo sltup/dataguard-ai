@@ -1,0 +1,11 @@
+project-context.sqlite3*
+__pycache__/
+.venv/
+.env
+.env.*
+!.env.example
+/var/
+/sites/dataguard-mvp/.openai/
+/warehouse/dbt/target/
+/warehouse/dbt/logs/
+/warehouse/dbt/.user.yml

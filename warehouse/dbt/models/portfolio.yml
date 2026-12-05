@@ -1,0 +1,46 @@
+version: 2
+
+sources:
+  - name: risk_inputs
+    schema: "{{ env_var('DATAGUARD_DBT_SOURCE_SCHEMA', 'dataguard_risk_demo') }}"
+    quoting:
+      schema: true
+      identifier: true
+    tables:
+      - name: portfolio_positions
+        identifier: "{{ env_var('DATAGUARD_DBT_SOURCE_TABLE', 'mortgage_portfolio') }}"
+
+models:
+  - name: stg_portfolio_risk_positions
+    description: Source positions mapped to the DataGuard column names with history preserved.
+  - name: portfolio_risk_mart
+    description: Published portfolio positions and an independent arithmetic RWA check.
+    columns:
+      - name: date
+        quote: true
+        data_tests: [not_null]
+      - name: recorded_at
+        data_tests: [not_null]
+      - name: expected_sa_rwa
+        description: SA exposure value multiplied by the supplied independent risk weight.
+      - name: sa_rwa_delta
+        description: Published RWA minus the reference amount for comparable SA positions.
+
+unit_tests:
+  - name: reconciles_sa_without_changing_published_rwa
+    model: portfolio_risk_mart
+    given:
+      - input: ref('stg_portfolio_risk_positions')
+        rows:
+          - {exposure_id: valid, currency: "\t rub ", risk_approach: " Standardised\t", sa_exposure_value: 120, reference_risk_weight: 1.5, risk_weight_rule_id: policy, rwa: 170}
+          - {exposure_id: irb, currency: eur, risk_approach: IRB, sa_exposure_value: 120, reference_risk_weight: 0.5, risk_weight_rule_id: policy, rwa: 99}
+          - {exposure_id: provenance, currency: RUB, risk_approach: sa, sa_exposure_value: 120, reference_risk_weight: 0.5, risk_weight_rule_id: " \t", rwa: 30}
+          - {exposure_id: negative_rwa, currency: RUB, risk_approach: sa, sa_exposure_value: 120, reference_risk_weight: 0.5, risk_weight_rule_id: policy, rwa: -1}
+          - {exposure_id: absent_weight, currency: RUB, risk_approach: sa, sa_exposure_value: 120, reference_risk_weight: null, risk_weight_rule_id: policy, rwa: 10}
+    expect:
+      rows:
+        - {exposure_id: valid, currency: RUB, risk_approach: sa, rwa: 170, expected_sa_rwa: 180.0, sa_rwa_delta: -10.0}
+        - {exposure_id: irb, currency: EUR, risk_approach: irb, rwa: 99, expected_sa_rwa: null, sa_rwa_delta: null}
+        - {exposure_id: provenance, currency: RUB, risk_approach: sa, rwa: 30, expected_sa_rwa: null, sa_rwa_delta: null}
+        - {exposure_id: negative_rwa, currency: RUB, risk_approach: sa, rwa: -1, expected_sa_rwa: 60.0, sa_rwa_delta: null}
+        - {exposure_id: absent_weight, currency: RUB, risk_approach: sa, rwa: 10, expected_sa_rwa: null, sa_rwa_delta: null}

@@ -1,0 +1,31 @@
+server {
+    listen 80;
+    server_name dataguard.example;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/dataguard-acme;
+        try_files $uri =404;
+    }
+
+    location / {
+        return 301 https://dataguard.example$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    server_name dataguard.example;
+
+    ssl_certificate /etc/letsencrypt/live/dataguard.example/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/dataguard.example/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    client_max_body_size 16m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8765;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_read_timeout 60s;
+    }
+}

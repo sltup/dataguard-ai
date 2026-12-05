@@ -1,0 +1,55 @@
+.account, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.account span { color: var(--text); font: 14px var(--mono); }
+.connection-grid, .report-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 19px; }
+.report-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 10px; }
+.connection-panel { padding: 3px 4px 5px; }
+.workspace-form, #auth { display: grid; gap: 13px; padding: 8px 16px 16px; }
+.workspace-form label, #auth label { display: grid; gap: 5px; font-size: 14px; color: var(--muted); min-width: 0; }
+.workspace-form input:not([type="checkbox"]), #auth input, .workspace-form select {
+  min-height: 39px;
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  color: var(--text);
+  background-color: var(--panel-2);
+  padding: 8px 10px;
+}
+.workspace-form select { padding-right: 28px; }
+.workspace-form .checkbox { display: flex; gap: 6px; align-items: center; }
+.checkbox input { margin-left: 0; accent-color: var(--accent); }
+.workspace-form > button { justify-self: start; }
+.field-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.secondary { padding: 8px 11px; border: 1px solid var(--edge); border-radius: 7px; color: var(--text); background: var(--panel-2); font-size: 14px; font-weight: 650; }
+.secondary:hover { border-color: var(--accent); }
+.secondary.quiet { color: var(--muted); }
+.secondary:disabled, .primary:disabled { cursor: default; opacity: .53; }
+#banner:empty { display: none; }
+#banner { margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 8px; color: var(--text); background: var(--panel); }
+#banner.error { color: var(--attention); border-color: #684147; }
+.auth-card { max-width: 510px; margin: 12px auto; padding: 19px 16px 9px; }
+.auth-card h1, .auth-card p { margin-inline: 16px; }
+.auth-card p { color: var(--muted); }
+.report-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 25px; }
+.report-heading h2 { overflow-wrap: anywhere; }
+.hint { color: var(--muted); font-size: 14px; margin: 5px 0; line-height: 1.4; }
+#checks td:last-child { color: var(--attention); }
+#checks td.clear { color: var(--accent); }
+.panel-header p { overflow-wrap: anywhere; }
+@media (max-width: 970px) { .connection-grid { grid-template-columns: 1fr; } }
+@media (max-width: 450px) { .field-pair { grid-template-columns: 1fr; } }
+.history-chart { height: 190px; min-height: 190px; margin-bottom: 12px; }
+#history-result-title, #monthly-result-title, #cohort-title, #job-title { margin: 0; font-size: 16px; }
+.monthly-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#analysis-jobs h2 { margin: 0; }
+#analysis-jobs { scroll-margin-top: 20px; }
+#analysis-jobs td:nth-child(3) { min-width: 130px; white-space: normal; }
+#analysis-jobs td .hint { display: block; min-width: 90px; }
+#monthly-models td:last-child, #cohort-coverage { white-space: normal; }
+#monthly-models td.alert, #cohort-signals td.alert, #job-signals td.alert { color: var(--attention); }
+#history-result td:last-child { white-space: normal; }
+#history-result td:last-child.alert { color: var(--attention); }
+.psk-details { padding: 12px 0 0; }
+.psk-details summary { padding: 0 16px 12px; cursor: pointer; color: var(--muted); }
+#psk-panel td.alert { color: var(--attention); }
+#psk-panel td a { color: var(--accent); }

@@ -1,0 +1,29 @@
+dataguard:
+  target: postgres
+  outputs:
+    postgres: &postgres
+      type: postgres
+      host: "{{ env_var('DATAGUARD_DBT_HOST', '127.0.0.1') }}"
+      port: "{{ env_var('DATAGUARD_DBT_PG_PORT', '5432') | int }}"
+      user: "{{ env_var('DATAGUARD_DBT_USER', 'dataguard_builder') }}"
+      password: "{{ env_var('DBT_ENV_SECRET_DATAGUARD_PASSWORD', '') }}"
+      dbname: "{{ env_var('DATAGUARD_DBT_DATABASE', 'dataguard_demo') }}"
+      schema: "{{ env_var('DATAGUARD_DBT_TARGET_SCHEMA', 'dataguard_dbt') }}"
+      sslmode: "{{ env_var('DATAGUARD_DBT_SSLMODE', 'prefer') }}"
+      threads: 2
+    greenplum:
+      <<: *postgres
+      type: greenplum
+    impala:
+      type: impala
+      host: "{{ env_var('DATAGUARD_DBT_HOST', '127.0.0.1') }}"
+      port: "{{ env_var('DATAGUARD_DBT_IMPALA_PORT', '21050') | int }}"
+      user: "{{ env_var('DATAGUARD_DBT_USER', 'dataguard_builder') }}"
+      password: "{{ env_var('DBT_ENV_SECRET_DATAGUARD_PASSWORD', '') }}"
+      schema: "{{ env_var('DATAGUARD_DBT_TARGET_SCHEMA', 'dataguard_dbt') }}"
+      auth_type: "{{ env_var('DATAGUARD_DBT_IMPALA_AUTH', 'ldap') }}"
+      use_ssl: "{{ env_var('DATAGUARD_DBT_IMPALA_TLS', 'true') | capitalize | as_bool }}"
+      use_http_transport: "{{ env_var('DATAGUARD_DBT_IMPALA_HTTP', 'false') | capitalize | as_bool }}"
+      usage_tracking: false
+      retries: 0
+      threads: 2

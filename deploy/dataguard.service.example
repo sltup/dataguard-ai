@@ -1,0 +1,19 @@
+[Unit]
+Description=DataGuard workspace
+After=network.target
+
+[Service]
+Type=simple
+User=dataguard
+WorkingDirectory=/opt/dataguard
+StateDirectory=dataguard
+StateDirectoryMode=0700
+UMask=0077
+Environment=DATAGUARD_SQLITE_ROOT=/var/lib/dataguard/sources
+EnvironmentFile=/etc/dataguard/workspace.env
+ExecStart=/opt/dataguard/.venv/bin/python -m dataguard.workspace --state /var/lib/dataguard/workspace.sqlite3
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=multi-user.target
