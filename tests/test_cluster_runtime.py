@@ -126,6 +126,60 @@ class ClusterRuntimeTest(unittest.TestCase):
             finally:
                 release.set()
 
+    def test_job_diagnostics_separate_source_contention_wait_and_execution(self):
+        first = self.connection(self.first, "first.example")
+        same_cluster = self.connection(self.second, "first.example")
+        second = self.connection(self.second, "second.example")
+        started = threading.Event()
+        release = threading.Event()
+        timestamp = 2000
+
+        def analyze(profile, password, **options):
+            if password == "temporary" and profile["host"] == "first.example":
+                started.set()
+                if not release.wait(5):
+                    raise RuntimeError("Test did not release its worker.")
+            return {"status": "ok"}
+
+        with patch("dataguard.analysis_jobs.time.time_ns", side_effect=lambda: timestamp * 1_000_000), \
+                patch("dataguard.workspace.profile_mart_history", side_effect=analyze):
+            try:
+                running_id = self.submit(first, self.first)[2]["id"]
+                self.assertTrue(started.wait(2))
+                timestamp = 4500
+                running = self.call("jobs/" + running_id, cookie=self.first)[2]["timing"]
+                self.assertEqual(running, {"queue_wait_ms": 0, "run_ms": 2500, "wait_reason": None})
+                waiting = self.submit(same_cluster, self.second)[2]
+                same_account = self.submit(first, self.first)[2]
+                self.assertEqual(same_account["timing"]["wait_reason"], "account")
+                self.assertEqual(waiting["timing"]["wait_reason"], "source")
+                timestamp = 7100
+                queued = self.call("jobs", cookie=self.second)[2]
+                self.assertEqual([job["id"] for job in queued], [waiting["id"]])
+                self.assertEqual(queued[0]["timing"],
+                                 {"queue_wait_ms": 2600, "run_ms": None, "wait_reason": "source"})
+                status, _, cancelled = self.call("jobs/" + waiting["id"] + "/cancel", {}, self.second)
+                self.assertEqual(status, 200)
+                self.assertEqual(cancelled["timing"],
+                                 {"queue_wait_ms": 2600, "run_ms": None, "wait_reason": None})
+                timestamp = 8500
+                status, _, retry = self.call("jobs/" + waiting["id"] + "/retry", {"password": "retry"}, self.second)
+                self.assertEqual(status, 202)
+                self.assertEqual(retry["timing"],
+                                 {"queue_wait_ms": 0, "run_ms": None, "wait_reason": "source"})
+                ready = self.submit(second, self.second)[2]
+                self.assertEqual(ready["timing"]["wait_reason"], "worker")
+            finally:
+                release.set()
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                completed = self.call("jobs/" + running_id, cookie=self.first)[2]
+                if completed["status"] == "succeeded":
+                    break
+                time.sleep(0.01)
+            self.assertEqual(completed["status"], "succeeded")
+            self.assertEqual(completed["timing"], {"queue_wait_ms": 0, "run_ms": 6500, "wait_reason": None})
+
     def test_agent_search_keeps_account_and_project_boundaries(self):
         query = {"question": "авария гидропортфель в Airflow", "project": "team-a"}
         sdk_event = {

@@ -8,13 +8,16 @@ from contextlib import closing, contextmanager
 from datetime import date, datetime, timedelta, timezone
 from importlib import import_module
 
+from .accounting import analyze_sheet, detect_sheet
 from .analytics import MAX_COLUMNS, TEXT_LIMIT, build_report, kind
-from .excel_source import open_sandbox
+from .column_roles import BASE_CURRENCY
+from .excel_source import MAX_ROWS as EXCEL_ROW_LIMIT, open_sandbox
 from .monthly_cohort import summarize_cohort
 from .monthly_reporting import month_end, summarize_monthly
 from .portfolio_risk import PORTFOLIO_FIELDS, PORTFOLIO_ROW_LIMIT, portfolio_field_issues, summarize_portfolio_risk
 from .psk import check_mart_psk
 from .relational import SourceInputError, is_relational, relational_reader, validate_dialect, validate_filename
+from .schema_assistant import resolve_roles
 from .table_checks import TableCheck, daily_select, parse_profiles, quote_identifier, summarize_profiles
 
 
@@ -286,20 +289,39 @@ def projections(columns, engine, unprofiled):
     return expressions
 
 
-def profile_table(profile, password, table, limit):
+def profile_table(profile, password, table, limit, *, role_advisor=None):
     if type(limit) is not int or not 1 <= limit <= SAMPLE_LIMIT:
         raise ValueError(f"Размер выборки должен быть от 1 до {SAMPLE_LIMIT} строк.")
     with source_reader(profile, password) as reader:
         schema = reader.schema
         metadata = reader.columns(table)
         columns = metadata[:MAX_COLUMNS]
+        layout = detect_sheet(columns) if profile["engine"] == "duckdb" else None
+        read_limit = EXCEL_ROW_LIMIT if layout else limit
         if columns:
             unprofiled = reader.unprofiled(columns)
-            rows = reader.sample(table, columns, limit + 1, unprofiled)
+            rows = reader.sample(table, columns, read_limit + 1, unprofiled)
     if not metadata:
         raise ValueError("Таблица не найдена в указанной схеме или недоступна для чтения.")
 
     report = build_report(columns, rows, limit, table, unprofiled=unprofiled)
+    if role_advisor is not None:
+        roles, status = resolve_roles(columns, rows[:limit], report, allow_accounting=profile["engine"] == "duckdb",
+                                      known_layout=layout is not None, advisor=role_advisor)
+        if roles["bank"] or roles["time"]:
+            report = build_report(columns, rows, limit, table, unprofiled=unprofiled,
+                                  bank_roles=roles["bank"], time_roles=roles["time"])
+        if roles["accounting"] and (layout := detect_sheet(columns, roles["accounting"])) is not None:
+            if len(rows) > read_limit:
+                read_limit = EXCEL_ROW_LIMIT
+                with source_reader(profile, password) as reader:
+                    rows = reader.sample(table, columns, read_limit + 1, unprofiled)
+        report["role_resolution"] = {
+            "status": status, "bindings": [{"column": name, "scope": scope, "role": role}
+                                           for scope, fields in roles.items() for name, role in fields.items()],
+        }
+    if layout is not None:
+        report.update(analyze_sheet(layout, columns, rows[:read_limit], complete=len(rows) <= read_limit))
     product = report["product"]
     psk = check_mart_psk(product, columns, rows[:limit])
     if psk is not None:
@@ -314,6 +336,7 @@ def profile_table(profile, password, table, limit):
         status = "family_inferred"
     return {
         "table": qualified_name,
+        "base_currency": BASE_CURRENCY,
         "mart": {"name": qualified_name, "product_id": product_id, "status": status},
         "column_limit": MAX_COLUMNS,
         "columns_limited": len(metadata) > MAX_COLUMNS,

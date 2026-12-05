@@ -70,6 +70,8 @@ function controlState() {
   selection.disabled = busy || !connections.length;
   for (const id of ["show-tables", "remove-connection", "analyze"]) el(id).disabled = busy || !selected;
   el("compare-history").disabled = busy || !activeMart || !historyForm.elements.day_column.value;
+  el("track-mart").disabled = busy || !activeMart;
+  analysis.elements.use_model.disabled = busy || !selected;
   el("compare-monthly").disabled = busy || !activeMart || !monthlyForm.elements.metric.value;
   el("compare-cohort").disabled = el("compare-monthly").disabled;
   el("background-cohort").disabled = el("compare-monthly").disabled;
@@ -77,6 +79,7 @@ function controlState() {
   el("import-dbt").disabled = busy || !dbtEngines.has(selectedProfile()?.engine);
   el("inspect-dbt").disabled = busy || !tableName.value.trim();
   const file = ["sqlite", "duckdb"].includes(selectedProfile()?.engine);
+  el("source-password-label").hidden = file;
   sourcePassword.disabled = busy || !selected || file;
   tableName.disabled = busy || !selected;
   for (const button of document.querySelectorAll("#auth button, #add-connection button, #excel-upload button, #logout")) {
@@ -111,6 +114,7 @@ function showAccount(username) {
   el("account-name").textContent = username || "";
   if (!username) {
     connections = [];
+    analysis.elements.use_model.checked = false;
     investigations.reset();
     selection.replaceChildren();
     resetSelection();
@@ -172,7 +176,12 @@ async function refreshConnections(preferred) {
   investigations.sources(connections);
   selection.replaceChildren(...connections.map((item) =>
     new Option(item.label + " · " + engines[item.engine], String(item.id))));
-  if (connections.length === 0) selection.add(new Option("Нет подключений", ""));
+  if (connections.length === 0) {
+    selection.add(new Option("Нет подключений", ""));
+    el("connection-setup").open = true;
+  } else if (preferred) {
+    el("connection-setup").open = false;
+  }
   if (preferred) selection.value = String(preferred);
   resetSelection();
 }
@@ -212,9 +221,10 @@ function prepareHistory(report) {
   dailyHistory = null;
   el("history-result").hidden = true;
   const byName = (column) => column.name.toLowerCase();
-  const dates = report.columns.filter((column) => column.type.toLowerCase() === "date" || column.kind === "text");
-  const preferredDay = dates.find((column) => /^(date|operating_date|operation_date|business_date|snapshot_date|report_date|as_of_date)$/i.test(column.name))
-    || dates.find((column) => column.type.toLowerCase() === "date");
+  const supportedDates = new Set((report.temporal?.columns ?? []).filter((field) => field.history_supported)
+    .map((field) => field.column));
+  const dates = report.columns.filter((column) => supportedDates.has(column.name));
+  const preferredDay = dates.find((column) => column.name === report.temporal?.suggested_history_column);
   const identifiers = report.columns.filter((column) => column.kind !== "opaque");
   const preferredNull = identifiers.find((column) => /^(contract_id|loan_id|deposit_id|account_id|event_id)$/i.test(column.name));
   const amounts = report.columns.filter((column) => column.kind === "numeric");
@@ -222,13 +232,103 @@ function prepareHistory(report) {
   setOptions(historyForm.elements.day_column, dates, "Выбери колонку даты", preferredDay);
   setOptions(historyForm.elements.null_column, identifiers, "Без доли NULL", preferredNull);
   setOptions(historyForm.elements.mean_column, amounts, "Без среднего", preferredMean);
-  if (!historyForm.elements.date.value) {
-    const now = new Date();
-    const previous = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12);
-    const two = (part) => String(part).padStart(2, "0");
-    historyForm.elements.date.value = [previous.getFullYear(), two(previous.getMonth() + 1), two(previous.getDate())].join("-");
-  }
+  historyForm.elements.date.value = "";
   controlState();
+}
+
+function renderTemporal(temporal) {
+  const roles = {
+    reporting: "Отчётный срез", event: "Событие или проводка", ingestion: "Загрузка или публикация",
+    recorded: "Версия доступна с", superseded: "Версия доступна до", valid_from: "Действует с",
+    valid_to: "Действует до", contract_start: "Открытие договора", maturity: "Окончание договора",
+    unassigned: "Роль не определена",
+  };
+  const formats = {
+    date: "DATE", iso_date: "YYYY-MM-DD", dotted_date: "ДД.ММ.ГГГГ", timestamp: "Дата и время",
+    month: "YYYY-MM", compact_date: "YYYYMMDD",
+  };
+  const cadence = {
+    monthly_period: "Месяц", month_end: "Конец месяца", quarter_end: "Конец квартала",
+    year_end: "Конец года", period_end: "Закрытие периода",
+  };
+  const note = {
+    suggested: "Для сравнения с историей предложена отчётная колонка.",
+    multiple_cutoffs: "Есть несколько отчётных дат. Выбери нужный срез для сравнения с историей.",
+    needs_conversion: "Отчётная дата требует приведения к DATE или YYYY-MM-DD для дневной истории.",
+    needs_role: "Отчётная дата не определена. В общем мониторинге используется время наблюдения.",
+    needs_confirmation: "Агент предложил отчётную дату. Выбери её в форме сравнения, если она соответствует нужному срезу.",
+  };
+  el("temporal-note").textContent = note[temporal?.status] || note.needs_role;
+  el("temporal-fields").replaceChildren();
+  for (const field of temporal?.columns ?? []) {
+    const role = roles[field.role] + (field.inferred ? " · предложено агентом" : "");
+    appendRow("temporal-fields", [field.column, role, field.formats.map((key) => formats[key]).join(", ") || "—",
+      cadence[field.cadence], `${field.parsed} из ${field.observed}`]);
+  }
+  el("temporal-table").hidden = !temporal?.columns.length;
+}
+
+function renderMartMonitor(monitoring) {
+  const button = el("track-mart");
+  button.textContent = monitoring ? "Повторить наблюдение" : "Подключить мониторинг";
+  if (!monitoring) {
+    el("mart-monitor-note").textContent = "Сохраняет схему и полный объём строк при чтении витрины.";
+    return;
+  }
+  const changes = { schema_changed: "изменилась схема", row_count_changed: "изменилось число строк",
+    accounting_findings_changed: "изменилось число бухгалтерских сигналов" };
+  const signals = monitoring.last_change?.codes.map((code) => changes[code]).join(", ");
+  const lastChange = signals ? ` Последнее изменение · ${new Date(monitoring.last_change.at).toLocaleString("ru")} · ${signals}.` : "";
+  const count = monitoring.row_count == null ? "Полный объём за пределами выборки." : `Строк ${number.format(monitoring.row_count)}.`;
+  el("mart-monitor-note").textContent = `Наблюдений ${monitoring.observations}. ${count}` + lastChange;
+}
+
+function renderAccounting(accounting) {
+  el("checks-heading").textContent = accounting ? "Бухгалтерские проверки" : "Проверки продукта";
+  el("accounting-panel").hidden = !accounting;
+  el("accounting-months").replaceChildren();
+  el("accounting-periods").hidden = !accounting?.periods.length;
+  if (!accounting) return;
+  const coverage = accounting.complete ? "Проверен весь лист" : "Проверена часть листа";
+  const currency = {
+    default: " Валюта по умолчанию — RUB.",
+    header: ` Валюта из заголовков — ${accounting.fixed_currency}.`,
+    conflicting_headers: " Заголовки указывают разные валюты. Для расчёта нужна колонка валюты.",
+  }[accounting.currency_basis] || "";
+  const layout = {
+    paired: "Дебет и кредит указаны в одной строке.",
+    split: "Баланс сверяется по документу, дате и валюте.",
+    in_out: "Поступления и выплаты указаны в отдельных колонках.",
+    signed: "Знак суммы определяет направление денежного потока.",
+  }[accounting.mode];
+  const recent = accounting.periods.slice(-120);
+  const periods = recent.length < accounting.periods.length ? " Показаны последние 120 строк по месяцам и валютам." : "";
+  el("accounting-note").textContent = `${coverage} · строк ${number.format(accounting.rows)}. ${layout}${currency}${periods}`;
+  for (const period of recent) {
+    appendRow("accounting-months", [period.month, period.currency, period.inflow, period.outflow, period.net]);
+  }
+}
+
+function renderRoleResolution(resolution) {
+  const field = el("role-resolution");
+  const roles = {
+    reporting: "отчётная дата", event: "дата операции", ingestion: "дата загрузки", date: "дата движения",
+    outstanding_principal: "основной долг", deposit_balance: "остаток вклада", available_balance: "доступный остаток",
+    authorization_amount: "сумма авторизации", payment_amount: "сумма платежа", exchange_rate: "курс",
+    instrument_price: "цена инструмента", guarantee_amount: "сумма гарантии", amount: "сумма проводки",
+    debit_amount: "сумма дебета", credit_amount: "сумма кредита", inflow: "поступления",
+    outflow: "выплаты", cash_amount: "сумма движения денег",
+  };
+  const notes = {
+    not_needed: "Профиль рассчитан по правилам DataGuard.",
+    unavailable: "Локальный агент недоступен. Профиль рассчитан по правилам DataGuard.",
+    rejected: "Ответ агента вышел за пределы допустимых ролей. Профиль рассчитан по правилам DataGuard.",
+    uncertain: "Не знаю. Для уточнения ролей агенту не хватило признаков.",
+  };
+  const selected = resolution?.bindings.map(({ column, role }) => `${column} → ${roles[role] ?? role}`).join(" · ");
+  const text = selected ? "Предложение агента · " + selected : notes[resolution?.status] || "";
+  field.textContent = text;
+  field.hidden = !text;
 }
 
 function prepareMonthly(report) {
@@ -378,9 +478,41 @@ const jobStatuses = {
   failed: "Ошибка", interrupted: "Прервано", cancelled: "Отменено",
 };
 
+const jobWaitReasons = {
+  worker: "Ждёт запуска",
+  account: "В аккаунте уже идёт расчёт",
+  source: "Координатор источника занят",
+};
+
+function elapsedJobTime(milliseconds) {
+  const seconds = Math.floor(milliseconds / 1000);
+  if (seconds === 0) return milliseconds ? "меньше 1 с" : "0 с";
+  if (seconds < 60) return seconds + " с";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return minutes + " мин " + seconds % 60 + " с";
+  return Math.floor(minutes / 60) + " ч " + minutes % 60 + " мин";
+}
+
+function updateJobTiming(jobs) {
+  const hints = el("jobs-list").querySelectorAll(".job-timing");
+  jobs.forEach(({ timing }, index) => {
+    const parts = [];
+    if (timing?.wait_reason) parts.push(jobWaitReasons[timing.wait_reason]);
+    if (timing?.queue_wait_ms != null) parts.push("Ожидание " + elapsedJobTime(timing.queue_wait_ms));
+    if (timing?.run_ms != null) parts.push("Расчёт " + elapsedJobTime(timing.run_ms));
+    const hint = hints[index];
+    const text = parts.join(" · ");
+    if (hint.textContent !== text) hint.textContent = text;
+    hint.hidden = !text;
+  });
+}
+
 function renderJobs(jobs) {
-  const next = JSON.stringify(jobs);
-  if (renderedJobs === next) return;
+  const next = JSON.stringify(jobs.map(({ timing, ...job }) => job));
+  if (renderedJobs === next) {
+    updateJobTiming(jobs);
+    return;
+  }
   renderedJobs = next;
   el("jobs-table").hidden = jobs.length === 0;
   const active = jobs.filter(({ status }) => ["queued", "running"].includes(status)).length;
@@ -396,6 +528,9 @@ function renderJobs(jobs) {
       job.date, job.cached ? "Готово · из кэша" : jobStatuses[job.status],
       new Date(job.created_at * 1000).toLocaleString("ru"),
     ]);
+    const timing = document.createElement("span");
+    timing.className = "hint job-timing";
+    row.cells[2].append(timing);
     if (job.error) {
       const error = document.createElement("span");
       error.className = "hint";
@@ -415,6 +550,7 @@ function renderJobs(jobs) {
       cell.append(button);
     }
   }
+  updateJobTiming(jobs);
 }
 
 async function refreshJobs() {
@@ -503,6 +639,7 @@ el("agent-search").addEventListener("submit", (event) => {
     list.hidden = response.evidence.length === 0;
     el("agent-search-status").textContent = response.status === "indexing"
       ? "Обновляю индекс проектов. Повтори поиск через несколько секунд."
+      : response.decision === "unknown" ? "Не знаю. Недостаточно фактов для ответа."
       : response.evidence.length ? (response.mode === "ollama" ? "Ollama · " : "") + response.answer
         : "По этому вопросу в твоих проектах пока нет подходящих материалов.";
     for (const fact of response.evidence) {
@@ -556,6 +693,7 @@ function drawHistory() {
   canvas.width = Math.round(width * scale);
   canvas.height = Math.round(height * scale);
   const ctx = canvas.getContext("2d");
+  const palette = getComputedStyle(document.documentElement);
   ctx.scale(scale, scale);
 
   const high = Math.max(1, ...points.map((point) => point.rows));
@@ -567,8 +705,8 @@ function drawHistory() {
   const y = (rows) => bottom - rows / high * (bottom - top);
   ctx.font = "11px IBM Plex Mono, monospace";
   ctx.textBaseline = "middle";
-  ctx.fillStyle = "#a3b4c8";
-  ctx.strokeStyle = "#27374a";
+  ctx.fillStyle = palette.getPropertyValue("--muted").trim();
+  ctx.strokeStyle = palette.getPropertyValue("--chart-grid").trim();
   const levels = [...new Set([0, Math.round(high / 2), high])];
   for (const value of levels) {
     const line = y(value);
@@ -587,13 +725,13 @@ function drawHistory() {
     if (index === 0) ctx.moveTo(x(index), y(point.rows));
     else ctx.lineTo(x(index), y(point.rows));
   });
-  ctx.strokeStyle = "#56e7bc";
+  ctx.strokeStyle = palette.getPropertyValue("--accent").trim();
   ctx.lineWidth = 2;
   ctx.stroke();
   const current = points.at(-1);
   ctx.beginPath();
   ctx.arc(right, y(current.rows), 4, 0, Math.PI * 2);
-  ctx.fillStyle = dailyHistory.signals[0].status === "anomaly" ? "#ff9a89" : "#56e7bc";
+  ctx.fillStyle = dailyHistory.signals[0].status === "anomaly" ? palette.getPropertyValue("--attention").trim() : palette.getPropertyValue("--accent").trim();
   ctx.fill();
   canvas.setAttribute("aria-label", "Число строк с " + points[0].date + " по " + current.date +
     ". В выбранный день " + number.format(current.rows) + " строк.");
@@ -693,9 +831,19 @@ function renderReport(report) {
     ? (report.product.basis === "values" ? "Признаки в значениях полей " : "Признаки в полях ") +
       evidence.join(", ") + "."
     : "В выборке недостаточно признаков продукта.";
-  el("classification").textContent = martStatus === "needs_review"
-    ? basis + " Нужна витрина одного продукта."
-    : basis;
+  const review = {
+    competing_signals: "Поля дают признаки нескольких семейств.",
+    conflicting_values: "Поля с типом продукта противоречат друг другу.",
+    conflicting_schema: "Значения и структура указывают на разные продукты.",
+    unrecognised_values: "В поле продукта есть нераспознанные метки.",
+    multiple_products: "В выборке есть разные продукты.",
+    multiple_codes: "В выборке есть разные продуктовые коды.",
+  };
+  el("classification").textContent = [review[report.product.reason], basis].filter(Boolean).join(" ");
+  renderTemporal(report.temporal);
+  renderMartMonitor(report.monitoring);
+  renderAccounting(report.accounting);
+  renderRoleResolution(report.role_resolution);
   el("profiles").replaceChildren();
   for (const column of report.columns) {
     const nulls = column.null_rate === null ? "—" : number.format(column.null_count) + " · " + percent.format(column.null_rate);
@@ -973,6 +1121,7 @@ analysis.addEventListener("submit", (event) => {
     try {
       report = await api("profile", {
         ...selected, password: sourcePassword.value, limit: Number(analysis.elements.limit.value),
+        use_model: analysis.elements.use_model.checked,
       });
     } catch (error) {
       if (dbtEngines.has(selectedProfile()?.engine)) {
@@ -983,11 +1132,24 @@ analysis.addEventListener("submit", (event) => {
     }
     activeMart = selected;
     renderReport(report);
+    el("report-title").focus({ preventScroll: true });
+    el("report").scrollIntoView({ block: "start" });
     message("Отчёт готов.");
   }, "Считываю схему и выборку витрины…");
 });
 
 historyForm.elements.day_column.addEventListener("change", controlState);
+el("track-mart").addEventListener("click", () => {
+  if (!activeMart || busy) return;
+  perform(async () => {
+    const report = await api("profile", {
+      ...activeMart, monitor: true, password: sourcePassword.value, limit: Number(analysis.elements.limit.value),
+      use_model: analysis.elements.use_model.checked,
+    });
+    renderReport(report);
+    message("Наблюдение записано.");
+  }, "Обновляю общий мониторинг…");
+});
 historyForm.addEventListener("submit", (event) => {
   event.preventDefault();
   if (!activeMart) return;

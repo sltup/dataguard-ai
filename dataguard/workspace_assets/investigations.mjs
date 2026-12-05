@@ -1,5 +1,5 @@
 const el = (id) => document.getElementById(id);
-const kinds = ["demo", "passport", "reconciliation", "run"];
+const kinds = ["demo", "ml", "passport", "reconciliation", "run"];
 const collections = { passport: "passports", reconciliation: "reconciliations", run: "runs" };
 const supported = new Set(["postgres", "greenplum", "impala", "duckdb"]);
 const marks = {
@@ -46,6 +46,30 @@ function renderDemo(report, result) {
   const facts = node("ul");
   for (const fact of report.evidence) facts.append(evidenceAnchor(node("li", fact.text), fact.id));
   result.append(facts);
+}
+
+const bankModels = {
+  share_gap: "Разница долей", median_mad: "Медиана и MAD", isolation_forest: "Isolation Forest",
+  shrinkage_covariance: "Ledoit–Wolf", ridge: "Ridge с нагрузкой", quantile_boosting: "Квантильный бустинг",
+  logistic: "Логистическая регрессия", classification_boosting: "Градиентный бустинг",
+};
+
+function renderBankML(report, product, result) {
+  const test = report.cases[product];
+  const percent = new Intl.NumberFormat("ru", { style: "percent", maximumFractionDigits: 1 });
+  result.append(node("h3", test.title), node("p", test.description));
+  result.append(node("p", `Синтетический тест · ${test.test_period.join(" — ")} · ${test.sizes.test} дней`));
+  result.append(table(["Модель", "Найдено инцидентов", "Полнота", "Ложные тревоги на здоровых днях", "Average precision"],
+    Object.entries(test.models).map(([name, { test: metrics }]) => [
+      bankModels[name] + (name === test.baseline ? " · базовая" : ""),
+      `${metrics.detected} из ${metrics.incidents}`, percent.format(metrics.recall),
+      `${metrics.false_alarms} из ${metrics.healthy} (${percent.format(metrics.false_alarm_rate)})`,
+      percent.format(metrics.average_precision),
+    ])));
+  const gate = `Критерий пилота: до ${percent.format(report.false_alarm_budget)} ложных тревог и прирост полноты от ${Math.round(report.min_recall_gain * 100)} п. п.`;
+  result.append(node("p", gate));
+  result.append(node("p", test.candidate ? "Кандидат для проверки на истории витрины — " + bankModels[test.candidate]
+    : "Порог допуска не пройден. Базовый метод остаётся точкой сравнения."));
 }
 
 function renderPassport(report, result) {
@@ -172,7 +196,7 @@ export function setupInvestigations({ api, perform, message, submitAnalysis }) {
   }
 
   async function loadHistory(kind, preferred) {
-    if (kind === "demo") {
+    if (kind === "demo" || kind === "ml") {
       history.hidden = true;
       return;
     }
@@ -220,6 +244,16 @@ export function setupInvestigations({ api, perform, message, submitAnalysis }) {
     if (token === revision) show("demo", report);
     message("");
   }, "Воспроизводим инцидент…");
+
+  submit("open-bank-ml", async ({ product }, token) => {
+    const report = await api("investigations/bank-ml");
+    if (token !== revision) return;
+    clearResult();
+    renderBankML(report, product, result);
+    result.hidden = false;
+    result.focus();
+    message("");
+  }, "Загружаю сравнение моделей…");
 
   submit("capture-passport", async (values, token) => {
     const report = await api(endpoint("passport"), { ...values, id: Number(values.id), as_of: values.as_of + "Z" });
@@ -298,7 +332,9 @@ export function setupInvestigations({ api, perform, message, submitAnalysis }) {
       item.append(link);
       list.append(item);
     }
-    answer.replaceChildren(node("p", data.mode === "ollama" ? "Отбор фактов · Ollama" : "Отбор фактов · правила DataGuard"),
+    const heading = data.decision === "unknown" ? "Не знаю. Недостаточно фактов для ответа."
+      : data.mode === "ollama" ? "Факты, выбранные агентом" : "Найденные факты";
+    answer.replaceChildren(node("p", heading),
       list, node("p", data.next_step));
     if (data.action === "review_versions" && opened.kind === "passport") {
       const link = node("a", "Открыть повторную проверку среза");

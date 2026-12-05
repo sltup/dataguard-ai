@@ -14,6 +14,7 @@ from xml.sax.saxutils import escape
 from uuid import uuid4
 from zipfile import ZipFile
 
+from dataguard.accounting import analyze_sheet, detect_sheet
 from dataguard.excel_source import EXCEL_MIME, import_workbook
 from dataguard.table_source import profile_monthly_reporting, profile_table
 from dataguard.workspace import create_server
@@ -74,6 +75,74 @@ def fixture_xlsx():
 
 @unittest.skipUnless(HAS_EXCEL, "install the optional spreadsheet import dependencies")
 class ExcelSourceTest(unittest.TestCase):
+    def test_accounting_omits_incomplete_groups_and_handles_signed_cashflow(self):
+        journal_columns = [(name, "text") for name in ("journal_id", "currency", "debit_amount", "credit_amount")]
+        journal = analyze_sheet(detect_sheet(journal_columns), journal_columns, [
+            ("one", "USD", 100, None), ("one", None, None, 100),
+        ], complete=True)
+        checks = {item["id"]: item for item in journal["checks"]}
+        self.assertEqual(checks["journal_balance"]["evaluated"], 0)
+        self.assertEqual(checks["journal_row_inputs"]["violations"], 1)
+
+        flow_columns = [(name, "text") for name in ("Дата", "Сумма ДДС")]
+        flow = analyze_sheet(detect_sheet(flow_columns), flow_columns, [
+            ("2026-09-10", "9,50"), ("2026-09-10", "-2.25"), ("2026-09-11", None),
+        ], complete=True)
+        self.assertEqual(flow["accounting"]["periods"][0]["net"], "7.25")
+        self.assertEqual(flow["checks"][0]["violations"], 1)
+
+        flow_columns = [(name, "text") for name in ("Дата", "Поступления", "Выплаты")]
+        flow = analyze_sheet(detect_sheet(flow_columns), flow_columns, [
+            ("2026-09-11", None, None), ("2026-09-12", 0, None),
+        ], complete=True)
+        self.assertEqual(flow["checks"][0]["violations"], 1)
+        self.assertEqual(flow["accounting"]["periods"][0]["net"], "0")
+
+    def test_imports_journal_and_cashflow_and_checks_the_whole_sheet(self):
+        from openpyxl import Workbook
+
+        workbook = Workbook()
+        journal = workbook.active
+        journal.title = "Лист 12"
+        journal.append(["Номер операции", "Номер строки", "Дата проводки", "Сумма Дт", "Сумма Кт"])
+        journal.append(["private-doc", 1, "01.09.2026", "1 000,50", None])
+        journal.append(["private-doc", 2, "01.09.2026", None, 1000.50])
+        journal.append(["private-doc-2", 1, "01.09.2026", 30, None])
+        journal.append(["private-doc-2", 1, "01.09.2026", None, 20])
+        cashflow = workbook.create_sheet("Лист 15")
+        cashflow.append(["Дата операции", "Валюта", "Поступления", "Выплаты", "Входящий остаток", "Исходящий остаток"])
+        cashflow.append([date(2026, 9, 1), "RUB", "100,25", 10, 0, "90,25"])
+        cashflow.append([date(2026, 9, 2), "USD", 20, 1, 0, 7])
+        cashflow.append([date(2026, 9, 3), None, 200, 1, 0, 199])
+        content = BytesIO()
+        workbook.save(content)
+        with TemporaryDirectory() as place:
+            path = Path(place) / "accounting.duckdb"
+            tables = import_workbook(content.getvalue(), path)
+            profile = {"engine": "duckdb", "auth": "LOCAL", "schema": "main",
+                       "_sandbox_path": str(path), "sheets": tables}
+            report = profile_table(profile, "", journal.title, 1)
+            self.assertTrue(report["sample"]["limited"])
+            self.assertEqual(report["product"]["id"], "accounting_journal")
+            self.assertEqual(report["accounting"]["rows"], 4)
+            self.assertTrue(report["accounting"]["complete"])
+            self.assertTrue(report["accounting"]["currency_defaulted"])
+            checks = {item["id"]: item for item in report["checks"]}
+            self.assertEqual(checks["journal_balance"]["evaluated"], 2)
+            self.assertEqual(checks["journal_balance"]["violations"], 1)
+            self.assertEqual(checks["journal_duplicate_line"]["violations"], 1)
+            self.assertNotIn("private-doc", json.dumps(report))
+
+            report = profile_table(profile, "", cashflow.title, 1)
+            self.assertEqual(report["product"]["id"], "accounting_cashflow")
+            self.assertEqual(report["accounting"]["periods"], [
+                {"month": "2026-09", "currency": "RUB", "inflow": "100.25", "outflow": "10", "net": "90.25"},
+                {"month": "2026-09", "currency": "USD", "inflow": "20", "outflow": "1", "net": "19"},
+            ])
+            checks = {item["id"]: item for item in report["checks"]}
+            self.assertEqual(checks["cashflow_row_inputs"]["violations"], 1)
+            self.assertEqual(checks["cashflow_balance"]["violations"], 1)
+
     def test_import_preserves_numeric_types_and_uses_existing_analytics(self):
         from duckdb import connect
 

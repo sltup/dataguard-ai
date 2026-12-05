@@ -97,7 +97,7 @@ class IncidentDemoTest(unittest.TestCase):
     def test_agent_rejects_references_outside_current_incident(self):
         report = demo_incident("credit-duplicate")
         with patch("dataguard.investigations.os.environ", {"DATAGUARD_OLLAMA_MODEL": "local"}):
-            with patch("dataguard.investigations.ask_local_model", return_value={"evidence_ids": ["foreign"]}):
+            with patch("dataguard.investigations.ask_local_model", return_value={"decision": "select", "evidence_ids": ["foreign"]}):
                 answer = investigation_answer("Что произошло?", report["evidence"])
         self.assertEqual(answer["mode"], "rules")
         self.assertTrue({item["id"] for item in answer["evidence"]} <= {item["id"] for item in report["evidence"]})
@@ -107,11 +107,21 @@ class IncidentDemoTest(unittest.TestCase):
     def test_local_model_can_select_only_verifiable_facts(self):
         report = demo_incident("credit-duplicate")
         with patch("dataguard.investigations.os.environ", {"DATAGUARD_OLLAMA_MODEL": "local"}):
-            with patch("dataguard.investigations.ask_local_model", return_value={"evidence_ids": ["versions"]}):
+            with patch("dataguard.investigations.ask_local_model", return_value={"decision": "select", "evidence_ids": ["versions"]}):
                 answer = investigation_answer("Когда изменился RWA?", report["evidence"])
         self.assertEqual(answer["mode"], "ollama")
         self.assertEqual(answer["evidence"], [report["evidence"][1]])
         self.assertEqual(answer["action"], "review_versions")
+
+    def test_explicit_abstention_stays_unknown_even_when_rules_found_evidence(self):
+        report = demo_incident("credit-duplicate")
+        with patch.dict("os.environ", {"DATAGUARD_OLLAMA_MODEL": "local"}), \
+                patch("dataguard.investigations.ask_local_model", return_value={"decision": "unknown", "evidence_ids": []}):
+            answer = investigation_answer("Почему был дубль договора?", report["evidence"])
+        self.assertEqual(answer["decision"], "unknown")
+        self.assertEqual(answer["mode"], "ollama")
+        self.assertEqual(answer["evidence"], [])
+        self.assertEqual(answer["action"], "collect_evidence")
 
     @unittest.skipUnless(HAS_DUCKDB, "install the optional DuckDB dependency")
     def test_later_supersession_keeps_the_old_portfolio_fingerprint(self):
@@ -167,6 +177,14 @@ class InvestigationsHttpTest(unittest.TestCase):
         status, headers, _ = self.call("signup", {"username": username, "password": "a-test-passphrase"})
         self.assertEqual(status, 201)
         return headers["Set-Cookie"].split(";", 1)[0]
+
+    def test_bank_ml_lab_serves_the_static_benchmark_to_signed_in_users(self):
+        self.assertEqual(self.call("investigations/bank-ml")[0], 401)
+        status, _, report = self.call("investigations/bank-ml", cookie=self.cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(report["data"], "synthetic")
+        self.assertEqual(set(report["cases"]), {"cards", "payments", "deposits"})
+        self.assertEqual(self.call("investigations/bank-ml", cookie=self.other)[2], report)
 
     def test_openlineage_receiver_deduplicates_and_preserves_terminal_status(self):
         completed = event("COMPLETE", 4, outputs=[{"namespace": "postgres://demo", "name": "risk.mart"}])

@@ -1,6 +1,8 @@
 import http.client
 import json
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -393,6 +395,56 @@ class WorkspaceTest(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(result["sample"]["rows"], 20)
             check.assert_called_once_with(connection, "request-only", "Loan Positions", 200)
+            body = {"id": connection["id"], "table": "Loan Positions", "limit": 200}
+            status, _, _ = self.call("POST", "/api/profile", {**body, "use_model": "yes"}, cookie)
+            self.assertEqual(status, 400)
+            with patch.dict("os.environ", {"DATAGUARD_OLLAMA_MODEL": "test-model"}), \
+                    patch("dataguard.workspace.ask_column_roles", return_value={"c0": "unknown"}) as advise:
+                status, _, _ = self.call("POST", "/api/profile", {**body, "use_model": True}, cookie)
+                self.assertEqual(status, 200)
+                resolver = check.call_args.kwargs["role_advisor"]
+                self.assertEqual(resolver({}, {"c0": ["unknown"]}), {"c0": "unknown"})
+                advise.assert_called_once_with("test-model", {}, {"c0": ["unknown"]})
+
+    def test_unknown_mart_can_be_monitored_without_a_business_date(self):
+        owner = self.sign_up("monitorowner")
+        outsider = self.sign_up("monitorother")
+        root = self.state.parent / "monitor_sources"
+        folder = root / "monitorowner"
+        folder.mkdir(parents=True)
+        path = folder / "base.sqlite3"
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("CREATE TABLE opaque_mart (x INTEGER, y TEXT)")
+            db.execute("INSERT INTO opaque_mart VALUES (1, 'sample-identifier')")
+        _, _, source = self.call("POST", "/api/connections", {
+            "label": "Local", "engine": "sqlite", "database": path.name,
+        }, owner)
+        body = {"id": source["id"], "table": "opaque_mart", "limit": 20}
+        with patch.dict("os.environ", {"DATAGUARD_SQLITE_ROOT": str(root)}):
+            status, _, first = self.call("POST", "/api/profile", body, owner)
+            self.assertEqual(status, 200)
+            self.assertEqual(first["product"]["id"], "unknown")
+            self.assertIsNone(first.get("monitoring"))
+            status, _, tracked = self.call("POST", "/api/profile", {**body, "monitor": True}, owner)
+            self.assertEqual(status, 200)
+            self.assertEqual(tracked["monitoring"]["observations"], 1)
+            self.assertEqual(tracked["monitoring"]["changes"], [])
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("ALTER TABLE opaque_mart ADD COLUMN z NUMERIC")
+                db.execute("INSERT INTO opaque_mart VALUES (2, NULL, 42)")
+            _, _, repeated = self.call("POST", "/api/profile", body, owner)
+            state = repeated["monitoring"]
+            self.assertEqual(state["observations"], 2)
+            self.assertEqual(state["changes"], ["schema_changed", "row_count_changed"])
+            self.assertEqual(self.call("POST", "/api/profile", {**body, "monitor": True}, outsider)[0], 404)
+            _, _, capped = self.call("POST", "/api/profile", {**body, "limit": 1}, owner)
+            self.assertNotIn("row_count_changed", capped["monitoring"]["changes"])
+            self.assertNotIn("sample-identifier", json.dumps(state))
+            args = [sys.executable, "-m", "dataguard.mart_monitor", "--state", str(self.state),
+                    "--owner", "monitorowner", "--connection-id", str(source["id"]), "--table", "opaque_mart"]
+            result = subprocess.run(args, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["observations"], 4)
 
 
 class PublicWorkspaceTest(unittest.TestCase):

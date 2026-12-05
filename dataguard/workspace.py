@@ -12,7 +12,7 @@ import shutil
 import sqlite3
 import time
 from contextlib import closing, contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -30,6 +30,7 @@ from .investigations import (
 from .parquet_reports import PARQUET_MIME, report_folder, saved_parquet, write_cohort_parquet
 from .reconciliation import reconcile
 from .relational import SourceInputError
+from .schema_assistant import ask_column_roles
 from .table_source import (
     SourceError,
     capture_portfolio,
@@ -176,6 +177,14 @@ class State:
                     profile TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS user_connections ON connections(user_id, id);
+                CREATE TABLE IF NOT EXISTS mart_monitors (
+                    connection_id INTEGER NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+                    table_name TEXT NOT NULL,
+                    observations INTEGER NOT NULL,
+                    observed_at TEXT NOT NULL,
+                    snapshot TEXT NOT NULL,
+                    PRIMARY KEY (connection_id, table_name)
+                );
                 CREATE TABLE IF NOT EXISTS workspace_audit (
                     id INTEGER PRIMARY KEY,
                     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -208,6 +217,55 @@ class State:
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("PRAGMA foreign_keys=ON")
             yield db
+
+    def observe_mart(self, owner, connection_id, table, report, *, register):
+        with self.transaction() as db:
+            db.execute("BEGIN IMMEDIATE")
+            previous = db.execute("""
+                SELECT m.observations, m.observed_at, m.snapshot FROM mart_monitors m
+                JOIN connections c ON c.id = m.connection_id
+                WHERE c.user_id = ? AND m.connection_id = ? AND m.table_name = ?
+            """, (owner, connection_id, table)).fetchone()
+            if previous is None and not register:
+                return None
+            accounting = report.get("accounting")
+            full_accounting = accounting is not None and accounting["complete"]
+            sample = report["sample"]
+            row_count = accounting["rows"] if full_accounting else (sample["rows"] if not sample["limited"] else None)
+            snapshot = {
+                "schema": sorted([field["name"], field["type"]] for field in report["columns"])
+                if not report["columns_limited"] else None,
+                "row_count": row_count,
+                "accounting_findings": {item["id"]: item["violations"] for item in report["checks"]}
+                if full_accounting else None,
+            }
+            changes = []
+            last_change = None
+            if previous is not None:
+                before = json.loads(previous[2])
+                last_change = before.get("last_change")
+                for key in ("schema", "row_count", "accounting_findings"):
+                    if before.get(key) is not None and snapshot[key] is not None and before[key] != snapshot[key]:
+                        changes.append(key + "_changed")
+            observations = 1 if previous is None else previous[0] + 1
+            observed = datetime.now(timezone.utc).isoformat()
+            if changes:
+                last_change = {"at": observed, "codes": changes}
+            snapshot["last_change"] = last_change
+            updated = db.execute("""
+                INSERT INTO mart_monitors (connection_id, table_name, observations, observed_at, snapshot)
+                SELECT id, ?, ?, ?, ? FROM connections WHERE id = ? AND user_id = ?
+                ON CONFLICT(connection_id, table_name) DO UPDATE SET
+                    observations = excluded.observations, observed_at = excluded.observed_at,
+                    snapshot = excluded.snapshot
+            """, (table, observations, observed, json.dumps(snapshot, ensure_ascii=False), connection_id, owner))
+            if not updated.rowcount:
+                raise RequestError(404, "Подключение не найдено.")
+            return {
+                "observations": observations, "observed_at": observed,
+                "previous_at": previous[1] if previous is not None else None, "changes": changes,
+                "row_count": snapshot["row_count"], "last_change": last_change,
+            }
 
     def authenticate(self, body, signup):
         username = text_field(body, "username", 32).casefold()
@@ -535,6 +593,8 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
         state = self.server.state
         store = state.investigations
         base = "/api/investigations/"
+        if path == base + "bank-ml" and body is None:
+            return self.respond(200, (STATIC / "bank-ml.json").read_bytes(), "application/json")
         if path == base + "reconciliations/jobs" and body is not None:
             request_key = UUID(text_field(body, "request_id", 36)).hex
             request, profiles, passwords = comparison_inputs(state, owner, body)
@@ -729,6 +789,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                 ])
                 if chosen["mode"] == "ollama":
                     result["mode"] = "ollama"
+                    result["decision"] = chosen["decision"]
                     result["evidence"] = [facts[item["id"]] for item in chosen["evidence"]]
                     result["answer"] = result["evidence"][0]["summary"] if result["evidence"] else None
             return self.json(200, result)
@@ -779,7 +840,16 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             if profile["engine"] == "duckdb" and table not in {sheet["table"] for sheet in profile["sheets"]}:
                 raise RequestError(404, "Лист не найден в выбранной книге.")
             if path == "/api/profile":
-                report = profile_table(profile, password, table, body.get("limit", 300))
+                register_monitor = body.get("monitor", False)
+                use_model = body.get("use_model", False)
+                if type(register_monitor) is not bool or type(use_model) is not bool:
+                    raise ValueError("Опции мониторинга и агента должны быть логическими значениями.")
+                options = {}
+                if use_model:
+                    model = os.environ.get("DATAGUARD_OLLAMA_MODEL")
+                    options["role_advisor"] = lambda context, allowed: ask_column_roles(model, context, allowed)
+                report = profile_table(profile, password, table, body.get("limit", 300), **options)
+                report["monitoring"] = state.observe_mart(owner, profile["id"], table, report, register=register_monitor)
                 lineage = state.dbt_report(owner, profile, table)
                 if lineage is not None:
                     report["dbt_lineage"] = lineage

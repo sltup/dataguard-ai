@@ -101,6 +101,7 @@ function init(data) {
     canvas.width = Math.round(width * ratio);
     canvas.height = Math.round(height * ratio);
     const ctx = canvas.getContext("2d");
+    const palette = getComputedStyle(document.documentElement);
     ctx.scale(ratio, ratio);
 
     if (signal.center !== null) values.push(signal.center);
@@ -117,8 +118,8 @@ function init(data) {
     const y = (value) => bottom - (value - low) / (high - low) * (bottom - top);
     ctx.font = "11px IBM Plex Mono, monospace";
     ctx.textBaseline = "middle";
-    ctx.fillStyle = "#a3b4c8";
-    ctx.strokeStyle = "#27374a";
+    ctx.fillStyle = palette.getPropertyValue("--muted").trim();
+    ctx.strokeStyle = palette.getPropertyValue("--chart-grid").trim();
     ctx.lineWidth = 1;
     for (let tick = 0; tick <= 4; tick += 1) {
       const value = low + (high - low) * tick / 4;
@@ -138,7 +139,7 @@ function init(data) {
 
     if (signal.center !== null) {
       ctx.setLineDash([5, 4]);
-      ctx.strokeStyle = "#8293ac";
+      ctx.strokeStyle = palette.getPropertyValue("--chart-baseline").trim();
       ctx.beginPath();
       ctx.moveTo(left, y(signal.center));
       ctx.lineTo(right, y(signal.center));
@@ -147,7 +148,7 @@ function init(data) {
     }
 
     let started = false;
-    ctx.strokeStyle = "#56e7bc";
+    ctx.strokeStyle = palette.getPropertyValue("--accent").trim();
     ctx.lineWidth = 2;
     ctx.beginPath();
     for (const [index, day] of series.entries()) {
@@ -166,9 +167,9 @@ function init(data) {
       const py = y(signal.observed);
       ctx.beginPath();
       ctx.arc(px, py, 8, 0, Math.PI * 2);
-      ctx.fillStyle = "#172333";
+      ctx.fillStyle = palette.getPropertyValue("--panel-2").trim();
       ctx.fill();
-      ctx.strokeStyle = signal.status === "anomaly" ? "#ff9a89" : "#56e7bc";
+      ctx.strokeStyle = signal.status === "anomaly" ? palette.getPropertyValue("--attention").trim() : palette.getPropertyValue("--accent").trim();
       ctx.stroke();
       ctx.beginPath();
       ctx.arc(px, py, 3, 0, Math.PI * 2);

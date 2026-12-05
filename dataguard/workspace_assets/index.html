@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="light">
   <title>DataGuard AI · Мои подключения</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/workspace.css">
@@ -17,11 +17,11 @@
         <span>DataGuard<span class="brand-ai"> AI</span></span>
       </a>
       <nav aria-label="Навигация">
-        <a class="nav-link active" href="/" aria-current="page"><span aria-hidden="true">▦</span> Мои подключения</a>
+        <a class="nav-link active" href="/" aria-current="page">Мои подключения</a>
         <a class="nav-link" id="jobs-link" href="#analysis-jobs" hidden>Фоновые расчёты</a>
         <a class="nav-link" id="investigations-link" href="#investigations" hidden>Расследования</a>
         <a class="nav-link" id="agent-link" href="#workspace-agent" hidden>Мой агент</a>
-        <a class="nav-link" href="/demo/"><span aria-hidden="true">∿</span> Демо моделей</a>
+        <a class="nav-link" href="/demo/">Демо моделей</a>
       </nav>
       <div class="sidebar-footer">
         <span class="workspace-icon" aria-hidden="true">DG</span>
@@ -54,7 +54,7 @@
           <div class="intro">
             <div>
               <h1>Мои подключения</h1>
-              <p class="subtitle">Выбери витрину. DataGuard определит банковский продукт и применит подходящие проверки.</p>
+              <p class="subtitle">Выбери витрину, чтобы посмотреть её профиль, признаки продукта и доступные проверки.</p>
             </div>
           </div>
 
@@ -63,7 +63,7 @@
               <div class="panel-header"><div><h2>Проверить витрину</h2><p id="connection-recap">Добавь подключение для начала.</p></div></div>
               <form id="analysis" class="workspace-form" method="post">
                 <label>Подключение<select id="pick-connection" name="id" required></select></label>
-                <label>Пароль кластера<input name="password" type="password" autocomplete="off" placeholder="Для этой сессии"></label>
+                <label id="source-password-label">Пароль кластера<input name="password" type="password" autocomplete="off" placeholder="Для этой сессии"></label>
                 <div class="actions">
                   <button type="button" class="secondary" id="show-tables">Найти витрины</button>
                   <button type="button" class="secondary quiet" id="remove-connection">Удалить подключение</button>
@@ -73,6 +73,7 @@
                   <label>Витрина<input name="table" list="table-names" required placeholder="Выбери таблицу или представление"><datalist id="table-names"></datalist></label>
                   <label>Размер выборки<input name="limit" type="number" min="1" max="1000" value="300" required></label>
                 </div>
+                <label class="checkbox"><input type="checkbox" name="use_model"> Уточнять роли через локального агента</label>
                 <div class="monthly-actions">
                   <button class="primary" type="submit" id="analyze">Профилировать витрину</button>
                   <button class="secondary" type="button" id="inspect-dbt" hidden>Проверить сборку dbt</button>
@@ -80,43 +81,58 @@
               </form>
             </section>
 
-            <section class="card connection-panel">
-              <div class="panel-header"><div><h2>Новое подключение</h2><p>Параметры сохраняются в твоём аккаунте.</p></div></div>
-              <form class="workspace-form" id="add-connection" method="post">
-                <div class="field-pair">
-                  <label>Название<input name="label" required placeholder="Хранилище банка"></label>
-                  <label>Движок<select name="engine">
-                    <option value="postgres">PostgreSQL</option>
-                    <option value="greenplum">Greenplum</option>
-                    <option value="impala">Hadoop · Impala</option>
-                    <option value="mysql">MySQL</option>
-                    <option value="mariadb">MariaDB</option>
-                    <option value="mssql">SQL Server</option>
-                    <option value="oracle">Oracle</option>
-                    <option value="sqlite">SQLite</option>
-                    <option value="sqlalchemy">Другой SQLAlchemy-диалект</option>
-                  </select></label>
-                </div>
-                <div class="field-pair" id="network-address">
-                  <label>Хост<input name="host" required placeholder="db.example"></label>
-                  <label>Порт<input name="port" type="number" min="1" max="65535" value="5432" required></label>
-                </div>
-                <div class="field-pair">
-                  <label id="db-label"><span id="database-title">База данных</span><input name="database" required placeholder="bank"></label>
-                  <label id="schema-label">Схема<input name="schema" value="public" required></label>
-                </div>
-                <div class="field-pair" id="network-user">
-                  <label>Пользователь БД<input name="username" required placeholder="reader"></label>
-                  <label id="impala-auth" hidden>Аутентификация<select name="auth"><option>NOSASL</option><option>LDAP</option><option>GSSAPI</option></select></label>
-                </div>
-                <label id="dialect-label" hidden>Дополнительный диалект<input name="dialect" placeholder="backend+driver"></label>
-                <label>Проект<input name="project" maxlength="128" placeholder="По умолчанию название подключения"></label>
-                <p id="sqlite-note" class="hint" hidden></p>
-                <p id="dialect-note" class="hint" hidden>Используй разрешённый на сервере диалект. TLS настраивается драйвером.</p>
-                <label class="checkbox" id="tls-label"><input type="checkbox" name="tls" checked> TLS с проверкой сертификата</label>
-                <button class="secondary" type="submit">Сохранить подключение</button>
-              </form>
-            </section>
+            <div class="connection-tools">
+              <details id="connection-setup" class="card connection-panel setup-panel">
+                <summary>Новое подключение</summary>
+                <form class="workspace-form" id="add-connection" method="post">
+                  <div class="field-pair">
+                    <label>Название<input name="label" required placeholder="Хранилище банка"></label>
+                    <label>Движок<select name="engine">
+                      <option value="postgres">PostgreSQL</option>
+                      <option value="greenplum">Greenplum</option>
+                      <option value="impala">Hadoop · Impala</option>
+                      <option value="mysql">MySQL</option>
+                      <option value="mariadb">MariaDB</option>
+                      <option value="mssql">SQL Server</option>
+                      <option value="oracle">Oracle</option>
+                      <option value="sqlite">SQLite</option>
+                      <option value="sqlalchemy">Другой SQLAlchemy-диалект</option>
+                    </select></label>
+                  </div>
+                  <div class="field-pair" id="network-address">
+                    <label>Хост<input name="host" required placeholder="db.example"></label>
+                    <label>Порт<input name="port" type="number" min="1" max="65535" value="5432" required></label>
+                  </div>
+                  <div class="field-pair">
+                    <label id="db-label"><span id="database-title">База данных</span><input name="database" required placeholder="bank"></label>
+                    <label id="schema-label">Схема<input name="schema" value="public" required></label>
+                  </div>
+                  <div class="field-pair" id="network-user">
+                    <label>Пользователь БД<input name="username" required placeholder="reader"></label>
+                    <label id="impala-auth" hidden>Аутентификация<select name="auth"><option>NOSASL</option><option>LDAP</option><option>GSSAPI</option></select></label>
+                  </div>
+                  <label id="dialect-label" hidden>Дополнительный диалект<input name="dialect" placeholder="backend+driver"></label>
+                  <label>Проект<input name="project" maxlength="128" placeholder="По умолчанию название подключения"></label>
+                  <p id="sqlite-note" class="hint" hidden></p>
+                  <p id="dialect-note" class="hint" hidden>Используй разрешённый на сервере диалект. TLS настраивается драйвером.</p>
+                  <label class="checkbox" id="tls-label"><input type="checkbox" name="tls" checked> TLS с проверкой сертификата</label>
+                  <button class="secondary" type="submit">Сохранить подключение</button>
+                </form>
+              </details>
+              <section class="card table-panel" id="excel-sandbox" aria-labelledby="excel-title">
+                <div class="panel-header"><div><h2 id="excel-title">Песочница Excel</h2><p>Загрузи .xlsx до 8 МБ. Каждый видимый лист с данными станет отдельной таблицей.</p></div></div>
+                <form id="excel-upload" class="workspace-form" method="post">
+                  <label>Книга Excel<input name="workbook" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label>
+                  <button type="submit" class="primary">Загрузить в песочницу</button>
+                </form>
+                <details id="excel-log-panel" class="psk-details" hidden>
+                  <summary>Журнал импорта</summary>
+                  <div class="table-wrap">
+                    <table><thead><tr><th>Файл</th><th>Результат</th><th>Листы</th><th>Строки</th><th>Время</th></tr></thead><tbody id="excel-log"></tbody></table>
+                  </div>
+                </details>
+              </section>
+            </div>
           </div>
 
           <section class="card table-panel" id="dbt-import-panel" aria-labelledby="dbt-import-title" hidden>
@@ -128,20 +144,6 @@
               </div>
               <button type="submit" class="primary" id="import-dbt">Загрузить артефакты</button>
             </form>
-          </section>
-
-          <section class="card table-panel" id="excel-sandbox" aria-labelledby="excel-title">
-            <div class="panel-header"><div><h2 id="excel-title">Песочница Excel</h2><p>Загрузи .xlsx до 8 МБ. Каждый видимый лист с данными станет отдельной таблицей.</p></div></div>
-            <form id="excel-upload" class="workspace-form" method="post">
-              <label>Книга Excel<input name="workbook" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label>
-              <button type="submit" class="primary">Загрузить в песочницу</button>
-            </form>
-            <details id="excel-log-panel" class="psk-details" hidden>
-              <summary>Журнал импорта</summary>
-              <div class="table-wrap">
-                <table><thead><tr><th>Файл</th><th>Результат</th><th>Листы</th><th>Строки</th><th>Время</th></tr></thead><tbody id="excel-log"></tbody></table>
-              </div>
-            </details>
           </section>
 
           <section id="analysis-jobs" class="card table-panel" aria-labelledby="jobs-title">
@@ -229,6 +231,7 @@
               <label>Инструмент
                 <select id="investigation-tool">
                   <option value="demo">Стенд инцидентов</option>
+                  <option value="ml">ML-лаборатория</option>
                   <option value="passport">Паспорт закрытия</option>
                   <option value="reconciliation">Сверка витрин</option>
                   <option value="run">Журнал Airflow</option>
@@ -245,6 +248,18 @@
                   </select>
                 </label>
                 <button class="primary" type="submit">Воспроизвести инцидент</button>
+              </form>
+            </div>
+            <div id="investigation-ml" hidden>
+              <form id="open-bank-ml" class="workspace-form" method="post">
+                <label>Продукт
+                  <select name="product">
+                    <option value="cards">Карты</option>
+                    <option value="payments">Платежи</option>
+                    <option value="deposits">Вклады</option>
+                  </select>
+                </label>
+                <button class="primary" type="submit">Открыть сравнение моделей</button>
               </form>
             </div>
             <div id="investigation-passport" hidden>
@@ -331,7 +346,7 @@
 
           <section id="report" hidden aria-labelledby="report-title">
             <div class="report-heading">
-              <div><h2 id="report-title"></h2><p id="sample-explanation" class="hint"></p></div>
+              <div><h2 id="report-title" tabindex="-1"></h2><p id="sample-explanation" class="hint"></p></div>
               <span class="model-badge" id="product"></span>
             </div>
             <div class="report-grid">
@@ -346,10 +361,30 @@
               </div>
             </article>
             <article class="card table-panel">
-              <div class="panel-header"><div><h2>Проверки продукта</h2><p id="classification"></p></div></div>
+              <div class="panel-header"><div><h2 id="checks-heading">Проверки продукта</h2><p id="classification"></p><p id="role-resolution" hidden></p></div></div>
               <p class="empty" id="checks-empty" hidden>Предметные проверки недоступны для этой выборки.</p>
               <div class="table-wrap" id="checks-table">
                 <table><thead><tr><th>Сигнал</th><th>Поля</th><th>Проверено</th><th>Отмечено</th></tr></thead><tbody id="checks"></tbody></table>
+              </div>
+            </article>
+            <article id="accounting-panel" class="card table-panel" hidden aria-labelledby="accounting-title">
+              <div class="panel-header"><div><h2 id="accounting-title">Бухгалтерский отчёт Excel</h2><p id="accounting-note"></p></div></div>
+              <div class="table-wrap" id="accounting-periods" hidden>
+                <table><thead><tr><th>Месяц</th><th>Валюта</th><th>Поступления</th><th>Выплаты</th><th>Чистый поток</th></tr></thead>
+                  <tbody id="accounting-months"></tbody></table>
+              </div>
+            </article>
+            <article id="mart-monitor" class="card table-panel" aria-labelledby="mart-monitor-title">
+              <div class="panel-header">
+                <div><h2 id="mart-monitor-title">Общий мониторинг</h2><p id="mart-monitor-note" role="status"></p></div>
+                <button class="secondary" type="button" id="track-mart">Подключить мониторинг</button>
+              </div>
+            </article>
+            <article id="temporal-panel" class="card table-panel" aria-labelledby="temporal-title">
+              <div class="panel-header"><div><h2 id="temporal-title">Даты и периоды</h2><p id="temporal-note"></p></div></div>
+              <div class="table-wrap" id="temporal-table" hidden>
+                <table><thead><tr><th>Колонка</th><th>Роль</th><th>Формат</th><th>Периодичность</th><th>Распознано</th></tr></thead>
+                  <tbody id="temporal-fields"></tbody></table>
               </div>
             </article>
             <article id="psk-panel" class="card table-panel" hidden>

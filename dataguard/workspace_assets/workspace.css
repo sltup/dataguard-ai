@@ -1,6 +1,12 @@
 .account, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .account span { color: var(--text); font: 14px var(--mono); }
-.connection-grid, .report-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 19px; }
+.connection-grid, .report-grid { display: grid; grid-template-columns: minmax(0, 1.24fr) minmax(0, 1fr); gap: 16px; margin-top: 19px; }
+.connection-grid { align-items: start; }
+.connection-tools { display: grid; gap: 12px; min-width: 0; }
+.connection-tools .table-panel { margin-top: 0; }
+.setup-panel summary { cursor: pointer; padding: 14px; font-size: 15px; font-weight: 700; }
+#signed-in .intro { background: #e7f3eb; border-radius: 20px; padding: clamp(18px, 3vw, 32px); }
+#signed-in .subtitle { max-width: 53ch; line-height: 1.5; }
 .report-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 10px; }
 .connection-panel { padding: 3px 4px 5px; }
 .workspace-form, #auth { display: grid; gap: 13px; padding: 8px 16px 16px; }
@@ -10,7 +16,7 @@
   min-width: 0;
   width: 100%;
   border: 1px solid var(--edge);
-  border-radius: 7px;
+  border-radius: 10px;
   color: var(--text);
   background-color: var(--panel-2);
   padding: 8px 10px;
@@ -20,13 +26,13 @@
 .checkbox input { margin-left: 0; accent-color: var(--accent); }
 .workspace-form > button { justify-self: start; }
 .field-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.secondary { padding: 8px 11px; border: 1px solid var(--edge); border-radius: 7px; color: var(--text); background: var(--panel-2); font-size: 14px; font-weight: 650; }
+.secondary { padding: 8px 11px; border: 1px solid var(--edge); border-radius: 10px; color: var(--text); background: var(--panel); font-size: 14px; font-weight: 650; }
 .secondary:hover { border-color: var(--accent); }
 .secondary.quiet { color: var(--muted); }
 .secondary:disabled, .primary:disabled { cursor: default; opacity: .53; }
 #banner:empty { display: none; }
 #banner { margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 8px; color: var(--text); background: var(--panel); }
-#banner.error { color: var(--attention); border-color: #684147; }
+#banner.error { color: var(--attention); border-color: #ecccca; }
 .auth-card { max-width: 510px; margin: 12px auto; padding: 19px 16px 9px; }
 .auth-card h1, .auth-card p { margin-inline: 16px; }
 .auth-card p { color: var(--muted); }
@@ -35,9 +41,21 @@
 .hint { color: var(--muted); font-size: 14px; margin: 5px 0; line-height: 1.4; }
 #checks td:last-child { color: var(--attention); }
 #checks td.clear { color: var(--accent); }
+#checks td:first-child, #checks td:nth-child(2) { white-space: normal; overflow-wrap: anywhere; }
+#checks td:nth-child(2) { max-width: 34ch; }
 .panel-header p { overflow-wrap: anywhere; }
+.workspace-form input[type="file"] { background: #f1f8f3; border-style: dashed; padding: 12px; }
+.workspace-form input[type="file"]::file-selector-button {
+  border: 0; padding: 6px 9px; margin-right: 8px; border-radius: 7px;
+  color: #15583a; background: #dfefe5; font: inherit; cursor: pointer;
+}
+.report-grid .kpi { padding: 16px; }
 @media (max-width: 970px) { .connection-grid { grid-template-columns: 1fr; } }
 @media (max-width: 450px) { .field-pair { grid-template-columns: 1fr; } }
+@media (max-width: 540px) {
+  .report-grid { gap: 6px; }
+  .report-grid .kpi { padding: 9px 7px; }
+}
 .history-chart { height: 190px; min-height: 190px; margin-bottom: 12px; }
 #history-result-title, #monthly-result-title, #cohort-title, #job-title { margin: 0; font-size: 16px; }
 .monthly-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -57,7 +75,7 @@
 #agent-search-results li { margin-bottom: 12px; overflow-wrap: anywhere; }
 #agent-search-results p { margin: 4px 0; }
 #analysis-jobs td:nth-child(3) { min-width: 130px; white-space: normal; }
-#analysis-jobs td .hint { display: block; min-width: 90px; }
+#analysis-jobs td .hint:not([hidden]) { display: block; min-width: 90px; }
 #monthly-models td:last-child, #cohort-coverage { white-space: normal; }
 #monthly-models td.alert, #cohort-signals td.alert, #job-signals td.alert { color: var(--attention); }
 #history-result td:last-child { white-space: normal; }

@@ -1,4 +1,3 @@
-import sqlite3
 import threading
 import time
 import unittest
@@ -65,16 +64,20 @@ class AnalysisCacheTest(unittest.TestCase):
             }, "")
             self.assertEqual(queued["status"], "queued")
             unblock.set()
-            self.assertFalse(self.wait_result(first, self.owner, original["id"])["cached"])
+            computed = self.wait_result(first, self.owner, original["id"])
+            self.assertFalse(computed["cached"])
+            self.assertGreaterEqual(computed["timing"]["run_ms"], 0)
             self.assertTrue(self.wait_result(first, self.owner, queued["id"])["cached"])
         finally:
             unblock.set()
             first.close()
         later = AnalysisJobs(self.state, work)
         try:
+            self.assertEqual(later.get(self.owner, original["id"])["timing"], computed["timing"])
             restored = later.submit(self.owner, copied_source, uuid4().hex, REQUEST, "")
             self.assertEqual(restored["status"], "succeeded")
             self.assertTrue(restored["cached"])
+            self.assertEqual(restored["timing"], {"queue_wait_ms": 0, "run_ms": None, "wait_reason": None})
             self.assertEqual(later.get(self.owner, restored["id"])["result"], REPORT)
             self.assertEqual(work.call_count, 1)
             with self.state.transaction() as db:
@@ -123,7 +126,7 @@ class AnalysisCacheTest(unittest.TestCase):
 
     def test_existing_reports_are_migrated_without_losing_their_history(self):
         job_id = uuid4().hex
-        with sqlite3.connect(self.state.path) as db:
+        with self.state.transaction() as db:
             db.execute("""
                 CREATE TABLE analysis_jobs (
                     id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, connection_id INTEGER,
@@ -139,7 +142,9 @@ class AnalysisCacheTest(unittest.TestCase):
             """, (job_id, self.owner, job_id))
         reopened = AnalysisJobs(self.state, Mock())
         try:
-            self.assertEqual(reopened.get(self.owner, job_id)["result"], {"signals": []})
+            saved = reopened.get(self.owner, job_id)
+            self.assertEqual(saved["result"], {"signals": []})
+            self.assertEqual(saved["timing"], {"queue_wait_ms": None, "run_ms": None, "wait_reason": None})
             with self.state.transaction() as db:
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM calculation_results").fetchone()[0], 1)
                 self.assertIsNone(db.execute("SELECT result FROM analysis_jobs WHERE id = ?", (job_id,)).fetchone()[0])

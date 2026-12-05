@@ -29,6 +29,10 @@ def digest(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def now_ms():
+    return time.time_ns() // 1_000_000
+
+
 def report_version(request):
     kind = request.get("kind")
     if kind == "portfolio-risk":
@@ -81,6 +85,9 @@ class AnalysisJobs:
                     status TEXT NOT NULL,
                     created_at INTEGER NOT NULL,
                     updated_at INTEGER NOT NULL,
+                    queued_at_ms INTEGER,
+                    started_at_ms INTEGER,
+                    finished_at_ms INTEGER,
                     result TEXT,
                     result_digest TEXT,
                     input_key TEXT,
@@ -133,6 +140,7 @@ class AnalysisJobs:
         columns = {row[1] for row in db.execute("PRAGMA table_info(analysis_jobs)")}
         for column, definition in (
             ("result_digest", "TEXT"), ("input_key", "TEXT"), ("cached", "INTEGER NOT NULL DEFAULT 0"),
+            ("queued_at_ms", "INTEGER"), ("started_at_ms", "INTEGER"), ("finished_at_ms", "INTEGER"),
         ):
             if column not in columns:
                 db.execute(f"ALTER TABLE analysis_jobs ADD COLUMN {column} {definition}")
@@ -156,14 +164,36 @@ class AnalysisJobs:
                 db.execute("UPDATE analysis_jobs SET result_digest = ?, result = NULL WHERE rowid = ?",
                            (checksum, row_id))
 
-    @staticmethod
-    def public(row, *, detail=False):
+    def timing(self, row):
+        queued, started, finished = (row[key] for key in ("queued_at_ms", "started_at_ms", "finished_at_ms"))
+        wait_until = started if started is not None else finished
+        run_until = finished
+        reason = None
+        if row["status"] == "queued":
+            wait_until = now_ms()
+            _, scopes = self.pending.get(row["id"], (None, frozenset()))
+            if ("owner", row["user_id"]) in self.active_scopes:
+                reason = "account"
+            elif not self.active_scopes.isdisjoint(scopes):
+                reason = "source"
+            else:
+                reason = "worker"
+        elif row["status"] == "running":
+            run_until = now_ms()
+        return {
+            "queue_wait_ms": max(0, wait_until - queued) if wait_until is not None and queued is not None else None,
+            "run_ms": max(0, run_until - started) if run_until is not None and started is not None else None,
+            "wait_reason": reason,
+        }
+
+    def public(self, row, *, detail=False):
         result = {key: row[key] for key in (
             "id", "status", "connection_id", "connection_label", "created_at", "updated_at", "error", "version",
         )}
         result.update(json.loads(row["request"]))
         result["can_retry"] = row["status"] in RETRYABLE and row["connection_id"] is not None
         result["cached"] = bool(row["cached"])
+        result["timing"] = self.timing(row)
         if detail:
             result["result"] = json.loads(row["saved_result"]) if row["saved_result"] is not None else None
         return result
@@ -182,10 +212,11 @@ class AnalysisJobs:
         return row
 
     def list(self, owner):
-        with self.state.transaction() as db:
+        with self.condition, self.state.transaction() as db:
             db.row_factory = sqlite3.Row
             rows = db.execute("""
-                SELECT id, status, connection_id, connection_label, created_at, updated_at, error, version, request, cached
+                SELECT id, user_id, status, connection_id, connection_label, created_at, updated_at,
+                       error, version, request, cached, queued_at_ms, started_at_ms, finished_at_ms
                 FROM analysis_jobs WHERE user_id = ?
                 ORDER BY CASE WHEN status IN ('queued', 'running') THEN 0 ELSE 1 END,
                          created_at DESC, rowid DESC LIMIT 30
@@ -193,7 +224,7 @@ class AnalysisJobs:
             return [self.public(row) for row in rows]
 
     def get(self, owner, job_id):
-        with self.state.transaction() as db:
+        with self.condition, self.state.transaction() as db:
             return self.public(self.require_job(db, owner, job_id), detail=True)
 
     def check_capacity(self, owner):
@@ -234,15 +265,16 @@ class AnalysisJobs:
             checksum = self.cached_digest(db, owner, key, parquet=request.get("parquet", False))
             if checksum is None:
                 self.check_capacity(owner)
-            job_id, now = uuid4().hex, int(time.time())
+            job_id, queued_at = uuid4().hex, now_ms()
+            now = queued_at // 1000
             db.execute("""
                 INSERT INTO analysis_jobs (
                     id, user_id, connection_id, connection_label, request_key, request, version, status,
-                    created_at, updated_at, input_key, result_digest, cached
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    created_at, updated_at, input_key, result_digest, cached, queued_at_ms, finished_at_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (job_id, owner, connection["id"], connection["label"], request_key, serialized,
                   report_version(request), "succeeded" if checksum else "queued", now, now, key, checksum,
-                  int(checksum is not None)))
+                  int(checksum is not None), queued_at, queued_at if checksum is not None else None))
             if checksum is None:
                 connections = (connection, secondary) if secondary is not None else (connection,)
                 self.pending[job_id] = (password, self.scopes(owner, *connections))
@@ -259,35 +291,40 @@ class AnalysisJobs:
                 raise AnalysisJobError(409, "Для этой версии анализа запусти новую заявку из витрины.")
             parquet = request.get("parquet", False)
             if checksum := self.cached_digest(db, owner, row["input_key"], parquet=parquet):
-                self.reuse_result(db, job_id, checksum)
+                self.reuse_result(db, job_id, checksum, retry=True)
                 return self.public(self.require_job(db, owner, job_id))
             self.check_capacity(owner)
             connection = self.state.connection(owner, row["connection_id"])
             connections = (connection,)
             if request.get("kind") == "reconciliation":
                 connections += (self.state.connection(owner, request["right"]["id"]),)
+            queued_at = now_ms()
             db.execute("""
-                UPDATE analysis_jobs SET status = 'queued', error = NULL, updated_at = ? WHERE id = ?
-            """, (int(time.time()), job_id))
+                UPDATE analysis_jobs SET status = 'queued', error = NULL, updated_at = ?,
+                    queued_at_ms = ?, started_at_ms = NULL, finished_at_ms = NULL WHERE id = ?
+            """, (queued_at // 1000, queued_at, job_id))
             self.pending[job_id] = (password, self.scopes(owner, *connections))
             self.condition.notify_all()
             return self.public(self.require_job(db, owner, job_id))
 
     @staticmethod
-    def reuse_result(db, job_id, checksum):
+    def reuse_result(db, job_id, checksum, *, retry=False):
+        finished_at = now_ms()
         db.execute("""
-            UPDATE analysis_jobs SET status = 'succeeded', result_digest = ?, cached = 1, error = NULL, updated_at = ?
+            UPDATE analysis_jobs SET status = 'succeeded', result_digest = ?, cached = 1, error = NULL,
+                updated_at = ?, finished_at_ms = ?, queued_at_ms = COALESCE(?, queued_at_ms), started_at_ms = NULL
             WHERE id = ?
-        """, (checksum, int(time.time()), job_id))
+        """, (checksum, finished_at // 1000, finished_at, finished_at if retry else None, job_id))
 
     def cancel(self, owner, job_id):
         with self.condition, self.state.transaction() as db:
             row = self.require_job(db, owner, job_id)
             if row["status"] != "queued":
                 raise AnalysisJobError(409, "Отмена доступна, пока анализ стоит в очереди.")
+            finished_at = now_ms()
             db.execute("""
-                UPDATE analysis_jobs SET status = 'cancelled', updated_at = ? WHERE id = ?
-            """, (int(time.time()), job_id))
+                UPDATE analysis_jobs SET status = 'cancelled', updated_at = ?, finished_at_ms = ? WHERE id = ?
+            """, (finished_at // 1000, finished_at, job_id))
             self.pending.pop(job_id, None)
             return self.public(self.require_job(db, owner, job_id))
 
@@ -319,9 +356,11 @@ class AnalysisJobs:
                             self.reuse_result(db, job_id, checksum)
                             row = None
                         else:
+                            started_at = now_ms()
                             db.execute("""
-                                UPDATE analysis_jobs SET status = 'running', updated_at = ? WHERE id = ?
-                            """, (int(time.time()), job_id))
+                                UPDATE analysis_jobs SET status = 'running', updated_at = ?, started_at_ms = ?
+                                WHERE id = ?
+                            """, (started_at // 1000, started_at, job_id))
             try:
                 if row is not None:
                     self.finish(job_id, row, password)
@@ -359,10 +398,11 @@ class AnalysisJobs:
                 saved = self.state.investigations.store_report(db, owner, "reconciliation", report)
                 result = canonical_json(saved)
             checksum = self.store_result(db, owner, result) if result is not None else None
+            finished_at = now_ms()
             db.execute("""
-                UPDATE analysis_jobs SET status = ?, result_digest = ?, error = ?, updated_at = ?
+                UPDATE analysis_jobs SET status = ?, result_digest = ?, error = ?, updated_at = ?, finished_at_ms = ?
                 WHERE id = ? AND status = 'running'
-            """, (status, checksum, error, int(time.time()), job_id))
+            """, (status, checksum, error, finished_at // 1000, finished_at, job_id))
 
     def close(self):
         with self.condition:
