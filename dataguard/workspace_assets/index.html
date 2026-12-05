@@ -19,6 +19,8 @@
       <nav aria-label="Навигация">
         <a class="nav-link active" href="/" aria-current="page"><span aria-hidden="true">▦</span> Мои подключения</a>
         <a class="nav-link" id="jobs-link" href="#analysis-jobs" hidden>Фоновые расчёты</a>
+        <a class="nav-link" id="investigations-link" href="#investigations" hidden>Расследования</a>
+        <a class="nav-link" id="agent-link" href="#workspace-agent" hidden>Мой агент</a>
         <a class="nav-link" href="/demo/"><span aria-hidden="true">∿</span> Демо моделей</a>
       </nav>
       <div class="sidebar-footer">
@@ -108,6 +110,7 @@
                   <label id="impala-auth" hidden>Аутентификация<select name="auth"><option>NOSASL</option><option>LDAP</option><option>GSSAPI</option></select></label>
                 </div>
                 <label id="dialect-label" hidden>Дополнительный диалект<input name="dialect" placeholder="backend+driver"></label>
+                <label>Проект<input name="project" maxlength="128" placeholder="По умолчанию название подключения"></label>
                 <p id="sqlite-note" class="hint" hidden></p>
                 <p id="dialect-note" class="hint" hidden>Используй разрешённый на сервере диалект. TLS настраивается драйвером.</p>
                 <label class="checkbox" id="tls-label"><input type="checkbox" name="tls" checked> TLS с проверкой сертификата</label>
@@ -155,11 +158,13 @@
             <form id="job-retry" class="workspace-form" method="post" hidden>
               <p id="job-retry-title" class="hint"></p>
               <label>Пароль кластера для повтора<input name="password" type="password" autocomplete="off"></label>
+              <label id="retry-right-password" hidden>Пароль витрины B<input name="right_password" type="password" autocomplete="off"></label>
               <div class="monthly-actions">
                 <button type="submit" class="primary">Повторить расчёт</button>
                 <button type="button" class="secondary" id="close-job-retry">Закрыть</button>
               </div>
             </form>
+            <div id="job-history-result" hidden></div>
             <div id="job-result" hidden>
               <div class="panel-header">
                 <div><h3 id="job-title"></h3><p id="job-coverage"></p></div>
@@ -204,6 +209,124 @@
                 </div>
               </details>
             </div>
+          </section>
+
+          <section id="workspace-agent" class="card table-panel" aria-labelledby="agent-title">
+            <div class="panel-header"><div><h2 id="agent-title">Мой агент</h2></div></div>
+            <form id="agent-search" class="workspace-form" method="post">
+              <label>Вопрос по проектам и ETL<input name="question" maxlength="700" required placeholder="Где упала загрузка ипотечного портфеля?"></label>
+              <label>Проект<input name="project" maxlength="256" placeholder="Все мои проекты"></label>
+              <label class="checkbox"><input type="checkbox" name="use_model"> Уточнить поиск в Ollama</label>
+              <button class="primary" type="submit">Найти ответ</button>
+              <p id="agent-search-status" class="hint" role="status"></p>
+              <ul id="agent-search-results" hidden></ul>
+            </form>
+          </section>
+
+          <section id="investigations" class="card table-panel" aria-labelledby="investigations-title">
+            <div class="panel-header"><div><h2 id="investigations-title">Расследования</h2></div></div>
+            <div class="workspace-form">
+              <label>Инструмент
+                <select id="investigation-tool">
+                  <option value="demo">Стенд инцидентов</option>
+                  <option value="passport">Паспорт закрытия</option>
+                  <option value="reconciliation">Сверка витрин</option>
+                  <option value="run">Журнал Airflow</option>
+                </select>
+              </label>
+            </div>
+            <div id="investigation-demo">
+              <form id="run-incident" class="workspace-form" method="post">
+                <label>Сценарий
+                  <select name="scenario">
+                    <option value="credit-duplicate">Дубль в ипотечном портфеле</option>
+                    <option value="deposit-late">Опоздавшая партиция вкладов</option>
+                    <option value="month-end-normal">Штатный всплеск на закрытии</option>
+                  </select>
+                </label>
+                <button class="primary" type="submit">Воспроизвести инцидент</button>
+              </form>
+            </div>
+            <div id="investigation-passport" hidden>
+              <form class="workspace-form" id="capture-passport" method="post">
+                <div class="field-pair">
+                  <label>Подключение<select name="id" data-investigation-source required></select></label>
+                  <label>Витрина риск-портфеля<input name="table" maxlength="256" placeholder="portfolio_risk_mart" required></label>
+                </div>
+                <div class="field-pair">
+                  <label>Бизнес-дата<input name="date" type="date" required></label>
+                  <label>Данные на момент (UTC)<input name="as_of" type="datetime-local" step="1" required></label>
+                </div>
+                <label>Пароль источника<input name="password" type="password" autocomplete="off"></label>
+                <details>
+                  <summary>Привязать выход OpenLineage</summary>
+                  <div class="field-pair">
+                    <label>Namespace<input name="lineage_namespace" maxlength="512"></label>
+                    <label>Dataset<input name="lineage_dataset" maxlength="512"></label>
+                  </div>
+                </details>
+                <button class="primary" type="submit">Зафиксировать паспорт</button>
+              </form>
+            </div>
+            <div id="investigation-reconciliation" hidden>
+              <form class="workspace-form" id="reconcile-marts" method="post">
+                <div class="field-pair">
+                  <fieldset>
+                    <legend>Витрина A</legend>
+                    <label>Подключение<select name="left_id" data-investigation-source required></select></label>
+                    <label>Витрина<input name="left_table" maxlength="256" required></label>
+                    <label>Ключ договора<input name="left_key" value="contract_id" required></label>
+                    <label>Валюта<input name="left_currency" value="currency" required></label>
+                    <label>Сумма<input name="left_amount" value="balance" required></label>
+                    <label>Пароль<input name="left_password" type="password" autocomplete="off"></label>
+                  </fieldset>
+                  <fieldset>
+                    <legend>Витрина B</legend>
+                    <label>Подключение<select name="right_id" data-investigation-source required></select></label>
+                    <label>Витрина<input name="right_table" maxlength="256" required></label>
+                    <label>Ключ договора<input name="right_key" value="contract_id" required></label>
+                    <label>Валюта<input name="right_currency" value="currency" required></label>
+                    <label>Сумма<input name="right_amount" value="balance" required></label>
+                    <label>Пароль<input name="right_password" type="password" autocomplete="off"></label>
+                  </fieldset>
+                </div>
+                <div class="field-pair">
+                  <label>Бизнес-дата<input name="date" type="date" required></label>
+                  <label>Данные на момент (UTC)<input name="as_of" type="datetime-local" step="1" required></label>
+                </div>
+                <button class="primary" type="submit">Сверить витрины</button>
+              </form>
+            </div>
+            <div id="investigation-run" hidden>
+              <form class="workspace-form" id="import-lineage-events" method="post">
+                <label>Файл OpenLineage (JSON или JSONL)<input name="file" type="file" accept=".json,.jsonl,application/json" required></label>
+                <div class="actions">
+                  <button class="primary" type="submit">Импортировать события</button>
+                  <button class="secondary" id="refresh-lineage-runs" type="button">Обновить журнал</button>
+                </div>
+              </form>
+            </div>
+            <div class="workspace-form" id="investigation-history" hidden>
+              <label><span id="investigation-history-label"></span><select id="investigation-record"></select></label>
+              <button type="button" class="secondary" id="open-investigation">Открыть</button>
+            </div>
+            <div id="investigation-result" class="investigation-result" tabindex="-1" hidden></div>
+            <form class="workspace-form" id="compare-passports" method="post" hidden>
+              <label>Другой паспорт этой витрины и бизнес-даты<select name="passport" id="compare-passport-to" required></select></label>
+              <button class="secondary" type="submit">Сравнить закрытия</button>
+              <div id="compare-passport-result" aria-live="polite"></div>
+            </form>
+            <form class="workspace-form" id="verify-passport" method="post" hidden>
+              <label>Пароль источника для повторной сверки<input name="password" type="password" autocomplete="off"></label>
+              <button class="secondary" type="submit">Проверить воспроизводимость</button>
+              <p id="verify-passport-result" class="hint" role="status"></p>
+            </form>
+            <form class="workspace-form" id="ask-investigation" method="post" hidden>
+              <h3>Локальный помощник</h3>
+              <label>Вопрос по открытым материалам<input name="question" maxlength="700" required placeholder="Какие факты объясняют результат?"></label>
+              <button class="primary" type="submit">Спросить</button>
+              <div id="investigation-answer" aria-live="polite"></div>
+            </form>
           </section>
 
           <section id="report" hidden aria-labelledby="report-title">

@@ -43,5 +43,5 @@ class ImpalaSourceTest(unittest.TestCase):
         self.assertEqual(result["tables"], ["loan_movements", "deposit_movements"])
         self.assertEqual(self.profile["database"], "bank")
         self.cursor.execute.assert_called_once_with(
-            "SHOW TABLES IN `bank`", configuration={"EXEC_TIME_LIMIT_S": "15"},
+            "SHOW TABLES IN `bank`", configuration={"EXEC_TIME_LIMIT_S": "15", "SCAN_BYTES_LIMIT": str(256 * 1024 ** 2)},
         )

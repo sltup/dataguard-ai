@@ -14,17 +14,25 @@ import time
 from contextlib import closing, contextmanager
 from datetime import date, datetime
 from http.cookies import CookieError, SimpleCookie
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import BoundedSemaphore
 from urllib.parse import unquote, urlsplit
 from uuid import UUID, uuid4
 
 from .analysis_jobs import AnalysisJobError, AnalysisJobs
+from .agent_memory import AgentMemory
 from .dbt_lineage import HISTORY_LIMIT, MAX_ARTIFACT_BYTES, build_history, import_artifacts, mart_lineage
 from .excel_source import EXCEL_IMPORT_VERSION, EXCEL_MIME, MAX_UPLOAD_BYTES, import_workbook
+from .investigations import (
+    MAX_LINEAGE_BYTES, InvestigationStore, canonical, demo_incident, evidence_for, investigation_answer, utc_stamp,
+)
 from .parquet_reports import PARQUET_MIME, report_folder, saved_parquet, write_cohort_parquet
+from .reconciliation import reconcile
+from .relational import SourceInputError
 from .table_source import (
     SourceError,
+    capture_portfolio,
     list_tables,
     monthly_cutoff,
     profile_mart_history,
@@ -69,7 +77,68 @@ def source_password(body):
     return password
 
 
-def analyze_job(profile, password, request, *, parquet_folder=None):
+def requested_cutoff(body):
+    try:
+        target = date.fromisoformat(text_field(body, "date", 10))
+        as_of = datetime.fromisoformat(text_field(body, "as_of", 40))
+    except ValueError as error:
+        raise ValueError("Укажи бизнес-дату и момент доступности в формате ISO 8601.") from error
+    if as_of.utcoffset() is None:
+        raise ValueError("Укажи часовой пояс момента доступности.")
+    return target, as_of
+
+
+def source_identity(profile):
+    return hashlib.sha256(canonical({key: value for key, value in profile.items()
+                                     if key not in {"id", "label", "_sandbox_path", "sheets"}}).encode()).hexdigest()
+
+
+def comparison_inputs(state, owner, body):
+    target, as_of = requested_cutoff(body)
+    sides, profiles, passwords = {}, {}, {}
+    for name in ("left", "right"):
+        item = body.get(name)
+        if not isinstance(item, dict):
+            raise ValueError("Укажи обе витрины для сверки.")
+        profile = state.connection(owner, item.get("id"))
+        profiles[name] = profile
+        passwords[name] = source_password(item)
+        sides[name] = {
+            "id": profile["id"], "table": text_field(item, "table", 256, strip=False),
+            "identity": source_identity(profile),
+            **{field: text_field(item, field, 256, strip=False) for field in ("key", "currency", "amount")},
+        }
+    request = {"kind": "reconciliation", "date": target.isoformat(), "as_of": as_of.isoformat(), **sides}
+    request["table"] = f'{sides["left"]["table"]} ↔ {sides["right"]["table"]}'
+    return request, profiles, passwords
+
+
+def compare_owned(state, owner, request, credentials):
+    target, as_of = requested_cutoff(request)
+    sides, sources = [], []
+    for name in ("left", "right"):
+        item = request[name]
+        try:
+            profile = state.connection(owner, item["id"])
+        except RequestError as error:
+            raise SourceInputError("Подключение для сверки было удалено.") from error
+        if source_identity(profile) != item["identity"]:
+            raise SourceInputError("Подключение изменилось после отправки заявки.")
+        fields = {field: item[field] for field in ("key", "currency", "amount")}
+        sides.append((profile, credentials[name], item["table"], fields))
+        sources.append({"id": profile["id"], "table": item["table"], "label": profile["label"], "fields": fields})
+    return {**reconcile(*sides, target=target, as_of=as_of), "sources": sources}
+
+
+def analyze_job(profile, password, request, *, parquet_folder=None, state=None, owner=None):
+    if request.get("kind") == "reconciliation":
+        return compare_owned(state, owner, request, password)
+    if request.get("kind") == "mart-history":
+        return profile_mart_history(
+            profile, password, table=request["table"], target=date.fromisoformat(request["date"]),
+            day_column=request["day_column"], history_days=request["history_days"],
+            null_column=request["null_column"], mean_column=request["mean_column"], background=True,
+        )
     snapshot = {"table": request["table"], "target": date.fromisoformat(request["date"]),
                 "as_of": datetime.fromisoformat(request["as_of"])}
     if request.get("kind") == "portfolio-risk":
@@ -88,6 +157,7 @@ class State:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.touch(mode=0o600, exist_ok=True)
         with self.transaction() as db:
+            db.execute("PRAGMA journal_mode=WAL")
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS users (
                     id INTEGER PRIMARY KEY,
@@ -131,6 +201,7 @@ class State:
                     PRIMARY KEY (connection_id, invocation_id)
                 );
             """)
+        self.investigations = InvestigationStore(self.transaction)
 
     @contextmanager
     def transaction(self):
@@ -263,7 +334,7 @@ class State:
             """, (key, invocation, stamp, json.dumps(snapshot, ensure_ascii=False, allow_nan=False)))
         return True
 
-    def dbt_report(self, owner, profile, table):
+    def dbt_report(self, owner, profile, table, *, before=None):
         with self.transaction() as db:
             rows = db.execute("""
                 WITH runs AS (
@@ -272,9 +343,16 @@ class State:
                     SELECT connection_id, generated_at, graph FROM dbt_lineage_history WHERE connection_id = ?
                 )
                 SELECT runs.graph FROM runs JOIN connections AS c ON c.id = runs.connection_id
-                WHERE c.user_id = ? ORDER BY runs.generated_at DESC
-            """, (profile["id"], profile["id"], owner)).fetchall()
+                WHERE c.user_id = ? AND (? IS NULL OR runs.generated_at <= ?)
+                ORDER BY runs.generated_at DESC
+            """, (profile["id"], profile["id"], owner, before, before)).fetchall()
         if not rows:
+            return None
+        if before is not None:
+            for (raw,) in rows:
+                report = mart_lineage(json.loads(raw), profile, table)
+                if report:
+                    return report
             return None
         report = mart_lineage(json.loads(rows[0][0]), profile, table)
         if report and report["status"] == "available":
@@ -327,8 +405,9 @@ class State:
             profile = json.loads(row[0])
             if remove and profile["engine"] == "duckdb":
                 if db.execute("""
-                    SELECT 1 FROM analysis_jobs WHERE connection_id = ? AND status IN ('queued', 'running')
-                """, (key,)).fetchone():
+                    SELECT 1 FROM analysis_jobs WHERE user_id = ? AND status IN ('queued', 'running')
+                    AND (connection_id = ? OR json_extract(request, '$.right.id') = ?)
+                """, (owner, key, key)).fetchone():
                     raise RequestError(409, "Дождись завершения фонового расчёта или отмени его в очереди.")
                 self.audit(db, owner, "xlsx", "removed", profile["label"])
             if remove:
@@ -342,6 +421,7 @@ class State:
 FILES = {
     "/": (STATIC / "index.html", "text/html; charset=utf-8"),
     "/workspace.mjs": (STATIC / "workspace.mjs", "text/javascript; charset=utf-8"),
+    "/investigations.mjs": (STATIC / "investigations.mjs", "text/javascript; charset=utf-8"),
     "/workspace.css": (STATIC / "workspace.css", "text/css; charset=utf-8"),
     "/styles.css": (DEMO / "styles.css", "text/css; charset=utf-8"),
     "/demo/": (DEMO / "index.html", "text/html; charset=utf-8"),
@@ -393,6 +473,134 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             return None
         token = jar.get(SESSION_COOKIE)
         return token.value if token else None
+
+    def accept_lineage(self):
+        state = self.server.state
+        token = self.server.lineage_token
+        headers = self.headers.get_all("Authorization", [])
+        if not token or len(headers) != 1 or not hmac.compare_digest(headers[0].encode("utf-8"), token):
+            raise RequestError(401, "Требуется ключ приёмника OpenLineage.")
+        with state.transaction() as db:
+            owner = db.execute("SELECT id FROM users WHERE username=?", (self.server.lineage_owner,)).fetchone()
+        if owner is None:
+            raise RequestError(503, "Аккаунт приёмника OpenLineage не настроен.")
+        return self.json(200, {"accepted": bool(state.investigations.ingest(owner[0], [self.lineage_body()]))})
+
+    def lineage_body(self):
+        timeout = self.connection.gettimeout()
+        try:
+            self.connection.settimeout(10)
+            return self.body(MAX_LINEAGE_BYTES)
+        except TimeoutError as error:
+            raise RequestError(408, "Не удалось получить событие OpenLineage целиком.") from error
+        finally:
+            self.connection.settimeout(timeout)
+
+    def portfolio_passport(self, owner, body):
+        state = self.server.state
+        profile = state.connection(owner, body.get("id"))
+        table = text_field(body, "table", 256, strip=False)
+        target, as_of = requested_cutoff(body)
+        until = utc_stamp(as_of.isoformat())
+        namespace, dataset = body.get("lineage_namespace"), body.get("lineage_dataset")
+        selected = None
+        if namespace or dataset:
+            selected = {
+                "namespace": text_field(body, "lineage_namespace", 512, strip=False),
+                "name": text_field(body, "lineage_dataset", 512, strip=False),
+            }
+        snapshot = capture_portfolio(profile, source_password(body), table=table, target=target, as_of=as_of)
+        dbt = state.dbt_report(owner, profile, table, before=until)
+        runs = [] if selected is None else [
+            {name: run[name] for name in ("id", "job", "run_id", "event_at", "status")}
+            for run in state.investigations.runs(owner, before=until, output=selected, compact=True)
+            if run["status"] == "COMPLETE"
+        ]
+        return state.investigations.save(owner, "passport", {
+            "format": "portfolio-closing-v1", "source": {
+                "id": profile["id"], "engine": profile["engine"], "label": profile["label"], "table": table,
+                "identity": source_identity(profile),
+            },
+            "date": target.isoformat(), "as_of": until, "requested_as_of": as_of.isoformat(),
+            "snapshot": snapshot, "dbt": dbt if dbt and dbt["status"] == "available" else None,
+            "lineage_dataset": selected, "lineage_runs": runs,
+        })
+
+    def compare_marts(self, owner, body):
+        state = self.server.state
+        request, _, passwords = comparison_inputs(state, owner, body)
+        return state.investigations.save(owner, "reconciliation", compare_owned(state, owner, request, passwords))
+
+    def investigation_route(self, owner, path, body):
+        state = self.server.state
+        store = state.investigations
+        base = "/api/investigations/"
+        if path == base + "reconciliations/jobs" and body is not None:
+            request_key = UUID(text_field(body, "request_id", 36)).hex
+            request, profiles, passwords = comparison_inputs(state, owner, body)
+            return self.json(202, self.server.jobs.submit(
+                owner, profiles["left"], request_key, request, passwords, secondary=profiles["right"],
+            ))
+        if path == base + "runs" and body is None:
+            return self.json(200, store.runs(owner, compact=True))
+        match = re.fullmatch(base + r"runs/([a-f0-9]{32})", path)
+        if match and body is None:
+            runs = store.runs(owner, match[1])
+            if not runs:
+                raise RequestError(404, "Запуск не найден.")
+            return self.json(200, runs[0])
+        if path == base + "events" and body is not None:
+            events = body.get("events")
+            if not isinstance(events, list) or not 1 <= len(events) <= 100 or not all(isinstance(e, dict) for e in events):
+                raise ValueError("Передай от одного до 100 событий OpenLineage в поле events.")
+            return self.json(200, {"accepted": store.ingest(owner, events)})
+
+        match = re.fullmatch(base + r"demo/([a-z-]+)", path)
+        if match and body is None:
+            return self.json(200, demo_incident(match[1]))
+        if path == base + "ask" and body is not None:
+            question = text_field(body, "question", 700)
+            kind = text_field(body, "kind")
+            key = text_field(body, "id", 64)
+            if kind == "demo":
+                report = demo_incident(key)
+            elif kind == "run":
+                report = next(iter(store.runs(owner, key)), None)
+            elif kind in {"passport", "reconciliation"}:
+                report = store.get(owner, kind, key)
+            else:
+                raise ValueError("Выбери расследование, паспорт, сверку или запуск.")
+            if report is None:
+                raise RequestError(404, "Материалы расследования не найдены.")
+            return self.json(200, investigation_answer(question, evidence_for(kind, report)))
+
+        match = re.fullmatch(base + r"(passports|reconciliations)(?:/([a-f0-9]{32})(/verify)?)?", path)
+        if match:
+            collection, key, verify = match.groups()
+            kind = "passport" if collection == "passports" else "reconciliation"
+            if key is None:
+                if body is None:
+                    return self.json(200, store.list(owner, kind))
+                make = self.portfolio_passport if kind == "passport" else self.compare_marts
+                return self.json(201, make(owner, body))
+            report = store.get(owner, kind, key)
+            if report is None:
+                raise RequestError(404, "Отчёт не найден.")
+            if not verify and body is None:
+                return self.json(200, report)
+            if verify and kind == "passport" and body is not None:
+                source = report["source"]
+                profile = state.connection(owner, source["id"])
+                if source_identity(profile) != source["identity"]:
+                    raise RequestError(409, "Сохранившееся подключение отличается от источника паспорта.")
+                target = date.fromisoformat(report["date"])
+                as_of = datetime.fromisoformat(report["requested_as_of"])
+                current = capture_portfolio(profile, source_password(body), table=source["table"],
+                                            target=target, as_of=as_of)
+                status = "reproduced" if current == report["snapshot"] else "changed"
+                return self.json(200, {"status": status, "input_sha256": current["input_sha256"],
+                                       "report": current["report"]})
+        raise RequestError(404, "Действие расследования не найдено.")
 
     def body(self, maximum=16000):
         if self.headers.get_content_type() != "application/json":
@@ -507,6 +715,25 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
         if not user:
             raise RequestError(401, "Войди в рабочее пространство.")
         owner = user[0]
+        if path == "/api/agent/search" and body is not None:
+            if self.server.agent_memory is None:
+                raise RequestError(503, "Для памяти агента установи зависимости из deploy/requirements.txt.")
+            question = text_field(body, "question", 700)
+            project = text_field(body, "project", 256) if body.get("project") not in (None, "") else None
+            result = self.server.agent_memory.search(owner, question, project)
+            if body.get("use_model") is True and result["evidence"]:
+                facts = {str(i): item for i, item in enumerate(result["evidence"])}
+                chosen = investigation_answer(question, [
+                    {"id": key, "text": item["title"] + " · " + item["summary"], "action": "inspect_run"}
+                    for key, item in facts.items()
+                ])
+                if chosen["mode"] == "ollama":
+                    result["mode"] = "ollama"
+                    result["evidence"] = [facts[item["id"]] for item in chosen["evidence"]]
+                    result["answer"] = result["evidence"][0]["summary"] if result["evidence"] else None
+            return self.json(200, result)
+        if path.startswith("/api/investigations/"):
+            return self.investigation_route(owner, path, body)
         if path == "/api/connections" and body is None:
             return self.json(200, state.connections(owner))
         if path == "/api/import-log" and body is None:
@@ -531,13 +758,17 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             if body is None and operation == "parquet":
                 return self.download_parquet(owner, job_id)
             if body is not None and operation == "retry":
-                return self.json(202, jobs.retry(owner, job_id, source_password(body)))
+                job = jobs.get(owner, job_id)
+                password = source_password(body)
+                if job.get("kind") == "reconciliation":
+                    password = {"left": password, "right": source_password({"password": body.get("right_password", "")})}
+                return self.json(202, jobs.retry(owner, job_id, password))
             if body is not None and operation == "cancel":
                 return self.json(200, jobs.cancel(owner, job_id))
         risk = path == "/api/jobs/portfolio-risk"
         snapshot_paths = {"/api/monthly-reporting", "/api/monthly-cohort", "/api/jobs/monthly-cohort",
                           "/api/jobs/portfolio-risk"}
-        if path in ({"/api/tables", "/api/profile", "/api/mart-history"} | snapshot_paths) and body is not None:
+        if path in ({"/api/tables", "/api/profile", "/api/mart-history", "/api/jobs/mart-history"} | snapshot_paths) and body is not None:
             profile = state.connection(owner, body.get("id"))
             if profile["engine"] == "sqlite":
                 profile["_owner"] = user[1]
@@ -595,10 +826,21 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                 name: None if body.get(name) in (None, "") else text_field(body, name, 256, strip=False)
                 for name in ("null_column", "mean_column")
             }
-            return self.json(200, profile_mart_history(
-                profile, password, table=table, day_column=text_field(body, "day_column", 256, strip=False),
-                target=target, history_days=body.get("history_days", 90), **optional_columns,
-            ))
+            day_column = text_field(body, "day_column", 256, strip=False)
+            history_days = body.get("history_days", 90)
+            if path == "/api/jobs/mart-history":
+                if type(history_days) is not int or not 1 <= history_days <= 366 or target.toordinal() <= history_days:
+                    raise ValueError("Укажи допустимое окно истории от 1 до 366 дней.")
+                if profile.get("auth") == "LDAP" and not password:
+                    raise ValueError("Для LDAP введи пароль от кластера.")
+                if profile["engine"] == "sqlite":
+                    raise ValueError("Для файла SQLite используй интерактивный профиль.")
+                request_key = UUID(text_field(body, "request_id", 36)).hex
+                request = {"kind": "mart-history", "table": table, "date": target.isoformat(),
+                           "day_column": day_column, "history_days": history_days, **optional_columns}
+                return self.json(202, jobs.submit(owner, profile, request_key, request, password))
+            return self.json(200, profile_mart_history(profile, password, table=table, day_column=day_column,
+                                                       target=target, history_days=history_days, **optional_columns))
         raise RequestError(404, "Страница не найдена.")
 
     def handle_request(self, post):
@@ -606,15 +848,21 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             hosts = self.headers.get_all("Host", [])
             if [host.lower() for host in hosts] != [self.server.expected_host]:
                 raise RequestError(403, "Открой DataGuard по адресу рабочего пространства.")
+            path = urlsplit(self.path).path
+            if post and path == "/api/v1/lineage":
+                return self.accept_lineage()
             if post and self.headers.get_all("Origin") != [self.server.origin]:
                 raise RequestError(403, "Запрос отклонён. Повтори действие на странице DataGuard.")
-            path = urlsplit(self.path).path
             if not post and path == "/healthz":
                 return self.json(200, {"status": "ok"})
             if post and path == "/api/excel":
                 return self.excel_upload()
             if post and path == "/api/dbt/import":
                 return self.dbt_upload()
+            if post and path == "/api/investigations/events":
+                if not self.server.state.user(self.token()):
+                    raise RequestError(401, "Войди в рабочее пространство.")
+                return self.route(path, self.lineage_body())
             if path.startswith("/api/"):
                 return self.route(path, self.body() if post else None)
             if not post and path in FILES:
@@ -641,20 +889,58 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
         self.handle_request(True)
 
 
-class WorkspaceServer(HTTPServer):
+class WorkspaceServer(ThreadingHTTPServer):
+    daemon_threads = False
     jobs = None
+    agent_memory = None
     state_lock = None
 
+    def __init__(self, *args, **kwargs):
+        self.request_slots = BoundedSemaphore(24)
+        super().__init__(*args, **kwargs)
+
+    def get_request(self):
+        request, address = super().get_request()
+        request.settimeout(20)
+        return request, address
+
+    def process_request(self, request, client_address):
+        if not self.request_slots.acquire(blocking=False):
+            try:
+                request.settimeout(0.5)
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+            except OSError:
+                pass
+            finally:
+                self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self.request_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.request_slots.release()
+
     def server_close(self):
+        super().server_close()
         try:
             if self.jobs is not None:
                 self.jobs.close()
                 self.jobs = None
         finally:
-            if self.state_lock is not None:
-                self.state_lock.close()
-                self.state_lock = None
-            super().server_close()
+            try:
+                if self.agent_memory is not None:
+                    self.agent_memory.close()
+                    self.agent_memory = None
+            finally:
+                if self.state_lock is not None:
+                    self.state_lock.close()
+                    self.state_lock = None
 
 
 def lock_state_file(stream):
@@ -707,9 +993,17 @@ def create_server(port, state_path, *, public_origin=None, signup_code=None):
         server.expected_host = urlsplit(server.origin).netloc
         server.signup_code = signup_code.encode("utf-8") if signup_code else None
         server.signup_mode = "invite" if server.signup_code else ("closed" if public else "open")
+        server.lineage_owner = os.environ.get("DATAGUARD_LINEAGE_OWNER", "").strip().casefold()
+        lineage_key = os.environ.get("DATAGUARD_LINEAGE_TOKEN")
+        server.lineage_token = f"Bearer {lineage_key}".encode() if lineage_key else None
         server.server_activate()
         server.state = State(path)
-        server.jobs = AnalysisJobs(server.state, analyze_job)
+        server.jobs = AnalysisJobs(server.state, lambda *args, **kwargs: analyze_job(*args, state=server.state, **kwargs),
+                                   workers=2)
+        try:
+            server.agent_memory = AgentMemory(server.state)
+        except ImportError:
+            pass
     except Exception:
         server.server_close()
         raise

@@ -1,0 +1,182 @@
+import http.client
+import json
+import threading
+import time
+import unittest
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+from dataguard.table_source import SourceError, execute, open_source, source_cursor
+from dataguard.workspace import create_server
+
+
+class DistributedBudgetTest(unittest.TestCase):
+    profile = {"engine": "impala", "auth": "NOSASL", "host": "impala.example", "port": 21050,
+               "schema": "risk", "username": "reader", "database": "risk", "tls": True}
+
+    def test_impala_sets_scan_and_runtime_budgets_and_reports_blocked_scans(self):
+        cursor = Mock()
+        with patch.dict("os.environ", {"DATAGUARD_IMPALA_SCAN_BYTES": "1073741824"}):
+            execute(cursor, "impala", "SELECT 1", query_seconds=45)
+        settings = cursor.execute.call_args.kwargs["configuration"]
+        self.assertEqual(settings["EXEC_TIME_LIMIT_S"], "45")
+        self.assertEqual(settings["SCAN_BYTES_LIMIT"], "1073741824")
+        cursor.execute.side_effect = RuntimeError("exceeded scan bytes limit; sample-not-for-errors")
+        upstream = Mock()
+        upstream.cursor.return_value = cursor
+        with patch("dataguard.table_source.open_source", return_value=upstream):
+            with self.assertRaisesRegex(SourceError, "лимит чтения") as failure:
+                with source_cursor(self.profile, "") as live:
+                    execute(live, "impala", "SELECT 1", query_seconds=45)
+        self.assertNotIn("sample-not-for-errors", str(failure.exception))
+        upstream.close.assert_called_once()
+
+    def test_greenplum_sets_read_only_statement_and_lock_limits(self):
+        profile = {**self.profile, "engine": "greenplum", "port": 5432, "auth": "PASSWORD"}
+        with patch("dataguard.table_source.import_module") as driver:
+            open_source(profile, "transient", query_seconds=45)
+        kwargs = driver.return_value.connect.call_args.kwargs
+        self.assertIn("statement_timeout=45000", kwargs["options"])
+        self.assertIn("lock_timeout=5000", kwargs["options"])
+        self.assertIn("default_transaction_read_only=on", kwargs["options"])
+        self.assertEqual(kwargs["sslmode"], "verify-full")
+
+
+class ClusterRuntimeTest(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "workspace.sqlite3"
+        self.server = create_server(0, self.path)
+        self.addCleanup(self.server.server_close)
+        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(self.server.shutdown)
+        self.first = self.signup("analyst-a")
+        self.second = self.signup("analyst-b")
+
+    def call(self, endpoint, body=None, cookie=None):
+        port = self.server.server_port
+        headers = {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"}
+        if cookie:
+            headers["Cookie"] = cookie
+        with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=3)) as connection:
+            connection.request("POST" if body is not None else "GET", "/api/" + endpoint,
+                               json.dumps(body) if body is not None else None, headers)
+            response = connection.getresponse()
+            return response.status, dict(response.getheaders()), json.loads(response.read())
+
+    def signup(self, name):
+        status, headers, _ = self.call("signup", {"username": name, "password": "test-cluster-passphrase"})
+        self.assertEqual(status, 201)
+        return headers["Set-Cookie"].split(";", 1)[0]
+
+    def connection(self, cookie, host):
+        _, _, profile = self.call("connections", {
+            "engine": "greenplum", "label": host, "host": host, "database": "bank",
+            "username": "analyst", "schema": "risk",
+        }, cookie)
+        return profile["id"]
+
+    def submit(self, profile, cookie):
+        return self.call("jobs/mart-history", {
+            "id": profile, "table": "portfolio", "day_column": "date", "date": "2026-11-30",
+            "request_id": str(uuid4()), "history_days": 10, "password": "temporary",
+        }, cookie)
+
+    def test_workspace_keeps_sqlite_readable_during_a_write(self):
+        state = self.server.state
+        with state.transaction() as writer, state.transaction() as reader:
+            self.assertEqual(writer.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+            writer.execute("UPDATE users SET username='changed-but-uncommitted' WHERE username='analyst-a'")
+            authors = {row[0] for row in reader.execute("SELECT username FROM users")}
+            self.assertIn("analyst-a", authors)
+            self.assertNotIn("changed-but-uncommitted", authors)
+            writer.rollback()
+
+    def test_jobs_for_different_owners_and_clusters_run_in_parallel(self):
+        first = self.connection(self.first, "first.example")
+        second = self.connection(self.second, "second.example")
+        same_cluster = self.connection(self.second, "first.example")
+        started = {host: threading.Event() for host in ("first.example", "second.example")}
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def analyze(profile, password, **options):
+            started[profile["host"]].set()
+            release.wait(5)
+            return {"status": "ok"}
+
+        with patch("dataguard.workspace.profile_mart_history", side_effect=analyze):
+            try:
+                status, _, first_job = self.submit(first, self.first)
+                self.assertEqual(status, 202)
+                self.assertTrue(started["first.example"].wait(2))
+                status, _, blocked = self.submit(same_cluster, self.second)
+                self.assertEqual((status, blocked["status"]), (202, "queued"))
+                self.assertEqual(self.call("session", cookie=self.second)[2]["username"], "analyst-b")
+                status, _, second_job = self.submit(second, self.second)
+                self.assertEqual(status, 202)
+                self.assertTrue(started["second.example"].wait(2))
+                self.assertEqual(self.call("jobs/" + first_job["id"], cookie=self.second)[0], 404)
+                self.assertEqual(self.call("jobs/" + blocked["id"], cookie=self.second)[2]["status"], "queued")
+            finally:
+                release.set()
+
+    def test_agent_search_keeps_account_and_project_boundaries(self):
+        query = {"question": "авария гидропортфель в Airflow", "project": "team-a"}
+        sdk_event = {
+            "eventType": "FAIL", "eventTime": "2026-12-01T10:00:00Z",
+            "job": {"namespace": "team-a", "name": "гидропортфель"},
+            "run": {"runId": str(uuid4())},
+        }
+        for owner, namespace, name in ((self.first, "team-a", "гидропортфель"),
+                                       (self.first, "team-b", "гидропортфель другой проект"),
+                                       (self.second, "team-a", "гидропортфель чужой")):
+            event = {**sdk_event, "job": {"namespace": namespace, "name": name}}
+            self.assertEqual(self.call("investigations/events", {"events": [event]}, owner)[0], 200)
+        deadline = time.monotonic() + 3
+        while True:
+            status, _, answer = self.call("agent/search", query, self.first)
+            self.assertEqual(status, 200)
+            if answer["evidence"] or time.monotonic() >= deadline:
+                break
+            time.sleep(0.05)
+        self.assertTrue(answer["evidence"])
+        self.assertTrue(all(item["project"] == "team-a" for item in answer["evidence"]))
+        self.assertIn("гидропортфель", json.dumps(answer, ensure_ascii=False))
+        self.assertNotIn("чужой", json.dumps(answer, ensure_ascii=False))
+        self.assertNotIn("другой проект", json.dumps(answer, ensure_ascii=False))
+
+    def test_async_reconciliation_is_owned_and_does_not_persist_passwords(self):
+        first = self.connection(self.first, "first.example")
+        second = self.connection(self.first, "second.example")
+        outsider = self.connection(self.second, "outsider.example")
+        fields = {"table": "portfolio", "key": "id", "amount": "balance", "currency": "currency"}
+        request = {"date": "2026-11-30", "as_of": "2026-12-01T10:00:00Z", "request_id": str(uuid4()),
+                   "left": {"id": first, **fields, "password": "transient-a"},
+                   "right": {"id": second, **fields, "password": "transient-b"}}
+        endpoint = "investigations/reconciliations/jobs"
+        rejected = {**request, "right": {**request["right"], "id": outsider}}
+        self.assertEqual(self.call(endpoint, rejected, self.first)[0], 404)
+        report = {"status": "match", "date": request["date"], "as_of": request["as_of"]}
+        with patch("dataguard.workspace.reconcile", return_value=report) as compare:
+            status, _, receipt = self.call(endpoint, request, self.first)
+            self.assertEqual(status, 202)
+            deadline = time.monotonic() + 3
+            while True:
+                status, _, completed = self.call("jobs/" + receipt["id"], cookie=self.first)
+                self.assertEqual(status, 200)
+                if completed["status"] not in ("queued", "running") or time.monotonic() >= deadline:
+                    break
+                time.sleep(0.05)
+            self.assertEqual(completed["status"], "succeeded", completed)
+            compare.assert_called_once()
+            self.assertEqual([side[1] for side in compare.call_args.args], ["transient-a", "transient-b"])
+        self.assertNotIn("transient-", json.dumps(completed))
+        saved = "investigations/reconciliations/" + completed["result"]["id"]
+        self.assertEqual(self.call(saved, cookie=self.first)[0], 200)
+        self.assertEqual(self.call(saved, cookie=self.second)[0], 404)

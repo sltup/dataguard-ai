@@ -43,6 +43,19 @@
 .monthly-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 #analysis-jobs h2 { margin: 0; }
 #analysis-jobs { scroll-margin-top: 20px; }
+#investigations { scroll-margin-top: 20px; }
+#investigations fieldset { display: grid; gap: 8px; margin: 0; min-width: 0; border: 1px solid var(--edge); border-radius: 8px; }
+#investigations summary { cursor: pointer; color: var(--muted); margin-block: 4px; }
+#investigations h3 { margin: 0; }
+.investigation-result { display: grid; gap: 10px; padding: 8px 16px 16px; }
+.investigation-result code { overflow-wrap: anywhere; }
+.investigation-result ul, #investigation-answer ul { margin-block: 4px; }
+.investigation-result .table-wrap { min-width: 0; }
+#investigation-answer a { color: var(--accent); overflow-wrap: anywhere; }
+#workspace-agent { scroll-margin-top: 20px; }
+#agent-search-results { margin: 0; padding-left: 20px; }
+#agent-search-results li { margin-bottom: 12px; overflow-wrap: anywhere; }
+#agent-search-results p { margin: 4px 0; }
 #analysis-jobs td:nth-child(3) { min-width: 130px; white-space: normal; }
 #analysis-jobs td .hint { display: block; min-width: 90px; }
 #monthly-models td:last-child, #cohort-coverage { white-space: normal; }

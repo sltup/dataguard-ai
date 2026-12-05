@@ -1,4 +1,4 @@
-"""Persist cohort analysis requests and run one read-only job at a time."""
+"""Persist read-only analysis requests and schedule bounded worker threads."""
 
 import hashlib
 import json
@@ -14,6 +14,7 @@ from .table_source import SourceError
 
 
 QUEUE_LIMIT = 12
+OWNER_QUEUE_LIMIT = 4
 REPORT_VERSION = "monthly-cohort-v1"
 PORTFOLIO_RISK_VERSION = "portfolio-risk-v1"
 INTERRUPTED = "Сервер остановился. Для повтора заново введи пароль кластера, если он нужен."
@@ -29,11 +30,18 @@ def digest(text):
 
 
 def report_version(request):
-    return PORTFOLIO_RISK_VERSION if request.get("kind") == "portfolio-risk" else REPORT_VERSION
+    kind = request.get("kind")
+    if kind == "portfolio-risk":
+        return PORTFOLIO_RISK_VERSION
+    if kind == "mart-history":
+        return "mart-history-v1"
+    if kind == "reconciliation":
+        return "reconciliation-v1"
+    return REPORT_VERSION
 
 
 def input_key(connection, request):
-    if connection["engine"] != "duckdb":
+    if connection["engine"] != "duckdb" or "as_of" not in request or request.get("kind") == "reconciliation":
         return None
     workbook = connection.get("_excel_sha256") or connection["_sandbox_key"]
     cutoff = datetime.fromisoformat(request["as_of"]).astimezone(timezone.utc).isoformat()
@@ -53,11 +61,12 @@ class AnalysisJobError(Exception):
 
 
 class AnalysisJobs:
-    def __init__(self, state, analyze):
+    def __init__(self, state, analyze, *, workers=1):
         self.state = state
         self.analyze = analyze
         self.condition = Condition()
         self.pending = {}
+        self.active_scopes = set()
         self.closing = False
         with self.state.transaction() as db:
             db.executescript("""
@@ -89,8 +98,18 @@ class AnalysisJobs:
             """)
             self.migrate_results(db)
             self.interrupt(db)
-        self.worker = Thread(target=self.run, name="dataguard-analysis", daemon=True)
-        self.worker.start()
+        self.workers = [
+            Thread(target=self.run, name=f"dataguard-analysis-{index}", daemon=True)
+            for index in range(workers)
+        ]
+        for worker in self.workers:
+            worker.start()
+
+    @staticmethod
+    def scopes(owner, *connections):
+        sources = {(conn["host"].lower(), conn["port"]) if conn.get("host") else (conn["id"],)
+                   for conn in connections}
+        return {("owner", owner), *(("source", *source) for source in sources)}
 
     @staticmethod
     def interrupt(db):
@@ -177,9 +196,11 @@ class AnalysisJobs:
         with self.state.transaction() as db:
             return self.public(self.require_job(db, owner, job_id), detail=True)
 
-    def check_capacity(self):
+    def check_capacity(self, owner):
         if self.closing or len(self.pending) >= QUEUE_LIMIT:
             raise AnalysisJobError(503, "Очередь фонового анализа заполнена. Повтори запрос позже.")
+        if sum(("owner", owner) in scopes for _, scopes in self.pending.values()) >= OWNER_QUEUE_LIMIT:
+            raise AnalysisJobError(429, "В твоей очереди уже четыре заявки. Дождись начала одного из расчётов.")
 
     def cached_digest(self, db, owner, key, *, parquet=False):
         if key is None:
@@ -198,7 +219,7 @@ class AnalysisJobs:
             return None
         return checksum
 
-    def submit(self, owner, connection, request_key, request, password):
+    def submit(self, owner, connection, request_key, request, password, *, secondary=None):
         serialized = canonical_json(request)
         with self.condition, self.state.transaction() as db:
             db.row_factory = sqlite3.Row
@@ -212,7 +233,7 @@ class AnalysisJobs:
             key = input_key(connection, request)
             checksum = self.cached_digest(db, owner, key, parquet=request.get("parquet", False))
             if checksum is None:
-                self.check_capacity()
+                self.check_capacity(owner)
             job_id, now = uuid4().hex, int(time.time())
             db.execute("""
                 INSERT INTO analysis_jobs (
@@ -223,8 +244,9 @@ class AnalysisJobs:
                   report_version(request), "succeeded" if checksum else "queued", now, now, key, checksum,
                   int(checksum is not None)))
             if checksum is None:
-                self.pending[job_id] = password
-                self.condition.notify()
+                connections = (connection, secondary) if secondary is not None else (connection,)
+                self.pending[job_id] = (password, self.scopes(owner, *connections))
+                self.condition.notify_all()
             return self.public(self.require_job(db, owner, job_id))
 
     def retry(self, owner, job_id, password):
@@ -239,12 +261,16 @@ class AnalysisJobs:
             if checksum := self.cached_digest(db, owner, row["input_key"], parquet=parquet):
                 self.reuse_result(db, job_id, checksum)
                 return self.public(self.require_job(db, owner, job_id))
-            self.check_capacity()
+            self.check_capacity(owner)
+            connection = self.state.connection(owner, row["connection_id"])
+            connections = (connection,)
+            if request.get("kind") == "reconciliation":
+                connections += (self.state.connection(owner, request["right"]["id"]),)
             db.execute("""
                 UPDATE analysis_jobs SET status = 'queued', error = NULL, updated_at = ? WHERE id = ?
             """, (int(time.time()), job_id))
-            self.pending[job_id] = password
-            self.condition.notify()
+            self.pending[job_id] = (password, self.scopes(owner, *connections))
+            self.condition.notify_all()
             return self.public(self.require_job(db, owner, job_id))
 
     @staticmethod
@@ -265,14 +291,19 @@ class AnalysisJobs:
             self.pending.pop(job_id, None)
             return self.public(self.require_job(db, owner, job_id))
 
+    def eligible(self):
+        return next((job for job, (_, scopes) in self.pending.items()
+                     if self.active_scopes.isdisjoint(scopes)), None)
+
     def run(self):
         while True:
             with self.condition:
-                self.condition.wait_for(lambda: self.pending or self.closing)
+                self.condition.wait_for(lambda: self.closing or self.eligible() is not None)
                 if self.closing:
                     return
-                job_id = next(iter(self.pending))
-                password = self.pending.pop(job_id)
+                job_id = self.eligible()
+                password, scopes = self.pending.pop(job_id)
+                self.active_scopes.update(scopes)
                 with self.state.transaction() as db:
                     row = db.execute("""
                         SELECT j.request, c.profile, j.user_id, j.input_key FROM analysis_jobs j
@@ -296,17 +327,24 @@ class AnalysisJobs:
                     self.finish(job_id, row, password)
             finally:
                 del password
+                with self.condition:
+                    self.active_scopes.difference_update(scopes)
+                    self.condition.notify_all()
 
     def finish(self, job_id, row, password):
         request, profile, owner, _ = row
         status, result, error = "failed", None, None
+        comparison = False
         try:
             if profile is None:
                 raise SourceInputError("Подключение было удалено до начала анализа.")
             request = json.loads(request)
+            comparison = request.get("kind") == "reconciliation"
             options = {}
             if request.get("parquet"):
                 options["parquet_folder"] = report_folder(self.state.path, owner)
+            if comparison:
+                options["owner"] = owner
             report = self.analyze(self.state.source_profile(owner, json.loads(profile)), password, request, **options)
             result = canonical_json(report)
             status = "succeeded"
@@ -317,6 +355,9 @@ class AnalysisJobs:
         except Exception:
             error = "Не удалось выполнить фоновый анализ."
         with self.state.transaction() as db:
+            if comparison and result is not None:
+                saved = self.state.investigations.store_report(db, owner, "reconciliation", report)
+                result = canonical_json(saved)
             checksum = self.store_result(db, owner, result) if result is not None else None
             db.execute("""
                 UPDATE analysis_jobs SET status = ?, result_digest = ?, error = ?, updated_at = ?
@@ -327,7 +368,8 @@ class AnalysisJobs:
         with self.condition:
             self.closing = True
             self.pending.clear()
-            self.condition.notify()
-        self.worker.join()
+            self.condition.notify_all()
+        for worker in self.workers:
+            worker.join()
         with self.state.transaction() as db:
             self.interrupt(db)

@@ -77,7 +77,9 @@ class MonthlySourceTest(unittest.TestCase):
                 if engine == "impala":
                     self.assertIn("CAST(%(target)s AS DATE)", query)
                     self.assertIn("CAST(%(as_of)s AS TIMESTAMP)", query)
-                    self.assertEqual(kwargs["configuration"], {"EXEC_TIME_LIMIT_S": "15"})
+                    self.assertEqual(kwargs["configuration"], {
+                        "EXEC_TIME_LIMIT_S": "15", "SCAN_BYTES_LIMIT": str(256 * 1024 ** 2),
+                    })
                     self.assertEqual(args[1]["as_of"], "2026-10-15 00:00:00.000000")
                 else:
                     self.assertEqual(args[1]["as_of"], CUTOFF)

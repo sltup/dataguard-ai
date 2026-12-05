@@ -5,3 +5,4 @@ duckdb>=1.4,<2
 openpyxl>=3.1.5,<4
 defusedxml>=0.7,<1
 pytz>=2025.2
+qdrant-client>=1.20,<2

@@ -1,3 +1,5 @@
+import { setupInvestigations } from "./investigations.mjs";
+
 const el = (id) => document.getElementById(id);
 const analysis = el("analysis");
 const add = el("add-connection");
@@ -8,6 +10,7 @@ const monthlyForm = el("monthly-form");
 const riskForm = el("portfolio-risk-form");
 const retryForm = el("job-retry");
 const selection = el("pick-connection");
+const investigations = setupInvestigations({ api, perform, message, submitAnalysis });
 const sourcePassword = analysis.elements.namedItem("password");
 const tableName = analysis.elements.namedItem("table");
 const number = new Intl.NumberFormat("ru");
@@ -79,6 +82,7 @@ function controlState() {
   for (const button of document.querySelectorAll("#auth button, #add-connection button, #excel-upload button, #logout")) {
     button.disabled = busy;
   }
+  for (const control of document.querySelectorAll("#investigations button, #investigation-tool")) control.disabled = busy;
 }
 
 async function perform(task, pending = "Загружаю…") {
@@ -102,9 +106,12 @@ function showAccount(username) {
   el("signed-in").hidden = !username;
   el("account").hidden = !username;
   el("jobs-link").hidden = !username;
+  el("investigations-link").hidden = !username;
+  el("agent-link").hidden = !username;
   el("account-name").textContent = username || "";
   if (!username) {
     connections = [];
+    investigations.reset();
     selection.replaceChildren();
     resetSelection();
     clearTimeout(jobPoll);
@@ -115,6 +122,11 @@ function showAccount(username) {
     el("jobs-table").hidden = true;
     el("job-result").hidden = true;
     el("portfolio-risk-result").hidden = true;
+    el("job-history-result").hidden = true;
+    el("agent-search").reset();
+    el("agent-search-results").replaceChildren();
+    el("agent-search-results").hidden = true;
+    el("agent-search-status").textContent = "";
     el("jobs-note").textContent = "";
     excelForm.reset();
     auditRefresh += 1;
@@ -157,6 +169,7 @@ function resetSelection() {
 
 async function refreshConnections(preferred) {
   connections = await api("connections");
+  investigations.sources(connections);
   selection.replaceChildren(...connections.map((item) =>
     new Option(item.label + " · " + engines[item.engine], String(item.id))));
   if (connections.length === 0) selection.add(new Option("Нет подключений", ""));
@@ -376,7 +389,8 @@ function renderJobs(jobs) {
     : active ? "Активных расчётов " + active : "Можно открыть результаты завершённых расчётов.";
   el("jobs-list").replaceChildren();
   for (const job of jobs) {
-    const label = job.kind === "portfolio-risk" ? "Контроль RWA, PD и LGD" : job.metric;
+    const label = { "portfolio-risk": "Контроль RWA, PD и LGD", "mart-history": "Профиль по истории",
+      reconciliation: "Сверка витрин" }[job.kind] ?? job.metric;
     const row = appendRow("jobs-list", [
       job.connection_label + " · " + job.table + " · " + label,
       job.date, job.cached ? "Готово · из кэша" : jobStatuses[job.status],
@@ -396,6 +410,7 @@ function renderJobs(jobs) {
       button.type = "button";
       button.dataset.action = action;
       button.dataset.id = job.id;
+      button.dataset.kind = job.kind ?? "";
       button.textContent = { open: "Открыть", cancel: "Отменить", retry: "Повторить" }[action];
       cell.append(button);
     }
@@ -423,41 +438,52 @@ async function refreshJobs() {
 function closeRetry() {
   retryForm.reset();
   retryForm.hidden = true;
+  el("retry-right-password").hidden = true;
   delete retryForm.dataset.id;
 }
 
 el("refresh-jobs").addEventListener("click", refreshJobs);
 el("close-job-retry").addEventListener("click", closeRetry);
+
+async function openJob(id) {
+  const job = await api("jobs/" + id);
+  if (job.status !== "succeeded") return message(job.error || jobStatuses[job.status]);
+  el("job-result").hidden = true;
+  el("portfolio-risk-result").hidden = true;
+  el("job-history-result").hidden = job.kind !== "mart-history";
+  if (job.kind === "portfolio-risk") {
+    renderPortfolioRisk(job.result);
+  } else if (job.kind === "mart-history") {
+    el("job-history-result").append(el("history-result"));
+    renderHistory(job.result);
+  } else if (job.kind === "reconciliation") {
+    await investigations.open("reconciliation", job.result.id);
+  } else {
+    renderCohort(job.result, "job");
+    const parquet = el("job-parquet");
+    parquet.hidden = !job.result.parquet;
+    if (job.result.parquet) parquet.href = "/api/jobs/" + id + "/parquet";
+    else parquet.removeAttribute("href");
+  }
+  message(job.cached ? "Открыт сохранённый результат из кэша." : "Результат фонового анализа открыт.");
+}
+
 el("jobs-list").addEventListener("click", (event) => {
   const button = event.target.closest("button[data-action]");
   if (!button || busy) return;
-  const { action, id } = button.dataset;
+  const { action, id, kind } = button.dataset;
   if (action === "retry") {
     closeRetry();
     retryForm.dataset.id = id;
     el("job-retry-title").textContent = button.closest("tr").cells[0].textContent;
+    el("retry-right-password").hidden = kind !== "reconciliation";
     retryForm.hidden = false;
     retryForm.elements.password.focus();
     return;
   }
   perform(async () => {
     if (action === "open") {
-      const job = await api("jobs/" + id);
-      if (job.kind === "portfolio-risk") {
-        el("job-result").hidden = true;
-        renderPortfolioRisk(job.result);
-      } else {
-        el("portfolio-risk-result").hidden = true;
-        renderCohort(job.result, "job");
-        const parquet = el("job-parquet");
-        parquet.hidden = !job.result.parquet;
-        if (job.result.parquet) {
-          parquet.href = "/api/jobs/" + id + "/parquet";
-        } else {
-          parquet.removeAttribute("href");
-        }
-      }
-      message(job.cached ? "Открыт сохранённый результат из кэша." : "Результат фонового анализа открыт.");
+      await openJob(id);
     } else {
       await api("jobs/" + id + "/cancel", {});
       await refreshJobs();
@@ -465,14 +491,56 @@ el("jobs-list").addEventListener("click", (event) => {
     }
   });
 });
+
+el("agent-search").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(event.currentTarget));
+  data.use_model = event.currentTarget.elements.use_model.checked;
+  perform(async () => {
+    const response = await api("agent/search", data);
+    const list = el("agent-search-results");
+    list.replaceChildren();
+    list.hidden = response.evidence.length === 0;
+    el("agent-search-status").textContent = response.status === "indexing"
+      ? "Обновляю индекс проектов. Повтори поиск через несколько секунд."
+      : response.evidence.length ? (response.mode === "ollama" ? "Ollama · " : "") + response.answer
+        : "По этому вопросу в твоих проектах пока нет подходящих материалов.";
+    for (const fact of response.evidence) {
+      const item = document.createElement("li");
+      const title = document.createElement("strong");
+      title.textContent = fact.project + " · " + fact.title;
+      const body = document.createElement("p");
+      body.textContent = fact.summary;
+      item.append(title, body);
+      if (["job", "run", "passport", "reconciliation"].includes(fact.kind)) {
+        const open = document.createElement("button");
+        open.type = "button";
+        open.className = "secondary";
+        open.textContent = "Открыть источник";
+        open.addEventListener("click", () => perform(async () => {
+          if (fact.kind === "job") {
+            await openJob(fact.ref);
+            el("analysis-jobs").scrollIntoView();
+          } else {
+            await investigations.open(fact.kind, fact.ref);
+          }
+        }));
+        item.append(open);
+      }
+      list.append(item);
+    }
+    message("");
+  }, "Ищу в контексте твоих проектов…");
+});
 retryForm.addEventListener("submit", (event) => {
   event.preventDefault();
   if (busy) return;
   const id = retryForm.dataset.id;
   const password = retryForm.elements.password.value;
+  const right_password = retryForm.elements.right_password.value;
   closeRetry();
   perform(async () => {
-    const job = await api("jobs/" + id + "/retry", { password });
+    const job = await api("jobs/" + id + "/retry", { password, right_password });
     await refreshJobs();
     message(job.cached ? "Найден сохранённый результат. Открой его в разделе «Фоновые расчёты»." : "Повтор поставлен в очередь.");
   });
@@ -533,7 +601,7 @@ function drawHistory() {
 
 function renderHistory(report) {
   dailyHistory = report;
-  el("history-result-title").textContent = "Срез за " + report.date;
+  el("history-result-title").textContent = (report.mart ? report.mart + " · " : "") + "Срез за " + report.date;
   el("history-result-note").textContent = report.missing_target
     ? "За выбранную дату нет строк. Долю NULL и среднее за этот день вычислить нельзя."
     : "Период сравнения начинается " + report.history_start + ".";
@@ -925,9 +993,15 @@ historyForm.addEventListener("submit", (event) => {
   if (!activeMart) return;
   const values = Object.fromEntries(new FormData(historyForm));
   perform(async () => {
-    const report = await api("mart-history", {
+    const request = {
       ...activeMart, ...values, history_days: Number(values.history_days), password: sourcePassword.value,
-    });
+    };
+    if (selectedProfile()?.engine !== "sqlite") {
+      await submitAnalysis("jobs/mart-history", request);
+      return;
+    }
+    const report = await api("mart-history", request);
+    el("mart-history").append(el("history-result"));
     renderHistory(report);
     message("Сравнение с историей готово.");
   }, "Сравниваю витрину с историей…");
@@ -936,7 +1010,7 @@ new ResizeObserver(drawHistory).observe(el("history-chart"));
 
 async function submitAnalysis(path, request) {
   const { password, ...options } = request;
-  const key = JSON.stringify([path, options]);
+  const key = JSON.stringify([path, options], (field, value) => field === "password" ? undefined : value);
   if (pendingSubmission?.key !== key) pendingSubmission = { key, id: crypto.randomUUID() };
   const job = await api(path, { ...options, password, request_id: pendingSubmission.id });
   pendingSubmission = null;

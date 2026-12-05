@@ -1,5 +1,7 @@
 """Read metadata and bounded samples from a user-configured database."""
 
+import hashlib
+import json
 import os
 import re
 from contextlib import closing, contextmanager
@@ -27,6 +29,8 @@ COHORT_CLIENT_LIMIT = 5000
 BACKGROUND_COHORT_LIMIT = 100000
 INTERACTIVE_QUERY_SECONDS = 15
 BACKGROUND_QUERY_SECONDS = 45
+INTERACTIVE_IMPALA_SCAN_BYTES = 256 * 1024 ** 2
+BACKGROUND_IMPALA_SCAN_BYTES = 4 * 1024 ** 3
 
 
 def text_field(data, key, maximum=128, *, strip=True):
@@ -41,19 +45,22 @@ def validate_connection(data):
     if not isinstance(engine, str) or (engine not in DEFAULT_PORTS and engine != "sqlite"):
         raise ValueError("Выбери поддерживаемый движок.")
     label = text_field(data, "label")
+    attributes = {"label": label}
+    if data.get("project") not in (None, ""):
+        attributes["project"] = text_field(data, "project")
     if engine == "sqlite":
         filename = validate_filename(text_field(data, "database", 255))
-        return {"label": label, "engine": engine, "database": filename, "schema": "main"}
+        return {**attributes, "engine": engine, "database": filename, "schema": "main"}
 
     host = text_field(data, "host", 253)
     if not re.fullmatch(r"[a-zA-Z0-9._:-]+", host):
         raise ValueError("Введи имя или IP-адрес хоста.")
-    port = data.get("port", DEFAULT_PORTS[engine])
-    if type(port) is not int or not 1 <= port <= 65535:
-        raise ValueError("Порт должен быть от 1 до 65535.")
     tls = data.get("tls", True)
     if type(tls) is not bool:
         raise ValueError("Укажи режим TLS.")
+    port = data.get("port", DEFAULT_PORTS[engine])
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("Порт должен быть от 1 до 65535.")
 
     auth = data.get("auth", "NOSASL") if engine == "impala" else "PASSWORD"
     if engine == "impala" and auth not in ("NOSASL", "LDAP", "GSSAPI"):
@@ -66,7 +73,7 @@ def validate_connection(data):
     if engine == "impala":
         quote_identifier(schema, "`")
     profile = {
-        "label": label,
+        **attributes,
         "engine": engine,
         "host": host,
         "port": port,
@@ -91,7 +98,8 @@ def open_source(profile, password, *, query_seconds=INTERACTIVE_QUERY_SECONDS):
             host=profile["host"], port=profile["port"], dbname=profile["database"],
             user=profile["username"], password=password, connect_timeout=7,
             sslmode="verify-full" if profile["tls"] else "disable",
-            options=f"-c statement_timeout={query_seconds * 1000} -c default_transaction_read_only=on",
+            options=(f"-c statement_timeout={query_seconds * 1000} -c lock_timeout=5000 "
+                     "-c default_transaction_read_only=on"),
         )
         return connection
 
@@ -99,7 +107,7 @@ def open_source(profile, password, *, query_seconds=INTERACTIVE_QUERY_SECONDS):
     driver = import_module("impala.dbapi")
     return driver.connect(
         host=profile["host"], port=profile["port"], database=profile["schema"],
-        timeout=8 if query_seconds == INTERACTIVE_QUERY_SECONDS else query_seconds + 5,
+        timeout=query_seconds + 5,
         auth_mechanism=auth, user=profile["username"], password=password if auth == "LDAP" else None,
         use_ssl=profile["tls"], verify_cert=profile["tls"],
         ca_cert=os.environ.get("DATAGUARD_IMPALA_CA_CERT") if profile["tls"] else None,
@@ -125,9 +133,23 @@ def source_cursor(profile, password, *, query_seconds=INTERACTIVE_QUERY_SECONDS)
         messages = {
             "42501": "У учётной записи нет права SELECT на таблицу.",
             "57014": "Запрос превысил лимит времени.",
+            "55P03": "Витрина занята блокировкой. Повтори проверку после завершения загрузки.",
+            "53200": "Хранилищу не хватило памяти для считывания. Сузь окно или выбери сегмент.",
         }
-        message = messages.get(getattr(error, "pgcode", None),
-                               "Проверь доступ к кластеру, учётные данные, TLS и права чтения.")
+        message = messages.get(getattr(error, "pgcode", None))
+        if not message and profile["engine"] == "impala":
+            # Inspect the driver reason for classification. Its text can include sensitive SQL and values.
+            reason = str(error).casefold()
+            if "scan bytes limit" in reason or "scan_bytes_limit" in reason:
+                message = "Impala исчерпала лимит чтения. Сузь окно дат или выбери меньшую партицию."
+            elif "admission" in reason and ("timed out" in reason or "timeout" in reason):
+                message = "Запрос Impala не дождался места в очереди кластера."
+            elif isinstance(error, TimeoutError) or "execution time limit" in reason or "exec_time_limit_s" in reason:
+                message = "Запрос Impala превысил лимит времени. Сузь окно дат или проверь загрузку кластера."
+            elif "memory limit exceeded" in reason:
+                message = "Impala исчерпала память запроса. Сузь окно дат или выбери сегмент."
+        if message is None:
+            message = "Проверь доступ к кластеру, учётные данные, TLS и права чтения."
         raise SourceError(message) from error
 
 
@@ -142,7 +164,15 @@ def identifier(value, engine):
 def execute(cursor, engine, sql, parameters=None, *, query_seconds=INTERACTIVE_QUERY_SECONDS):
     if engine == "impala":
         args = (sql,) if parameters is None else (sql, parameters)
-        cursor.execute(*args, configuration={"EXEC_TIME_LIMIT_S": str(query_seconds)})
+        fallback = INTERACTIVE_IMPALA_SCAN_BYTES if query_seconds <= INTERACTIVE_QUERY_SECONDS else BACKGROUND_IMPALA_SCAN_BYTES
+        configured = os.environ.get("DATAGUARD_IMPALA_SCAN_BYTES")
+        if configured is not None and (not configured.isascii() or not configured.isdecimal()
+                                       or len(configured) > 19 or not 1 <= int(configured) < 2 ** 63):
+            raise SourceInputError("DATAGUARD_IMPALA_SCAN_BYTES должен содержать положительный лимит в байтах.")
+        configuration = {"EXEC_TIME_LIMIT_S": str(query_seconds), "SCAN_BYTES_LIMIT": configured or str(fallback)}
+        if pool := os.environ.get("DATAGUARD_IMPALA_REQUEST_POOL"):
+            configuration["REQUEST_POOL"] = pool
+        cursor.execute(*args, configuration=configuration)
     elif parameters is None:
         cursor.execute(sql)
     else:
@@ -150,10 +180,11 @@ def execute(cursor, engine, sql, parameters=None, *, query_seconds=INTERACTIVE_Q
 
 
 class NativeReader:
-    def __init__(self, cursor, engine, schema):
+    def __init__(self, cursor, engine, schema, query_seconds=INTERACTIVE_QUERY_SECONDS):
         self.cursor = cursor
         self.engine = engine
         self.schema = schema
+        self.query_seconds = query_seconds
 
     def tables(self, limit):
         if self.engine == "impala":
@@ -182,7 +213,7 @@ class NativeReader:
 
     def history(self, table, columns, spec):
         query = daily_select(spec, self.relation(table), lambda column: identifier(column, self.engine))
-        execute(self.cursor, self.engine, query)
+        execute(self.cursor, self.engine, query, query_seconds=self.query_seconds)
         return self.cursor.fetchmany(spec.history_days + 2)
 
     def relation(self, table):
@@ -190,7 +221,7 @@ class NativeReader:
 
 
 @contextmanager
-def source_reader(profile, password):
+def source_reader(profile, password, *, query_seconds=INTERACTIVE_QUERY_SECONDS):
     if is_relational(profile["engine"]):
         try:
             with relational_reader(profile, password) as reader:
@@ -200,8 +231,9 @@ def source_reader(profile, password):
         except Exception as error:
             raise SourceError("Проверь драйвер, доступ к БД, TLS и права чтения.") from error
     else:
-        with source_cursor(profile, password) as cursor:
-            yield NativeReader(cursor, profile["engine"], profile["schema"])
+        deadline = {"query_seconds": query_seconds} if query_seconds != INTERACTIVE_QUERY_SECONDS else {}
+        with source_cursor(profile, password, **deadline) as cursor:
+            yield NativeReader(cursor, profile["engine"], profile["schema"], query_seconds)
 
 
 def list_tables(profile, password):
@@ -301,6 +333,7 @@ def profile_table(profile, password, table, limit):
 
 def profile_mart_history(
     profile, password, *, table, day_column, target, history_days=90, null_column=None, mean_column=None,
+    background=False,
 ):
     if type(history_days) is not int or not 1 <= history_days <= 366:
         raise ValueError("Окно истории должно быть от 1 до 366 дней.")
@@ -308,7 +341,8 @@ def profile_mart_history(
         raise ValueError("Дата анализа слишком ранняя для выбранного окна.")
 
     engine = profile["engine"]
-    with source_reader(profile, password) as reader:
+    seconds = BACKGROUND_QUERY_SECONDS if background else INTERACTIVE_QUERY_SECONDS
+    with source_reader(profile, password, query_seconds=seconds) as reader:
         schema = reader.schema
         metadata = reader.columns(table)[:MAX_COLUMNS]
         columns = dict(metadata)
@@ -520,6 +554,14 @@ def profile_monthly_cohort(profile, password, *, table, metric, target, as_of, b
 
 
 def profile_portfolio_risk(profile, password, *, table, target, as_of):
+    return portfolio_snapshot(profile, password, table, target, as_of, capture=False)
+
+
+def capture_portfolio(profile, password, *, table, target, as_of):
+    return portfolio_snapshot(profile, password, table, target, as_of, capture=True)
+
+
+def portfolio_snapshot(profile, password, table, target, as_of, *, capture):
     engine, schema = profile["engine"], profile["schema"]
     as_of = snapshot_cutoff(engine, target, as_of)
     parameters, placeholders = snapshot_bindings(engine, as_of, target=target)
@@ -531,10 +573,10 @@ def profile_portfolio_risk(profile, password, *, table, target, as_of):
         if issues:
             raise SourceInputError("Для контроля портфеля нужны поля: " + ", ".join(issues) + ".")
         fields = [name for name in PORTFOLIO_FIELDS if name in dict(metadata)]
-        projection = ", ".join(identifier(field, engine) for field in fields)
-        qdate, qfrom, qto, qrecorded, qsuperseded = [identifier(field, engine) for field in (
-            "date", "valid_from", "valid_to", "recorded_at", "superseded_at",
-        )]
+        version_fields = ("date", "valid_from", "valid_to", "recorded_at", "superseded_at")
+        selected = [*fields, *version_fields] if capture else fields
+        projection = ", ".join(identifier(field, engine) for field in selected)
+        qdate, qfrom, qto, qrecorded, qsuperseded = [identifier(field, engine) for field in version_fields]
         relation = reader.relation(table)
         if engine != "duckdb":
             relation = relation.replace("%", "%%")
@@ -550,7 +592,15 @@ def profile_portfolio_risk(profile, password, *, table, target, as_of):
         rows = cursor.fetchmany(result_limit)
     if len(rows) >= result_limit:
         raise SourceInputError("В срезе больше 100 000 позиций. Выбери представление по одному портфелю или сегменту.")
-    return {
+    report = {
         "kind": "portfolio-risk", "mart": f"{schema}.{table}", "date": target.isoformat(), "as_of": as_of.isoformat(),
-        **summarize_portfolio_risk(dict(zip(fields, row, strict=True)) for row in rows),
+        **summarize_portfolio_risk(dict(zip(fields, row[:len(fields)], strict=True)) for row in rows),
     }
+    if not capture:
+        return report
+    # A later supersession does not alter what was available at this cutoff.
+    digest = hashlib.sha256(json.dumps(selected[:-1]).encode())
+    row_hashes = (hashlib.sha256(json.dumps(row[:-1], default=str).encode()).digest() for row in rows)
+    for row_hash in sorted(row_hashes):
+        digest.update(row_hash)
+    return {"report": report, "input_sha256": digest.hexdigest()}
