@@ -19,6 +19,7 @@
       <nav aria-label="Навигация">
         <a class="nav-link active" href="/" aria-current="page">Мои подключения</a>
         <a class="nav-link" id="jobs-link" href="#analysis-jobs" hidden>Фоновые расчёты</a>
+        <a class="nav-link" id="monitors-link" href="#monitoring" hidden>Мониторинг</a>
         <a class="nav-link" id="incidents-link" href="#live-incidents" hidden>Инциденты</a>
         <a class="nav-link" id="investigations-link" href="#investigations" hidden>Расследования</a>
         <a class="nav-link" id="agent-link" href="#workspace-agent" hidden>Мой агент</a>
@@ -73,6 +74,28 @@
               <button type="submit" class="primary">Открыть учебную книгу</button>
             </form>
           </details>
+
+          <section id="monitoring" class="card table-panel" aria-labelledby="monitoring-title">
+            <div class="panel-header">
+              <div><h2 id="monitoring-title">Мониторинг витрин</h2><p id="monitor-list-note">Загружаю расписания…</p></div>
+            </div>
+            <div id="monitor-list-table" class="table-wrap" hidden>
+              <table>
+                <thead><tr><th>Витрина</th><th>Статус</th><th>Интервал</th><th>Последнее наблюдение</th><th>Следующая проверка</th><th>Расписание</th></tr></thead>
+                <tbody id="monitor-list"></tbody>
+              </table>
+            </div>
+            <form id="monitor-settings" class="workspace-form" hidden>
+              <p id="monitor-edit-label" class="hint"></p>
+              <label>Интервал проверки, секунд<input name="interval_seconds" type="number" min="5" max="86400" required></label>
+              <div class="actions">
+                <button class="primary" type="submit" value="save">Сохранить интервал</button>
+                <button class="secondary" id="monitor-toggle" type="submit" value="toggle">Приостановить</button>
+                <button class="secondary quiet" id="monitor-edit-close" type="button">Закрыть настройки</button>
+              </div>
+              <p id="monitor-edit-status" class="hint" role="status"></p>
+            </form>
+          </section>
 
           <section id="live-incidents" class="card table-panel" aria-labelledby="incidents-title">
             <div class="panel-header">

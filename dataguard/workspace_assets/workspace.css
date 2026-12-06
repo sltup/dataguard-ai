@@ -64,6 +64,14 @@
 .panel-demo { margin-top: 16px; }
 .panel-demo summary { cursor: pointer; padding: 14px 18px; font-weight: 650; }
 #monitor-schedule { max-width: 290px; }
+#monitoring { scroll-margin-top: 20px; }
+#monitor-list small {
+  display: block; color: var(--muted); margin-top: 4px; max-width: 30ch;
+  white-space: normal; overflow-wrap: anywhere;
+}
+#monitor-settings { border-top: 1px solid var(--edge); }
+#monitor-settings label { max-width: 240px; }
+#monitor-edit-status:empty { display: none; }
 .incident-message { margin: 0 18px 12px; }
 .incident-message:empty { display: none; }
 #monitor-incidents-rows td { white-space: normal; }

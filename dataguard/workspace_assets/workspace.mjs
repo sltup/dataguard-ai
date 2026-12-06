@@ -9,6 +9,7 @@ const historyForm = el("history-form");
 const monthlyForm = el("monthly-form");
 const riskForm = el("portfolio-risk-form");
 const retryForm = el("job-retry");
+const monitorSettings = el("monitor-settings");
 const selection = el("pick-connection");
 const investigations = setupInvestigations({ api, perform, message, submitAnalysis });
 const sourcePassword = analysis.elements.namedItem("password");
@@ -24,6 +25,8 @@ const excelMime = "application/vnd.openxmlformats-officedocument.spreadsheetml.s
 const dbtEngines = new Set(["postgres", "greenplum", "impala"]);
 let connections = [];
 let activeMart = null;
+let activeMonitoring = null;
+let activeMonitorDemo = null;
 let dailyHistory = null;
 let busy = false;
 let signedIn = false;
@@ -35,6 +38,10 @@ let pendingSubmission = null;
 let monitorFeed;
 let monitorReconnect;
 let monitorRevision = 0;
+let monitorListPoll;
+let monitorListRevision = 0;
+let renderedMonitors = "";
+let editableMonitor = null;
 let latestIncident = 0;
 let selectedIncident = null;
 let incidentDetailRevision = 0;
@@ -44,6 +51,7 @@ const monthlyStatuses = {
   invalid_target: "Нет значения за выбранный месяц", invalid_previous: "Нет значения за предыдущий месяц",
   ambiguous_version: "Перекрываются версии соседних месяцев", ambiguous_target: "Несколько версий отчёта",
 };
+const monitorStatuses = { scheduled: "По расписанию", paused: "На паузе", needs_secret: "Ждёт серверный секрет" };
 
 function message(text, error = false) {
   el("banner").textContent = text;
@@ -92,7 +100,9 @@ function controlState() {
   for (const button of document.querySelectorAll("#auth button, #add-connection button, #excel-upload button, #logout")) {
     button.disabled = busy;
   }
-  for (const control of document.querySelectorAll("#investigations button, #investigation-tool")) control.disabled = busy;
+  for (const control of document.querySelectorAll("#investigations button, #investigation-tool, #monitoring button, #monitor-settings input")) {
+    control.disabled = busy;
+  }
 }
 
 async function perform(task, pending = "Загружаю…") {
@@ -116,6 +126,7 @@ function showAccount(username) {
   el("signed-in").hidden = !username;
   el("account").hidden = !username;
   el("jobs-link").hidden = !username;
+  el("monitors-link").hidden = !username;
   el("incidents-link").hidden = !username;
   el("investigations-link").hidden = !username;
   el("agent-link").hidden = !username;
@@ -124,6 +135,13 @@ function showAccount(username) {
     monitorRevision += 1;
     clearTimeout(monitorReconnect);
     monitorFeed?.close();
+    clearTimeout(monitorListPoll);
+    monitorListRevision += 1;
+    renderedMonitors = "";
+    el("monitor-list").replaceChildren();
+    el("monitor-list-table").hidden = true;
+    el("monitor-list-note").textContent = "Загружаю расписания…";
+    closeMonitorSettings();
     el("monitor-incidents-rows").replaceChildren();
     el("monitor-incidents-table").hidden = true;
     el("monitor-live-note").textContent = "";
@@ -158,8 +176,110 @@ function showAccount(username) {
     void refreshJobs();
     void refreshExcelLog();
     void startIncidentFeed();
+    void refreshMonitorList();
   }
 }
+
+function monitorTime(value) {
+  return value ? new Date(value).toLocaleString("ru", { dateStyle: "short", timeStyle: "medium" }) : "—";
+}
+
+function closeMonitorSettings() {
+  editableMonitor = null;
+  monitorSettings.hidden = true;
+  el("monitor-edit-label").textContent = "";
+  el("monitor-edit-status").textContent = "";
+  monitorSettings.reset();
+}
+
+function showMonitorSettings(item) {
+  editableMonitor = item;
+  monitorSettings.hidden = false;
+  el("monitor-edit-label").textContent = `${item.label} · ${item.table}`;
+  el("monitor-edit-status").textContent = "";
+  monitorSettings.elements.interval_seconds.value = item.interval_seconds;
+  el("monitor-toggle").textContent = item.enabled ? "Приостановить" : "Возобновить";
+}
+
+function renderMonitorList(items) {
+  const rows = el("monitor-list");
+  rows.replaceChildren();
+  for (const item of items) {
+    const row = appendRow("monitor-list", [item.table, monitorStatuses[item.status], `${number.format(item.interval_seconds)} с`,
+      monitorTime(item.last_observed_at), monitorTime(item.next_at)]);
+    const source = document.createElement("small");
+    source.textContent = item.label;
+    row.cells[0].append(source);
+    const detail = item.status === "needs_secret" ? item.credential_env : item.issues.join(", ");
+    if (detail) {
+      const note = document.createElement("small");
+      note.textContent = detail;
+      row.cells[1].append(note);
+    }
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "secondary";
+    button.textContent = "Настроить";
+    button.setAttribute("aria-label", `Настроить мониторинг витрины ${item.table}`);
+    button.disabled = busy;
+    button.addEventListener("click", () => {
+      showMonitorSettings(item);
+      monitorSettings.elements.interval_seconds.focus();
+    });
+    row.insertCell().append(button);
+  }
+  el("monitor-list-table").hidden = !items.length;
+  if (editableMonitor && !items.some((item) => item.id === editableMonitor.id && item.table === editableMonitor.table)) {
+    closeMonitorSettings();
+  }
+}
+
+async function refreshMonitorList() {
+  if (!signedIn) return;
+  clearTimeout(monitorListPoll);
+  const revision = ++monitorListRevision;
+  try {
+    const items = await api("monitors");
+    if (revision !== monitorListRevision) return;
+    const rendered = JSON.stringify(items);
+    if (rendered !== renderedMonitors) {
+      renderMonitorList(items);
+      renderedMonitors = rendered;
+    }
+    el("monitor-list-note").textContent = items.length ? "" : "Расписаний пока нет. Подключи мониторинг из профиля витрины.";
+  } catch {
+    if (revision !== monitorListRevision) return;
+    el("monitor-list-note").textContent = "Не удалось обновить расписания. Повторяю запрос.";
+  } finally {
+    if (revision === monitorListRevision) monitorListPoll = setTimeout(refreshMonitorList, 4000);
+  }
+}
+
+async function updateMonitorSettings(watch, changes) {
+  const item = await api("monitor/settings", { id: watch.id, table: watch.table, ...changes });
+  if (activeMonitoring && activeMart?.id === item.id && activeMart.table === item.table) {
+    renderMartMonitor({ ...activeMonitoring, interval_seconds: item.interval_seconds, schedule_status: item.status,
+      credential_env: item.credential_env }, activeMonitorDemo);
+  }
+  await refreshMonitorList();
+  return item;
+}
+
+monitorSettings.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!editableMonitor || busy) return;
+  const interval_seconds = Number(monitorSettings.elements.interval_seconds.value);
+  const toggling = event.submitter?.value === "toggle";
+  const watch = editableMonitor;
+  perform(async () => {
+    const changes = toggling ? { interval_seconds, enabled: !watch.enabled } : { interval_seconds };
+    const item = await updateMonitorSettings(watch, changes);
+    showMonitorSettings(item);
+    el("monitor-edit-status").textContent = toggling && !item.enabled ? "Плановые проверки приостановлены." : "Расписание сохранено.";
+    message("");
+  });
+});
+el("monitor-edit-close").addEventListener("click", closeMonitorSettings);
 
 function addIncident(event, live) {
   latestIncident = Math.max(latestIncident, event.id);
@@ -306,6 +426,8 @@ async function startIncidentFeed(continuing = false) {
 
 function resetSelection() {
   activeMart = null;
+  activeMonitoring = null;
+  activeMonitorDemo = null;
   dailyHistory = null;
   monthlyForm.elements.client_id.value = "";
   sourcePassword.value = "";
@@ -430,9 +552,13 @@ function renderTemporal(temporal) {
 }
 
 function renderMartMonitor(monitoring, demo) {
+  activeMonitoring = monitoring;
+  activeMonitorDemo = demo;
   const button = el("track-mart");
-  button.textContent = monitoring?.interval_seconds ? "Сохранить интервал" : "Подключить мониторинг";
-  el("pause-mart").hidden = !monitoring?.interval_seconds;
+  const paused = monitoring?.schedule_status === "paused";
+  button.textContent = paused ? "Возобновить мониторинг"
+    : monitoring?.interval_seconds ? "Сохранить интервал" : "Подключить мониторинг";
+  el("pause-mart").hidden = !monitoring?.interval_seconds || paused;
   el("monitor-schedule").elements.interval_seconds.value = monitoring?.interval_seconds ?? (demo ? 5 : 30);
   el("demo-stage-panel").hidden = !(demo && monitoring?.schedule_status === "scheduled");
   if (!el("demo-stage-panel").hidden) {
@@ -449,7 +575,8 @@ function renderMartMonitor(monitoring, demo) {
   const count = monitoring.row_count == null ? "Полный объём за пределами выборки." : `Строк ${number.format(monitoring.row_count)}.`;
   const schedule = monitoring.schedule_status === "needs_secret"
     ? ` Для фоновых проверок задай ${monitoring.credential_env} в окружении сервера.`
-    : monitoring.interval_seconds ? ` Проверка каждые ${monitoring.interval_seconds} с.` : " Проверка по запросу.";
+    : paused ? ` На паузе. Сохранён интервал ${monitoring.interval_seconds} с.`
+      : monitoring.interval_seconds ? ` Проверка каждые ${monitoring.interval_seconds} с.` : " Проверка по запросу.";
   el("mart-monitor-note").textContent = `Наблюдений ${monitoring.observations}. ${count}` + schedule + lastChange;
 }
 
@@ -1240,6 +1367,7 @@ el("remove-connection").addEventListener("click", () => {
   perform(async () => {
     await api("connections/delete", { id: Number(selection.value) });
     await refreshConnections();
+    await refreshMonitorList();
     if (sandbox) await refreshExcelLog();
     message(sandbox ? "Импорт удалён из песочницы." : "Подключение удалено.");
   });
@@ -1314,22 +1442,25 @@ el("monitor-schedule").addEventListener("submit", (event) => {
   if (!activeMart || busy) return;
   const interval = Number(event.currentTarget.elements.interval_seconds.value);
   perform(async () => {
+    if (activeMonitoring?.interval_seconds) {
+      await updateMonitorSettings(activeMart, { interval_seconds: interval, enabled: true });
+      message("Расписание сохранено.");
+      return;
+    }
     const report = await api("profile", {
       ...activeMart, monitor: true, password: sourcePassword.value, limit: Number(analysis.elements.limit.value),
       use_model: analysis.elements.use_model.checked, interval_seconds: interval,
     });
     renderReport(report);
+    await refreshMonitorList();
     message("Наблюдение записано.");
   }, "Обновляю общий мониторинг…");
 });
 el("pause-mart").addEventListener("click", () => {
   if (!activeMart) return;
   perform(async () => {
-    await api("monitor/pause", activeMart);
-    el("track-mart").textContent = "Подключить мониторинг";
-    el("pause-mart").hidden = true;
-    el("demo-stage-panel").hidden = true;
-    el("mart-monitor-note").textContent = "Плановые проверки приостановлены. Инциденты остались в истории.";
+    await updateMonitorSettings(activeMart, { enabled: false });
+    message("Плановые проверки приостановлены.");
   });
 });
 el("monitor-demo-form").addEventListener("submit", (event) => {

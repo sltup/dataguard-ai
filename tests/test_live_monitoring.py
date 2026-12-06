@@ -6,9 +6,10 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from dataguard.monitoring import migrate_incidents, observation_conditions
-from dataguard.workspace import create_server
+from dataguard.monitoring import migrate_incidents, observation_conditions, profile_table
+from dataguard.workspace import State, create_server
 
 
 class LiveMonitoringTest(unittest.TestCase):
@@ -118,6 +119,75 @@ class LiveMonitoringTest(unittest.TestCase):
         self.assertEqual(checks["journal_balance"], 1)
         incidents = self.call("monitor/incidents", cookie=self.owner)[2]
         self.assertEqual([(event["code"], event["status"]) for event in incidents], [("accounting_findings", "opened")])
+
+    def test_owner_can_list_edit_pause_and_resume_a_saved_monitor(self):
+        _, _, fixture = self.call("monitor-demo", {"scenario": "cashflow"}, self.owner)
+        watch = {"id": fixture["id"], "table": fixture["table"]}
+        self.assertEqual(self.call("profile", {**watch, "monitor": True, "interval_seconds": 55}, self.owner)[0], 200)
+        self.assertEqual(self.call("monitors", cookie=self.other)[2], [])
+        status, _, listed = self.call("monitors", cookie=self.owner)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(listed), 1)
+        self.assertEqual((listed[0]["id"], listed[0]["table"], listed[0]["interval_seconds"], listed[0]["status"]),
+                         (watch["id"], watch["table"], 55, "scheduled"))
+        self.assertTrue(listed[0]["last_observed_at"])
+        self.assertIsNotNone(listed[0]["next_at"])
+        self.assertNotIn("profile", listed[0])
+
+        self.assertEqual(self.call("monitor/settings", {**watch, "interval_seconds": 120}, self.other)[0], 404)
+        self.assertEqual(self.call("monitor/settings", {**watch, "interval_seconds": 4}, self.owner)[0], 400)
+        status, _, paused = self.call("monitor/settings", {**watch, "interval_seconds": 120, "enabled": False}, self.owner)
+        self.assertEqual((status, paused["status"], paused["interval_seconds"]), (200, "paused", 120))
+        self.assertIsNone(paused["next_at"])
+        self.assertEqual(self.call("monitors", cookie=self.owner)[2], [paused])
+        self.assertEqual(self.call("monitor-demo/stage", {"id": watch["id"], "stage": "fault"}, self.owner)[0], 409)
+
+        status, _, resumed = self.call("monitor/settings", {**watch, "enabled": True}, self.owner)
+        self.assertEqual((status, resumed["status"], resumed["interval_seconds"]), (200, "scheduled", 120))
+        self.assertEqual(resumed["last_observed_at"], paused["last_observed_at"])
+
+    def test_schedule_migration_keeps_existing_monitors_enabled(self):
+        _, _, fixture = self.call("monitor-demo", {"scenario": "cashflow"}, self.owner)
+        watch = {"id": fixture["id"], "table": fixture["table"]}
+        self.assertEqual(self.call("profile", {**watch, "monitor": True, "interval_seconds": 55}, self.owner)[0], 200)
+        state = self.server.state
+        self.server.monitor_stop.set()
+        self.server.monitor_worker.thread.join(timeout=3)
+        with state.transaction() as db:
+            db.execute("ALTER TABLE mart_watch_settings DROP COLUMN enabled")
+        State(state.path)
+        State(state.path)
+        listed = self.call("monitors", cookie=self.owner)[2]
+        self.assertEqual([(item["status"], item["interval_seconds"]) for item in listed], [("scheduled", 55)])
+
+    def test_inflight_read_cannot_change_a_resumed_schedule_or_open_an_incident(self):
+        _, _, fixture = self.call("monitor-demo", {"scenario": "cashflow"}, self.owner)
+        watch = {"id": fixture["id"], "table": fixture["table"]}
+        self.assertEqual(self.call("profile", {**watch, "monitor": True, "interval_seconds": 55}, self.owner)[0], 200)
+        self.assertEqual(self.call("monitor-demo/stage", {"id": watch["id"], "stage": "fault"}, self.owner)[0], 200)
+        self.server.monitor_stop.set()
+        self.server.monitor_worker.thread.join(timeout=3)
+        for unavailable in (False, True):
+            with self.subTest(unavailable=unavailable):
+                with self.server.state.transaction() as db:
+                    db.execute("UPDATE mart_watch_settings SET next_at = 0")
+                before = self.call("monitors", cookie=self.owner)[2][0]
+                resumed = None
+
+                def read_after_reschedule(*args):
+                    nonlocal resumed
+                    self.call("monitor/settings", {**watch, "enabled": False}, self.owner)
+                    resumed = self.call("monitor/settings", {**watch, "enabled": True}, self.owner)[2]
+                    if unavailable:
+                        raise OSError("Unreachable synthetic source")
+                    return profile_table(*args)
+
+                with patch("dataguard.monitoring.profile_table", side_effect=read_after_reschedule) as read:
+                    self.server.monitor_worker.check_due()
+                    read.assert_called_once()
+                self.assertEqual(resumed["last_observed_at"], before["last_observed_at"])
+                self.assertEqual(self.call("monitors", cookie=self.owner)[2], [resumed])
+                self.assertEqual(self.call("monitor/incidents", cookie=self.owner)[2], [])
 
 
 class ObservationConditionsTest(unittest.TestCase):

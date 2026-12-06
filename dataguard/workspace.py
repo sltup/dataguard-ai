@@ -28,7 +28,8 @@ from .investigations import (
     MAX_LINEAGE_BYTES, InvestigationStore, canonical, demo_incident, evidence_for, investigation_answer, utc_stamp,
 )
 from .monitoring import (
-    LABELS, MAX_INTERVAL, MIN_INTERVAL, MonitorWorker, credential_key, migrate_incidents, observation_conditions, transition,
+    LABELS, MAX_INTERVAL, MIN_INTERVAL, MonitorWorker, credential_key, migrate_incidents, observation_conditions,
+    schedule_status, transition,
 )
 from .monitor_demo import SCENARIOS, demo_workbook, publish_demo
 from .parquet_reports import PARQUET_MIME, report_folder, saved_parquet, write_cohort_parquet
@@ -196,6 +197,7 @@ class State:
                     next_at REAL NOT NULL,
                     sample_limit INTEGER NOT NULL,
                     requires_secret INTEGER NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1,
                     PRIMARY KEY (connection_id, table_name),
                     FOREIGN KEY (connection_id, table_name)
                         REFERENCES mart_monitors(connection_id, table_name) ON DELETE CASCADE
@@ -237,6 +239,8 @@ class State:
                 );
             """)
             migrate_incidents(db)
+            if "enabled" not in {row[1] for row in db.execute("PRAGMA table_info(mart_watch_settings)")}:
+                db.execute("ALTER TABLE mart_watch_settings ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
         self.investigations = InvestigationStore(self.transaction)
 
     @contextmanager
@@ -246,7 +250,7 @@ class State:
             yield db
 
     def observe_mart(self, owner, connection_id, table, report, *, register,
-                     interval=None, limit=300, requires_secret=False, scheduled_source=None):
+                     interval=None, limit=300, requires_secret=False, scheduled_source=None, scheduled_at=None):
         with self.transaction() as db:
             db.execute("BEGIN IMMEDIATE")
             previous = db.execute("""
@@ -256,8 +260,13 @@ class State:
             """, (owner, connection_id, table)).fetchone()
             if previous is None and not register:
                 return None
-            if scheduled_source is not None and (previous is None or previous[3] != scheduled_source):
-                return None
+            if scheduled_source is not None:
+                due = db.execute("""
+                    SELECT 1 FROM mart_watch_settings
+                    WHERE connection_id = ? AND table_name = ? AND enabled = 1 AND next_at = ?
+                """, (connection_id, table, scheduled_at)).fetchone()
+                if previous is None or previous[3] != scheduled_source or due is None:
+                    return None
             accounting = report.get("accounting")
             full_accounting = accounting is not None and accounting["complete"]
             sample = report["sample"]
@@ -303,19 +312,19 @@ class State:
             if interval is not None:
                 db.execute("""
                     INSERT INTO mart_watch_settings
-                    VALUES (?, ?, ?, ?, ?, ?)
+                        (connection_id, table_name, interval_seconds, next_at, sample_limit, requires_secret, enabled)
+                    VALUES (?, ?, ?, ?, ?, ?, 1)
                     ON CONFLICT(connection_id, table_name) DO UPDATE SET interval_seconds=excluded.interval_seconds,
-                        next_at=excluded.next_at, sample_limit=excluded.sample_limit, requires_secret=excluded.requires_secret
+                        next_at=excluded.next_at, sample_limit=excluded.sample_limit,
+                        requires_secret=excluded.requires_secret, enabled=1
                 """, (connection_id, table, interval, time.time() + interval, limit, int(requires_secret)))
             schedule = db.execute("""
-                SELECT s.interval_seconds, s.requires_secret, c.profile
+                SELECT s.interval_seconds, s.requires_secret, c.profile, s.enabled
                 FROM mart_watch_settings s JOIN connections c ON c.id = s.connection_id
                 WHERE s.connection_id = ? AND s.table_name = ?
             """, (connection_id, table)).fetchone()
-            secret_key = None
-            if schedule:
-                if schedule[1]:
-                    secret_key = credential_key(connection_id, owner, schedule[2])
+            secret_key = credential_key(connection_id, owner, schedule[2]) if schedule and schedule[1] else None
+            if schedule and schedule[3]:
                 conditions = observation_conditions(snapshot, before)
                 snapshot["active_issues"] = transition(db, owner, connection_id, table, observed, before, conditions, snapshot)
                 db.execute("UPDATE mart_monitors SET snapshot = ? WHERE connection_id = ? AND table_name = ?",
@@ -325,12 +334,11 @@ class State:
                 "previous_at": previous[1] if previous is not None else None, "changes": changes,
                 "row_count": snapshot["row_count"], "last_change": last_change,
                 "interval_seconds": schedule[0] if schedule else None,
-                "schedule_status": ("needs_secret" if secret_key and not os.environ.get(secret_key) else "scheduled")
-                if schedule else "manual",
+                "schedule_status": schedule_status(schedule[3], secret_key) if schedule else "manual",
                 "credential_env": secret_key,
             }
 
-    def monitor_failed(self, owner, connection_id, table, stored_profile):
+    def monitor_failed(self, owner, connection_id, table, stored_profile, due_at):
         with self.transaction() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("""
@@ -338,7 +346,8 @@ class State:
                 JOIN connections c ON c.id = m.connection_id
                 JOIN mart_watch_settings s USING(connection_id, table_name)
                 WHERE m.connection_id = ? AND m.table_name = ? AND c.user_id = ? AND c.profile = ?
-            """, (connection_id, table, owner, stored_profile)).fetchone()
+                  AND s.enabled = 1 AND s.next_at = ?
+            """, (connection_id, table, owner, stored_profile, due_at)).fetchone()
             if row is not None:
                 before = json.loads(row[0])
                 observed = datetime.now(timezone.utc).isoformat()
@@ -377,12 +386,55 @@ class State:
                          for row in rows],
         }
 
-    def pause_monitor(self, owner, connection_id, table):
+    @staticmethod
+    def monitor_rows(db, owner, connection_id=None, table=None):
+        db.row_factory = sqlite3.Row
+        return db.execute("""
+            SELECT s.connection_id, s.table_name, s.enabled, s.interval_seconds, s.next_at,
+                   s.requires_secret, m.observed_at, m.snapshot, c.profile
+            FROM mart_watch_settings s JOIN mart_monitors m USING (connection_id, table_name)
+            JOIN connections c ON c.id = s.connection_id
+            WHERE c.user_id = ? AND (? IS NULL OR (s.connection_id = ? AND s.table_name = ?))
+            ORDER BY s.enabled DESC, s.connection_id, s.table_name
+        """, (owner, connection_id, connection_id, table)).fetchall()
+
+    @staticmethod
+    def monitor_item(owner, row):
+        key = credential_key(row["connection_id"], owner, row["profile"]) if row["requires_secret"] else None
+        status = schedule_status(row["enabled"], key)
+        snapshot = json.loads(row["snapshot"])
+        return {
+            "id": row["connection_id"], "table": row["table_name"], "label": json.loads(row["profile"])["label"],
+            "status": status, "enabled": bool(row["enabled"]), "interval_seconds": row["interval_seconds"],
+            "last_observed_at": row["observed_at"], "credential_env": key,
+            "next_at": datetime.fromtimestamp(row["next_at"], timezone.utc).isoformat()
+            if status == "scheduled" else None,
+            "issues": [LABELS[code] for code in snapshot.get("active_issues", [])],
+        }
+
+    def list_monitors(self, owner):
         with self.transaction() as db:
+            rows = self.monitor_rows(db, owner)
+        return [self.monitor_item(owner, row) for row in rows]
+
+    def edit_monitor(self, owner, connection_id, table, *, interval=None, enabled=None, required=True):
+        with self.transaction() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = self.monitor_rows(db, owner, connection_id, table)
+            if not rows:
+                if required:
+                    raise RequestError(404, "Расписание витрины не найдено.")
+                return None
+            current = rows[0]
+            interval = current["interval_seconds"] if interval is None else interval
+            enabled = current["enabled"] if enabled is None else int(enabled)
+            if (interval, enabled) == (current["interval_seconds"], current["enabled"]):
+                return self.monitor_item(owner, current)
             db.execute("""
-                DELETE FROM mart_watch_settings WHERE connection_id = ? AND table_name = ?
-                AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND user_id = ?)
-            """, (connection_id, table, connection_id, owner))
+                UPDATE mart_watch_settings SET interval_seconds = ?, enabled = ?, next_at = ?
+                WHERE connection_id = ? AND table_name = ?
+            """, (interval, enabled, time.time() + interval, connection_id, table))
+            return self.monitor_item(owner, self.monitor_rows(db, owner, connection_id, table)[0])
 
     def authenticate(self, body, signup):
         username = text_field(body, "username", 32).casefold()
@@ -934,6 +986,18 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
         if not user:
             raise RequestError(401, "Войди в рабочее пространство.")
         owner = user[0]
+        if path == "/api/monitors" and body is None:
+            return self.json(200, state.list_monitors(owner))
+        if path == "/api/monitor/settings" and body is not None:
+            profile = state.connection(owner, body.get("id"))
+            table = text_field(body, "table", 256, strip=False)
+            interval = body.get("interval_seconds")
+            enabled = body.get("enabled")
+            if "interval_seconds" in body and (type(interval) is not int or not MIN_INTERVAL <= interval <= MAX_INTERVAL):
+                raise ValueError(f"Укажи интервал от {MIN_INTERVAL} до {MAX_INTERVAL} секунд.")
+            if ("enabled" in body and type(enabled) is not bool) or (interval is None and enabled is None):
+                raise ValueError("Укажи интервал или состояние мониторинга.")
+            return self.json(200, state.edit_monitor(owner, profile["id"], table, interval=interval, enabled=enabled))
         if path == "/api/monitor/incidents" and body is None:
             query = parse_qs(urlsplit(self.path).query, max_num_fields=4)
             after = query.get("after", [None])[0]
@@ -945,7 +1009,8 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             return self.json(200, state.monitor_incident_details(owner, int(incident[1])))
         if path == "/api/monitor/pause" and body is not None:
             profile = state.connection(owner, body.get("id"))
-            state.pause_monitor(owner, profile["id"], text_field(body, "table", 256, strip=False))
+            state.edit_monitor(owner, profile["id"], text_field(body, "table", 256, strip=False),
+                               enabled=False, required=False)
             return self.json(200, {"paused": True})
         if path == "/api/monitor-demo" and body is not None:
             scenario = text_field(body, "scenario", 32)
@@ -964,8 +1029,9 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                 raise RequestError(400, "Выбери сбой или исправление.")
             table = SCENARIOS[scenario][1]
             with state.transaction() as db:
-                active = db.execute("SELECT 1 FROM mart_watch_settings WHERE connection_id=? AND table_name=?",
-                                    (profile["id"], table)).fetchone()
+                active = db.execute("""
+                    SELECT 1 FROM mart_watch_settings WHERE connection_id = ? AND table_name = ? AND enabled = 1
+                """, (profile["id"], table)).fetchone()
             if active is None:
                 raise RequestError(409, "Сначала настрой интервал и подключи мониторинг.")
             publish_demo(profile["_sandbox_path"], scenario, faulty=stage == "fault")

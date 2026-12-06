@@ -134,6 +134,14 @@ def credential_key(connection_id, owner, stored_profile):
     return f"DATAGUARD_MONITOR_PASSWORD_{connection_id}_{fingerprint}"
 
 
+def schedule_status(enabled, secret_key):
+    if not enabled:
+        return "paused"
+    if secret_key and not os.environ.get(secret_key):
+        return "needs_secret"
+    return "scheduled"
+
+
 class MonitorWorker:
     def __init__(self, state, stop):
         self.state = state
@@ -152,14 +160,15 @@ class MonitorWorker:
         with self.state.transaction() as db:
             task = db.execute("""
                 SELECT c.user_id, u.username, s.connection_id, s.table_name, s.sample_limit,
-                       s.requires_secret, c.profile
+                       s.requires_secret, c.profile, s.next_at
                 FROM mart_watch_settings s JOIN connections c ON c.id = s.connection_id
                 JOIN users u ON u.id = c.user_id
-                WHERE s.next_at <= ? ORDER BY s.next_at, s.connection_id, s.table_name LIMIT 1
+                WHERE s.enabled = 1 AND s.next_at <= ?
+                ORDER BY s.next_at, s.connection_id, s.table_name LIMIT 1
             """, (time.time(),)).fetchone()
         if task is None:
             return
-        owner, username, connection_id, table, limit, requires_secret, stored_profile = task
+        owner, username, connection_id, table, limit, requires_secret, stored_profile, due_at = task
         password = os.environ.get(credential_key(connection_id, owner, stored_profile), "")
         try:
             if requires_secret and not password:
@@ -168,13 +177,14 @@ class MonitorWorker:
             if profile["engine"] == "sqlite":
                 profile["_owner"] = username
             report = profile_table(profile, password, table, limit)
-            self.state.observe_mart(owner, connection_id, table, report, register=False, scheduled_source=stored_profile)
+            self.state.observe_mart(owner, connection_id, table, report, register=False,
+                                    scheduled_source=stored_profile, scheduled_at=due_at)
         except Exception:
-            self.state.monitor_failed(owner, connection_id, table, stored_profile)
+            self.state.monitor_failed(owner, connection_id, table, stored_profile, due_at)
         finally:
             with self.state.transaction() as db:
                 db.execute("""
                     UPDATE mart_watch_settings SET next_at = ? + interval_seconds
-                    WHERE connection_id = ? AND table_name = ?
+                    WHERE connection_id = ? AND table_name = ? AND enabled = 1 AND next_at = ?
                       AND EXISTS (SELECT 1 FROM connections c WHERE c.id = ? AND c.user_id = ? AND c.profile = ?)
-                """, (time.time(), connection_id, table, connection_id, owner, stored_profile))
+                """, (time.time(), connection_id, table, due_at, connection_id, owner, stored_profile))
