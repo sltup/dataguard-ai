@@ -650,6 +650,7 @@ class State:
 FILES = {
     "/": (STATIC / "index.html", "text/html; charset=utf-8"),
     "/workspace.mjs": (STATIC / "workspace.mjs", "text/javascript; charset=utf-8"),
+    "/agent_panel.mjs": (STATIC / "agent_panel.mjs", "text/javascript; charset=utf-8"),
     "/investigations.mjs": (STATIC / "investigations.mjs", "text/javascript; charset=utf-8"),
     "/workspace.css": (STATIC / "workspace.css", "text/css; charset=utf-8"),
     "/styles.css": (DEMO / "styles.css", "text/css; charset=utf-8"),

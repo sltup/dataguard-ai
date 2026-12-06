@@ -22,7 +22,7 @@
         <a class="nav-link" id="monitors-link" href="#monitoring" hidden>Мониторинг</a>
         <a class="nav-link" id="incidents-link" href="#live-incidents" hidden>Инциденты</a>
         <a class="nav-link" id="investigations-link" href="#investigations" hidden>Расследования</a>
-        <a class="nav-link" id="agent-link" href="#workspace-agent" hidden>Мой агент</a>
+        <button type="button" class="nav-link" id="agent-link" aria-controls="workspace-agent" aria-expanded="false" aria-haspopup="dialog" hidden>Мой агент</button>
         <a class="nav-link" href="/demo/">Демо моделей</a>
       </nav>
       <div class="sidebar-footer">
@@ -275,18 +275,6 @@
                 </div>
               </details>
             </div>
-          </section>
-
-          <section id="workspace-agent" class="card table-panel" aria-labelledby="agent-title">
-            <div class="panel-header"><div><h2 id="agent-title">Мой агент</h2></div></div>
-            <form id="agent-search" class="workspace-form" method="post">
-              <label>Вопрос по проектам и ETL<input name="question" maxlength="700" required placeholder="Где упала загрузка ипотечного портфеля?"></label>
-              <label>Проект<input name="project" maxlength="256" placeholder="Все мои проекты"></label>
-              <label class="checkbox"><input type="checkbox" name="use_model"> Уточнить поиск в Ollama</label>
-              <button class="primary" type="submit">Найти ответ</button>
-              <p id="agent-search-status" class="hint" role="status"></p>
-              <ul id="agent-search-results" hidden></ul>
-            </form>
           </section>
 
           <section id="investigations" class="card table-panel" aria-labelledby="investigations-title">
@@ -555,5 +543,22 @@
       </div>
     </main>
   </div>
+  <button type="button" id="agent-launcher" class="primary" aria-controls="workspace-agent" aria-expanded="false" aria-haspopup="dialog" hidden>Мой агент</button>
+  <section id="workspace-agent" class="card" role="dialog" aria-labelledby="agent-title" hidden>
+    <header class="panel-header">
+      <div><h2 id="agent-title">Мой агент</h2></div>
+      <button type="button" class="secondary quiet" id="agent-close" aria-label="Свернуть панель агента">Свернуть</button>
+    </header>
+    <div class="agent-content">
+      <form id="agent-search" class="workspace-form" method="post">
+        <label>Вопрос по проектам и ETL<input name="question" maxlength="700" required autocomplete="off" placeholder="Где упала загрузка ипотечного портфеля?"></label>
+        <label>Проект<input name="project" maxlength="256" autocomplete="off" placeholder="Все мои проекты"></label>
+        <label class="checkbox"><input type="checkbox" name="use_model"> Уточнить поиск в Ollama</label>
+        <button class="primary" id="agent-submit" type="submit">Найти ответ</button>
+      </form>
+      <p id="agent-search-status" class="hint" role="status"></p>
+      <ul id="agent-search-results" hidden></ul>
+    </div>
+  </section>
 </body>
 </html>

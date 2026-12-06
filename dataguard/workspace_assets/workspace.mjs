@@ -1,4 +1,5 @@
 import { setupInvestigations } from "./investigations.mjs";
+import { setupAgentPanel } from "./agent_panel.mjs";
 
 const el = (id) => document.getElementById(id);
 const analysis = el("analysis");
@@ -12,6 +13,18 @@ const retryForm = el("job-retry");
 const monitorSettings = el("monitor-settings");
 const selection = el("pick-connection");
 const investigations = setupInvestigations({ api, perform, message, submitAnalysis });
+const agentPanel = setupAgentPanel({
+  search: (data, signal) => api("agent/search", data, signal),
+  openSource: (fact) => perform(async () => {
+    if (fact.kind === "job") {
+      await openJob(fact.ref);
+      el("analysis-jobs").scrollIntoView();
+    } else {
+      await investigations.open(fact.kind, fact.ref);
+    }
+    agentPanel.close();
+  }),
+});
 const sourcePassword = analysis.elements.namedItem("password");
 const tableName = analysis.elements.namedItem("table");
 const number = new Intl.NumberFormat("ru");
@@ -58,7 +71,7 @@ function message(text, error = false) {
   el("banner").classList.toggle("error", error);
 }
 
-async function api(path, body) {
+async function api(path, body, signal) {
   const options = body === undefined ? {} : {
     method: "POST",
     headers: body instanceof File ? {
@@ -66,10 +79,10 @@ async function api(path, body) {
     } : { "Content-Type": "application/json" },
     body: body instanceof File ? body : JSON.stringify(body),
   };
-  const response = await fetch("/api/" + path, options);
+  const response = await fetch("/api/" + path, { ...options, signal });
   const result = await response.json();
   if (!response.ok) {
-    if (response.status === 401 && !["login", "signup"].includes(path)) showAccount(null);
+    if (response.status === 401 && !signal?.aborted && !["login", "signup"].includes(path)) showAccount(null);
     throw new Error(result.error);
   }
   return result;
@@ -129,7 +142,7 @@ function showAccount(username) {
   el("monitors-link").hidden = !username;
   el("incidents-link").hidden = !username;
   el("investigations-link").hidden = !username;
-  el("agent-link").hidden = !username;
+  agentPanel.setAccount(username);
   el("account-name").textContent = username || "";
   if (!username) {
     monitorRevision += 1;
@@ -162,10 +175,6 @@ function showAccount(username) {
     el("job-result").hidden = true;
     el("portfolio-risk-result").hidden = true;
     el("job-history-result").hidden = true;
-    el("agent-search").reset();
-    el("agent-search-results").replaceChildren();
-    el("agent-search-results").hidden = true;
-    el("agent-search-status").textContent = "";
     el("jobs-note").textContent = "";
     excelForm.reset();
     auditRefresh += 1;
@@ -319,6 +328,7 @@ el("incident-toast-text").addEventListener("click", (event) => {
   event.preventDefault();
   const toast = el("incident-toast");
   toast.hidden = true;
+  agentPanel.close();
   void openIncidentDetails(Number(toast.dataset.incidentId));
 });
 el("close-incident-details").addEventListener("click", closeIncidentDetails);
@@ -925,47 +935,6 @@ el("jobs-list").addEventListener("click", (event) => {
   });
 });
 
-el("agent-search").addEventListener("submit", (event) => {
-  event.preventDefault();
-  const data = Object.fromEntries(new FormData(event.currentTarget));
-  data.use_model = event.currentTarget.elements.use_model.checked;
-  perform(async () => {
-    const response = await api("agent/search", data);
-    const list = el("agent-search-results");
-    list.replaceChildren();
-    list.hidden = response.evidence.length === 0;
-    el("agent-search-status").textContent = response.status === "indexing"
-      ? "Обновляю индекс проектов. Повтори поиск через несколько секунд."
-      : response.decision === "unknown" ? "Не знаю. Недостаточно фактов для ответа."
-      : response.evidence.length ? (response.mode === "ollama" ? "Ollama · " : "") + response.answer
-        : "По этому вопросу в твоих проектах пока нет подходящих материалов.";
-    for (const fact of response.evidence) {
-      const item = document.createElement("li");
-      const title = document.createElement("strong");
-      title.textContent = fact.project + " · " + fact.title;
-      const body = document.createElement("p");
-      body.textContent = fact.summary;
-      item.append(title, body);
-      if (["job", "run", "passport", "reconciliation"].includes(fact.kind)) {
-        const open = document.createElement("button");
-        open.type = "button";
-        open.className = "secondary";
-        open.textContent = "Открыть источник";
-        open.addEventListener("click", () => perform(async () => {
-          if (fact.kind === "job") {
-            await openJob(fact.ref);
-            el("analysis-jobs").scrollIntoView();
-          } else {
-            await investigations.open(fact.kind, fact.ref);
-          }
-        }));
-        item.append(open);
-      }
-      list.append(item);
-    }
-    message("");
-  }, "Ищу в контексте твоих проектов…");
-});
 retryForm.addEventListener("submit", (event) => {
   event.preventDefault();
   if (busy) return;

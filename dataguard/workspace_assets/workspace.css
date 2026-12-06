@@ -82,7 +82,7 @@
 #incident-detail-timeline p { margin: 5px 0; }
 .incident-detail-actions { padding: 0 18px 16px; }
 .incident-toast {
-  position: fixed; z-index: 4; right: 16px; bottom: 16px;
+  position: fixed; z-index: 6; right: 16px; bottom: 76px;
   width: min(390px, calc(100vw - 32px)); padding: 14px; display: grid; gap: 8px;
   border-left: 4px solid var(--accent); box-shadow: 0 6px 24px #172a2430;
 }
@@ -98,10 +98,34 @@
 .investigation-result ul, #investigation-answer ul { margin-block: 4px; }
 .investigation-result .table-wrap { min-width: 0; }
 #investigation-answer a { color: var(--accent); overflow-wrap: anywhere; }
-#workspace-agent { scroll-margin-top: 20px; }
-#agent-search-results { margin: 0; padding-left: 20px; }
-#agent-search-results li { margin-bottom: 12px; overflow-wrap: anywhere; }
-#agent-search-results p { margin: 4px 0; }
+#agent-link { background: transparent; text-align: left; }
+#agent-link:hover { background: #f0f6f2; }
+#signed-in { padding-bottom: 44px; }
+#agent-launcher {
+  position: fixed; z-index: 5; right: 16px; bottom: max(16px, env(safe-area-inset-bottom));
+  min-height: 46px; padding-inline: 18px; border-radius: 24px; box-shadow: 0 5px 16px #172a2430;
+}
+#workspace-agent {
+  position: fixed; z-index: 5; right: 16px; bottom: max(74px, calc(env(safe-area-inset-bottom) + 58px));
+  width: min(420px, calc(100vw - 32px)); max-height: min(640px, calc(100dvh - 90px));
+  display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 12px 40px #172a2438;
+}
+#workspace-agent .panel-header { flex: 0 0 auto; border-bottom: 1px solid var(--edge); }
+#agent-search { padding-top: 16px; }
+.agent-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+#agent-search-status { margin: 0 16px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#agent-search-status:empty { display: none; }
+#agent-search-results { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0 16px 16px; }
+#agent-search-results li { padding: 10px 12px; border: 1px solid var(--edge); border-radius: 10px; overflow-wrap: anywhere; }
+#agent-search-results p { margin: 5px 0 8px; color: var(--muted); font-size: 14px; }
+#agent-search-results button { display: block; margin-top: 6px; }
+body:has(#workspace-agent:not([hidden])) .incident-toast { left: 16px; right: auto; }
+@media (max-width: 860px) {
+  body:has(#workspace-agent:not([hidden])) .incident-toast { inset: 12px 12px auto auto; }
+}
+@media (max-width: 540px) {
+  #agent-search input:not([type="checkbox"]) { font-size: 16px; }
+}
 #analysis-jobs td:nth-child(3) { min-width: 130px; white-space: normal; }
 #analysis-jobs td .hint:not([hidden]) { display: block; min-width: 90px; }
 #monthly-models td:last-child, #cohort-coverage { white-space: normal; }
