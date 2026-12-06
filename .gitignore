@@ -1,4 +1,8 @@
 project-context.sqlite3*
+/AGENTS.md
+/agents.md
+/ROADMAP.md
+/roadmap.md
 __pycache__/
 .venv/
 .env
