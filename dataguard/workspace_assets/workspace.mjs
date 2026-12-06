@@ -16,6 +16,16 @@ const investigations = setupInvestigations({ api, perform, message, submitAnalys
 const agentPanel = setupAgentPanel({
   search: (data, signal) => api("agent/search", data, signal),
   openSource: (fact) => perform(async () => {
+    if (fact.kind === "monitor_event") {
+      await openIncidentDetails(fact.incident_id);
+      const event = el("incident-event-" + fact.ref);
+      if (!event) return;
+      agentPanel.close();
+      event.focus({ preventScroll: true });
+      event.scrollIntoView({ block: "center" });
+      message("");
+      return;
+    }
     if (fact.kind === "job") {
       await openJob(fact.ref);
       el("analysis-jobs").scrollIntoView();
@@ -339,24 +349,6 @@ function closeIncidentDetails() {
   el("incident-details").hidden = true;
 }
 
-function incidentEvidence(evidence) {
-  if (!evidence) return ["Для этого события сохранены время и статус."];
-  if (evidence.checks) return evidence.checks.map((check) =>
-    `${check.label}. Проверено ${number.format(check.evaluated)}, нарушений ${number.format(check.violations)}.`);
-  if ("source_readable" in evidence) {
-    return [evidence.source_readable ? "Источник снова отвечает на проверку." : "Чтение источника завершилось ошибкой."];
-  }
-  if ("columns_matched" in evidence) {
-    if (evidence.columns_matched) return ["Схема снова совпадает с исходной."];
-    return [
-      ["Добавлены колонки", evidence.added_columns], ["Отсутствуют колонки", evidence.removed_columns],
-      ["Изменён тип", evidence.changed_types],
-    ].filter(([, values]) => values.length).map(([label, values]) => label + " · " + values.join(", "));
-  }
-  return [evidence.rows == null ? `Строк в выборке ${number.format(evidence.sample_rows)}.`
-    : `Строк в витрине ${number.format(evidence.rows)}.`];
-}
-
 async function openIncidentDetails(id, focus = true) {
   const revision = ++incidentDetailRevision;
   selectedIncident = id;
@@ -383,18 +375,23 @@ async function openIncidentDetails(id, focus = true) {
     timeline.replaceChildren();
     for (const event of detail.timeline) {
       const item = document.createElement("li");
+      item.id = "incident-event-" + event.id;
+      item.tabIndex = -1;
       const stage = document.createElement("strong");
       stage.textContent = (event.status === "opened" ? "Обнаружение" : "Проверка восстановления")
         + " · " + new Date(event.observed_at).toLocaleString("ru");
       item.append(stage);
-      for (const text of incidentEvidence(event.evidence)) {
+      for (const text of event.summary?.length ? event.summary : ["Для этого события сохранены время и статус."]) {
         const line = document.createElement("p");
         line.textContent = text;
         item.append(line);
       }
       timeline.append(item);
     }
-    el("incident-detail-actions").hidden = detail.status !== "opened" || activeMart?.id !== detail.connection_id
+    const askAgent = el("ask-incident-agent");
+    askAgent.onclick = () => agentPanel.openIncident(detail, askAgent);
+    el("incident-detail-actions").hidden = false;
+    el("incident-recover-link").hidden = detail.status !== "opened" || activeMart?.id !== detail.connection_id
       || el("demo-stage-panel").hidden;
   } catch (error) {
     if (revision === incidentDetailRevision) status.textContent = error.message || "Карточка недоступна.";

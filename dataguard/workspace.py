@@ -28,8 +28,8 @@ from .investigations import (
     MAX_LINEAGE_BYTES, InvestigationStore, canonical, demo_incident, evidence_for, investigation_answer, utc_stamp,
 )
 from .monitoring import (
-    LABELS, MAX_INTERVAL, MIN_INTERVAL, MonitorWorker, credential_key, migrate_incidents, observation_conditions,
-    schedule_status, transition,
+    LABELS, MAX_INTERVAL, MIN_INTERVAL, MonitorWorker, credential_key, describe_observation, migrate_incidents,
+    observation_conditions, schedule_status, transition,
 )
 from .monitor_demo import SCENARIOS, demo_workbook, publish_demo
 from .parquet_reports import PARQUET_MIME, report_folder, saved_parquet, write_cohort_parquet
@@ -378,12 +378,15 @@ class State:
         if not rows:
             raise RequestError(404, "Инцидент не найден.")
         latest = rows[-1]
+        timeline = []
+        for row in rows:
+            evidence = json.loads(row["evidence"]) if row["evidence"] is not None else None
+            timeline.append({"id": row["id"], "observed_at": row["observed_at"], "status": row["status"],
+                             "evidence": evidence, "summary": describe_observation(evidence)})
         return {
             "id": latest["incident_id"], "connection_id": latest["connection_id"], "table_name": latest["table_name"],
             "code": latest["code"], "label": LABELS[latest["code"]], "status": latest["status"],
-            "timeline": [{"id": row["id"], "observed_at": row["observed_at"], "status": row["status"],
-                          "evidence": json.loads(row["evidence"]) if row["evidence"] is not None else None}
-                         for row in rows],
+            "timeline": timeline,
         }
 
     @staticmethod
@@ -1038,9 +1041,30 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             publish_demo(profile["_sandbox_path"], scenario, faulty=stage == "fault")
             return self.json(200, {"stage": stage})
         if path == "/api/agent/search" and body is not None:
+            question = text_field(body, "question", 700)
+            if "incident_id" in body:
+                incident_id = body["incident_id"]
+                if type(incident_id) is not int or not 1 <= incident_id < 10 ** 18:
+                    raise ValueError("Укажи допустимый номер инцидента.")
+                detail = state.monitor_incident_details(owner, incident_id)
+                response = investigation_answer(question, evidence_for("monitor", detail),
+                                                use_model=body.get("use_model") is True)
+                timeline = {str(event["id"]): event for event in detail["timeline"]}
+                sources = []
+                for item in response["evidence"]:
+                    event = timeline[item["id"]]
+                    sources.append({
+                        "kind": "monitor_event", "ref": event["id"], "incident_id": detail["id"],
+                        "project": f'Инцидент №{detail["id"]}',
+                        "title": "Обнаружение" if event["status"] == "opened" else "Проверка восстановления",
+                        "observed_at": event["observed_at"], "summary": item["text"],
+                    })
+                return self.json(200, {
+                    "status": "ready", "mode": response["mode"], "decision": response["decision"],
+                    "answer": sources[0]["summary"] if sources else None, "evidence": sources,
+                })
             if self.server.agent_memory is None:
                 raise RequestError(503, "Для памяти агента установи зависимости из deploy/requirements.txt.")
-            question = text_field(body, "question", 700)
             project = text_field(body, "project", 256) if body.get("project") not in (None, "") else None
             result = self.server.agent_memory.search(owner, question, project)
             if body.get("use_model") is True and result["evidence"]:

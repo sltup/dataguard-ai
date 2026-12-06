@@ -118,7 +118,8 @@
             <p class="hint incident-message" id="incident-detail-status" role="status"></p>
             <ol id="incident-detail-timeline"></ol>
             <div class="actions incident-detail-actions" id="incident-detail-actions" hidden>
-              <a class="secondary" href="#demo-stage-panel">К учебному исправлению</a>
+              <button type="button" class="secondary" id="ask-incident-agent" aria-controls="workspace-agent" aria-haspopup="dialog">Спросить агента</button>
+              <a class="secondary" id="incident-recover-link" href="#demo-stage-panel" hidden>К учебному исправлению</a>
             </div>
           </section>
 
@@ -550,9 +551,15 @@
       <button type="button" class="secondary quiet" id="agent-close" aria-label="Свернуть панель агента">Свернуть</button>
     </header>
     <div class="agent-content">
+      <div id="agent-context" hidden>
+        <strong id="agent-context-label"></strong>
+        <button type="button" class="secondary quiet" id="agent-clear-context">Убрать контекст</button>
+      </div>
       <form id="agent-search" class="workspace-form" method="post">
-        <label>Вопрос по проектам и ETL<input name="question" maxlength="700" required autocomplete="off" placeholder="Где упала загрузка ипотечного портфеля?"></label>
-        <label>Проект<input name="project" maxlength="256" autocomplete="off" placeholder="Все мои проекты"></label>
+        <label><span id="agent-question-label">Вопрос по проектам и ETL</span>
+          <input name="question" maxlength="700" required autocomplete="off" placeholder="Где упала загрузка ипотечного портфеля?">
+        </label>
+        <label id="agent-project">Проект<input name="project" maxlength="256" autocomplete="off" placeholder="Все мои проекты"></label>
         <label class="checkbox"><input type="checkbox" name="use_model"> Уточнить поиск в Ollama</label>
         <button class="primary" id="agent-submit" type="submit">Найти ответ</button>
       </form>

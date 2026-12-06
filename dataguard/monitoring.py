@@ -99,6 +99,32 @@ def observation_evidence(code, detected, snapshot, before):
     return {"rows": snapshot["row_count"], "sample_rows": snapshot["sample_rows"]}
 
 
+def describe_observation(evidence):
+    if not evidence:
+        return []
+    if "checks" in evidence:
+        return [
+            f'Проверка «{check["label"]}». Проверено {check["evaluated"]}, нарушений {check["violations"]}.'
+            for check in evidence["checks"]
+        ]
+    if "source_readable" in evidence:
+        return ["Источник снова отвечает на проверку." if evidence["source_readable"]
+                else "Чтение источника завершилось ошибкой."]
+    if "columns_matched" in evidence:
+        if evidence["columns_matched"]:
+            return ["Схема снова совпадает с исходной."]
+        return [
+            f'{label} · {", ".join(evidence[key])}.'
+            for key, label in (("added_columns", "Добавлены колонки"),
+                               ("removed_columns", "Отсутствуют колонки"),
+                               ("changed_types", "Изменён тип"))
+            if evidence[key]
+        ]
+    if evidence["rows"] is None:
+        return [f'Строк в выборке {evidence["sample_rows"]}.']
+    return [f'Строк в витрине {evidence["rows"]}.']
+
+
 def transition(db, owner, connection_id, table, at, before, conditions, snapshot):
     active = set(before.get("active_issues", ()))
     for code, detected in conditions.items():

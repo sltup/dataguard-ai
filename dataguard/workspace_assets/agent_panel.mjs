@@ -7,7 +7,9 @@ export function setupAgentPanel({ search, openSource, view = document }) {
   const submit = el("agent-submit");
   const status = el("agent-search-status");
   const results = el("agent-search-results");
+  const contextLine = el("agent-context");
   let account = null;
+  let incident = null;
   let opener = launcher;
   let pending = null;
 
@@ -16,7 +18,7 @@ export function setupAgentPanel({ search, openSource, view = document }) {
     panel.hidden = true;
     launcher.setAttribute("aria-expanded", "false");
     shortcut.setAttribute("aria-expanded", "false");
-    if (restoreFocus) opener.focus({ preventScroll: true });
+    if (restoreFocus) (opener.closest("[hidden]") ? launcher : opener).focus({ preventScroll: true });
   }
 
   function open(trigger) {
@@ -35,12 +37,34 @@ export function setupAgentPanel({ search, openSource, view = document }) {
     });
   }
   el("agent-close").addEventListener("click", () => close(true));
+  el("agent-clear-context").addEventListener("click", () => {
+    setContext(null);
+    form.elements.question.focus({ preventScroll: true });
+  });
   view.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !event.defaultPrevented && !panel.hidden) {
       event.preventDefault();
       close(true);
     }
   });
+
+  function setContext(next) {
+    pending?.abort();
+    pending = null;
+    incident = next;
+    submit.disabled = false;
+    form.reset();
+    results.replaceChildren();
+    results.hidden = true;
+    status.textContent = "";
+    contextLine.hidden = !incident;
+    el("agent-project").hidden = Boolean(incident);
+    el("agent-context-label").textContent = incident ? `Инцидент №${incident.id} · ${incident.table_name}` : "";
+    el("agent-question-label").textContent = incident ? "Вопрос об инциденте" : "Вопрос по проектам и ETL";
+    form.elements.question.placeholder = incident ? "Что подтвердило восстановление?"
+      : "Где упала загрузка ипотечного портфеля?";
+    if (incident) form.elements.question.value = "Что произошло?";
+  }
 
   function showAnswer(response) {
     status.textContent = response.status === "indexing"
@@ -51,18 +75,20 @@ export function setupAgentPanel({ search, openSource, view = document }) {
     for (const fact of response.evidence) {
       const item = view.createElement("li");
       const title = view.createElement("strong");
-      title.textContent = fact.project + " · " + fact.title;
+      title.textContent = fact.kind === "monitor_event"
+        ? fact.title + " · " + new Date(fact.observed_at).toLocaleString("ru")
+        : fact.project + " · " + fact.title;
       item.append(title);
       if (fact.summary !== response.answer || response.decision === "unknown") {
         const body = view.createElement("p");
         body.textContent = fact.summary;
         item.append(body);
       }
-      if (["job", "run", "passport", "reconciliation"].includes(fact.kind)) {
+      if (["job", "run", "passport", "reconciliation", "monitor_event"].includes(fact.kind)) {
         const button = view.createElement("button");
         button.type = "button";
         button.className = "secondary";
-        button.textContent = "Открыть источник";
+        button.textContent = fact.kind === "monitor_event" ? "К событию в карточке" : "Открыть источник";
         button.addEventListener("click", () => openSource(fact));
         item.append(button);
       }
@@ -77,13 +103,15 @@ export function setupAgentPanel({ search, openSource, view = document }) {
     const request = new AbortController();
     pending = request;
     submit.disabled = true;
-    status.textContent = "Ищу в контексте твоих проектов…";
+    status.textContent = incident ? "Сверяюсь с историей инцидента…" : "Ищу в контексте твоих проектов…";
     results.replaceChildren();
     results.hidden = true;
     const { question, project, use_model } = form.elements;
     try {
       const response = await search({
-        question: question.value, project: project.value, use_model: use_model.checked,
+        question: question.value,
+        ...(incident ? { incident_id: incident.id } : { project: project.value }),
+        use_model: use_model.checked,
       }, request.signal);
       if (pending === request) showAnswer(response);
     } catch (error) {
@@ -98,17 +126,16 @@ export function setupAgentPanel({ search, openSource, view = document }) {
 
   return {
     close,
+    openIncident(next, trigger) {
+      if (!account) return;
+      if (incident?.id !== next.id) setContext(next);
+      open(trigger);
+    },
     setAccount(username) {
       const next = username || null;
       if (account !== next) {
         close();
-        pending?.abort();
-        pending = null;
-        submit.disabled = false;
-        form.reset();
-        results.replaceChildren();
-        results.hidden = true;
-        status.textContent = "";
+        setContext(null);
       }
       account = next;
       launcher.hidden = !account;

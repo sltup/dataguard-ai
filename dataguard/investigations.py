@@ -24,6 +24,8 @@ ACTIONS = {
     "show_differences": "Проверить расхождения по ключам и валютам.",
     "review_versions": "Сопоставить закреплённый срез с повторным расчётом.",
     "inspect_run": "Открыть события и проверить входы и выходы запуска.",
+    "inspect_monitoring": "Открыть наблюдение, на котором появился сигнал.",
+    "verify_recovery": "Открыть повторную проверку и сверить покрытие.",
     "collect_evidence": "Добавить событие запуска либо результат проверки нужной витрины.",
 }
 
@@ -223,6 +225,12 @@ def fact(key, text, action):
 def evidence_for(kind, report):
     if kind == "demo":
         return report["evidence"]
+    if kind == "monitor":
+        return [
+            fact(str(event["id"]), " ".join(event["summary"]),
+                 "inspect_monitoring" if event["status"] == "opened" else "verify_recovery")
+            for event in report["timeline"] if event["summary"]
+        ]
     if kind == "run":
         return [
             fact(event["evidence_id"], f'{event["job"]} · {event["status"]} · {event["event_at"]}'
@@ -268,20 +276,28 @@ def matching_facts(question, evidence):
     generic = {"что", "почему", "какие", "факты", "результат", "произошло", "проверить", "дальше", "объясняют"}
     if words and words <= generic:
         return evidence[:3]
+    recovery = ("устран", "восстанов", "исправ", "подтверд")
+    asks_about_recovery = any(word.startswith(recovery) for word in words) or (
+        any(word.startswith("повторн") for word in words) and any(word.startswith("провер") for word in words)
+    )
+    if asks_about_recovery and any(item["action"] in {"inspect_monitoring", "verify_recovery"} for item in evidence):
+        return [item for item in evidence if item["action"] == "verify_recovery"][:3]
     intents = {
         "show_differences": ("разниц", "расхожд", "сумм", "дубл", "договор", "rwa"),
         "review_versions": ("дат", "воспроиз", "закрыт", "срез", "верс", "метрик", "rwa"),
         "inspect_run": ("запуск", "когда", "вход", "выход", "публикац", "задач", "событ", "dbt"),
+        "inspect_monitoring": ("обнаруж", "сигнал", "наруш", "провер", "колон", "схем", "строк",
+                               "свер", "источ", "недоступ", "дубл", "баланс", "проводк", "когда"),
     }
     return [item for item in evidence
             if any(word.startswith(intents.get(item["action"], ())) for word in words)][:3]
 
 
-def investigation_answer(question, evidence):
+def investigation_answer(question, evidence, *, use_model=True):
     available = {item["id"]: item for item in evidence}
     selected = matching_facts(question, evidence)
     mode = "rules"
-    model = os.environ.get("DATAGUARD_OLLAMA_MODEL")
+    model = os.environ.get("DATAGUARD_OLLAMA_MODEL") if use_model else None
     if available and model:
         try:
             result = object_or_empty(ask_local_model(model, question, evidence))

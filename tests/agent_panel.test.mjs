@@ -15,6 +15,7 @@ function workspace() {
     attributes = new Map();
     setAttribute(name, value) { this.attributes.set(name, value); }
     removeAttribute(name) { this.attributes.delete(name); }
+    closest() { return this.hidden ? this : null; }
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
     focus() { view.activeElement = this; }
@@ -121,4 +122,42 @@ test("logout aborts a pending search and a late answer cannot reach another acco
   assert.equal(el("agent-search-status").textContent, "");
   assert.deepEqual(el("agent-search-results").children, []);
   assert.equal(el("agent-submit").disabled, false);
+});
+
+test("incident context replaces an in-flight project search and stays attached on reopen", async () => {
+  const { view, el, question, project, submit } = workspace();
+  const requests = [];
+  let finish;
+  const agent = setupAgentPanel({ view, search: (data, signal) => {
+    requests.push({ data, signal });
+    if (!data.incident_id) return new Promise((resolve) => { finish = resolve; });
+    return Promise.resolve({ decision: "unknown", evidence: [] });
+  } });
+  agent.setAccount("analyst");
+  el("agent-launcher").click();
+  question.value = "Покажи запуски";
+  project.value = "old-project";
+  submit();
+
+  const entry = el("ask-incident-agent");
+  agent.openIncident({ id: 21, table_name: "Движение денег" }, entry);
+  assert.equal(requests[0].signal.aborted, true);
+  assert.match(el("agent-context-label").textContent, /21.*Движение денег/);
+  assert.equal(el("agent-question-label").textContent, "Вопрос об инциденте");
+  submit();
+  await setImmediate();
+  assert.deepEqual(requests[1].data, { question: "Что произошло?", incident_id: 21, use_model: false });
+  finish({ answer: "Устаревший ответ", evidence: [{ title: "Старый проект" }] });
+  await setImmediate();
+  assert.match(el("agent-search-status").textContent, /Не знаю/);
+
+  el("agent-close").click();
+  assert.equal(view.activeElement, entry);
+  el("agent-launcher").click();
+  assert.equal(el("agent-context").hidden, false);
+  el("agent-clear-context").click();
+  assert.equal(el("agent-context").hidden, true);
+  assert.equal(el("agent-question-label").textContent, "Вопрос по проектам и ETL");
+  assert.equal(el("agent-search-status").textContent, "");
+  assert.equal(project.value, "");
 });

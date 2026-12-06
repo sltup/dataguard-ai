@@ -113,6 +113,11 @@
 #workspace-agent .panel-header { flex: 0 0 auto; border-bottom: 1px solid var(--edge); }
 #agent-search { padding-top: 16px; }
 .agent-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+#agent-context {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px; margin: 14px 16px 0; padding: 8px 10px; border-radius: 10px;
+  background: #e7f3eb; font-size: 14px; overflow-wrap: anywhere;
+}
 #agent-search-status { margin: 0 16px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 #agent-search-status:empty { display: none; }
 #agent-search-results { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0 16px 16px; }

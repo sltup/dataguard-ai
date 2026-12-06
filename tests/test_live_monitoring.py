@@ -119,6 +119,11 @@ class LiveMonitoringTest(unittest.TestCase):
         self.assertEqual(checks["journal_balance"], 1)
         incidents = self.call("monitor/incidents", cookie=self.owner)[2]
         self.assertEqual([(event["code"], event["status"]) for event in incidents], [("accounting_findings", "opened")])
+        status, _, answer = self.call("agent/search", {
+            "incident_id": incidents[0]["id"], "question": "Какой повтор проводки обнаружили при закрытии дня?",
+        }, self.owner)
+        self.assertEqual((status, answer["decision"]), (200, "select"))
+        self.assertIn("нарушений 1", answer["answer"])
 
     def test_owner_can_list_edit_pause_and_resume_a_saved_monitor(self):
         _, _, fixture = self.call("monitor-demo", {"scenario": "cashflow"}, self.owner)
@@ -145,6 +150,44 @@ class LiveMonitoringTest(unittest.TestCase):
         status, _, resumed = self.call("monitor/settings", {**watch, "enabled": True}, self.owner)
         self.assertEqual((status, resumed["status"], resumed["interval_seconds"]), (200, "scheduled", 120))
         self.assertEqual(resumed["last_observed_at"], paused["last_observed_at"])
+
+    def test_agent_answers_from_owned_monitoring_evidence_without_the_vector_index(self):
+        _, _, fixture = self.call("monitor-demo", {"scenario": "cashflow"}, self.owner)
+        watch = {"id": fixture["id"], "table": fixture["table"]}
+        self.assertEqual(self.call("profile", {**watch, "monitor": True, "interval_seconds": 55}, self.owner)[0], 200)
+        self.assertEqual(self.call("monitor-demo/stage", {"id": watch["id"], "stage": "fault"}, self.owner)[0], 200)
+        self.assertEqual(self.call("profile", watch, self.owner)[0], 200)
+        opened = self.call("monitor/incidents", cookie=self.owner)[2][0]
+        query = {"incident_id": opened["incident_id"], "question": "Что произошло?"}
+        with patch.object(self.server, "agent_memory", None), \
+                patch.dict("os.environ", {"DATAGUARD_OLLAMA_MODEL": "test"}), \
+                patch("dataguard.investigations.ask_local_model") as model:
+            status, _, answer = self.call("agent/search", query, self.owner)
+            self.assertEqual(status, 200)
+            self.assertEqual(answer["decision"], "select")
+            self.assertIn("Проверено 2, нарушений 1", answer["answer"])
+            self.assertEqual([(item["kind"], item["incident_id"], item["ref"]) for item in answer["evidence"]],
+                             [("monitor_event", opened["incident_id"], opened["id"])])
+            self.assertEqual(self.call("agent/search", query, self.other)[0], 404)
+            self.assertEqual(self.call("agent/search", query)[0], 401)
+            self.assertEqual(self.call("agent/search", {**query, "incident_id": True}, self.owner)[0], 400)
+            for question in ("Какова первопричина инцидента?", "Что подтвердило восстановление?"):
+                unknown = self.call("agent/search", {**query, "question": question}, self.owner)[2]
+                self.assertEqual((unknown["decision"], unknown["evidence"]), ("unknown", []))
+
+            self.assertEqual(self.call("monitor-demo/stage", {"id": watch["id"], "stage": "recover"}, self.owner)[0], 200)
+            self.assertEqual(self.call("profile", watch, self.owner)[0], 200)
+            fixed = self.call("monitor/incidents", cookie=self.owner)[2][-1]
+            verified = self.call("agent/search", {**query, "question": "Что подтвердило восстановление?"}, self.owner)[2]
+            self.assertEqual(verified["decision"], "select")
+            self.assertIn("Проверено 2, нарушений 0", verified["answer"])
+            self.assertTrue(verified["answer"].startswith("Проверка «"))
+            self.assertEqual([item["ref"] for item in verified["evidence"]], [fixed["id"]])
+            model.assert_not_called()
+            model.return_value = {"decision": "unknown", "evidence_ids": []}
+            abstained = self.call("agent/search", {**query, "use_model": True}, self.owner)[2]
+            self.assertEqual((abstained["mode"], abstained["decision"]), ("ollama", "unknown"))
+            model.assert_called_once()
 
     def test_schedule_migration_keeps_existing_monitors_enabled(self):
         _, _, fixture = self.call("monitor-demo", {"scenario": "cashflow"}, self.owner)
