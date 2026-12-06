@@ -29,7 +29,7 @@ def demo_workbook(scenario, *, faulty=False):
     else:
         sheet.append(["Номер операции", "Номер строки", "Дата проводки", "Валюта", "Сумма Дт", "Сумма Кт"])
         sheet.append(["EXP-742", 1, target, "RUB", 43500, None])
-        sheet.append(["EXP-742", 1 if faulty else 2, target, "RUB", 43500 if faulty else None, None if faulty else 43500])
+        sheet.append(["EXP-742", 1 if faulty else 2, target, "RUB", 43500 if faulty else None, 0 if faulty else 43500])
     content = BytesIO()
     book.save(content)
     return content.getvalue()

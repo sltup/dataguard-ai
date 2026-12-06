@@ -36,6 +36,8 @@ let monitorFeed;
 let monitorReconnect;
 let monitorRevision = 0;
 let latestIncident = 0;
+let selectedIncident = null;
+let incidentDetailRevision = 0;
 const monthlyStatuses = {
   anomaly: "Аномалия", normal: "В пределах порога", insufficient_history: "Мало данных",
   missing_target: "Нет отчёта за выбранный месяц", missing_previous: "Нет отчёта за предыдущий месяц",
@@ -126,6 +128,8 @@ function showAccount(username) {
     el("monitor-incidents-table").hidden = true;
     el("monitor-live-note").textContent = "";
     el("incident-toast").hidden = true;
+    latestIncident = 0;
+    closeIncidentDetails();
     connections = [];
     analysis.elements.use_model.checked = false;
     investigations.reset();
@@ -166,35 +170,120 @@ function addIncident(event, live) {
     row.insertCell().textContent = cell;
   }
   row.cells[2].className = event.status === "opened" ? "attention" : "positive";
+  const open = document.createElement("button");
+  open.type = "button";
+  open.className = "secondary";
+  open.textContent = "Открыть";
+  open.setAttribute("aria-label", "Открыть карточку · " + event.table_name + " · " + status);
+  open.addEventListener("click", () => { void openIncidentDetails(event.incident_id); });
+  row.insertCell().append(open);
   if (rows.rows.length > 50) rows.deleteRow(-1);
   el("monitor-incidents-table").hidden = false;
   if (live) {
     el("monitor-live-note").textContent = `${status} · ${event.table_name} · ${event.label}`;
     const toast = el("incident-toast");
     toast.dataset.status = event.status;
+    toast.dataset.incidentId = event.incident_id;
     toast.hidden = false;
     el("incident-toast-text").textContent = el("monitor-live-note").textContent;
     if (activeMart?.id === event.connection_id && !el("demo-stage-panel").hidden) {
       el("demo-stage-note").textContent = event.status === "opened"
         ? "Инцидент получен. Опубликуй исправленную книгу." : "Мониторинг подтвердил исправление.";
     }
+    if (selectedIncident === event.incident_id) void openIncidentDetails(event.incident_id, false);
   }
 }
 
 el("dismiss-incident").addEventListener("click", () => { el("incident-toast").hidden = true; });
-el("incident-toast-text").addEventListener("click", () => { el("incident-toast").hidden = true; });
+el("incident-toast-text").addEventListener("click", (event) => {
+  event.preventDefault();
+  const toast = el("incident-toast");
+  toast.hidden = true;
+  void openIncidentDetails(Number(toast.dataset.incidentId));
+});
+el("close-incident-details").addEventListener("click", closeIncidentDetails);
 
-async function startIncidentFeed() {
+function closeIncidentDetails() {
+  selectedIncident = null;
+  incidentDetailRevision += 1;
+  el("incident-details").hidden = true;
+}
+
+function incidentEvidence(evidence) {
+  if (!evidence) return ["Для этого события сохранены время и статус."];
+  if (evidence.checks) return evidence.checks.map((check) =>
+    `${check.label}. Проверено ${number.format(check.evaluated)}, нарушений ${number.format(check.violations)}.`);
+  if ("source_readable" in evidence) {
+    return [evidence.source_readable ? "Источник снова отвечает на проверку." : "Чтение источника завершилось ошибкой."];
+  }
+  if ("columns_matched" in evidence) {
+    if (evidence.columns_matched) return ["Схема снова совпадает с исходной."];
+    return [
+      ["Добавлены колонки", evidence.added_columns], ["Отсутствуют колонки", evidence.removed_columns],
+      ["Изменён тип", evidence.changed_types],
+    ].filter(([, values]) => values.length).map(([label, values]) => label + " · " + values.join(", "));
+  }
+  return [evidence.rows == null ? `Строк в выборке ${number.format(evidence.sample_rows)}.`
+    : `Строк в витрине ${number.format(evidence.rows)}.`];
+}
+
+async function openIncidentDetails(id, focus = true) {
+  const revision = ++incidentDetailRevision;
+  selectedIncident = id;
+  const panel = el("incident-details");
+  const title = el("incident-detail-title");
+  const timeline = el("incident-detail-timeline");
+  const status = el("incident-detail-status");
+  if (focus) {
+    title.textContent = "Карточка инцидента";
+    el("incident-detail-summary").textContent = "";
+    timeline.replaceChildren();
+    el("incident-detail-actions").hidden = true;
+    status.textContent = "Загружаю ход проверки…";
+    panel.hidden = false;
+    title.focus({ preventScroll: true });
+    panel.scrollIntoView({ block: "start" });
+  }
+  try {
+    const detail = await api("monitor/incidents/" + id);
+    if (revision !== incidentDetailRevision) return;
+    title.textContent = detail.label;
+    el("incident-detail-summary").textContent = detail.table_name + " · Инцидент " + detail.id;
+    status.textContent = detail.status === "opened" ? "Открыт" : "Устранён · подтверждено повторной проверкой";
+    timeline.replaceChildren();
+    for (const event of detail.timeline) {
+      const item = document.createElement("li");
+      const stage = document.createElement("strong");
+      stage.textContent = (event.status === "opened" ? "Обнаружение" : "Проверка восстановления")
+        + " · " + new Date(event.observed_at).toLocaleString("ru");
+      item.append(stage);
+      for (const text of incidentEvidence(event.evidence)) {
+        const line = document.createElement("p");
+        line.textContent = text;
+        item.append(line);
+      }
+      timeline.append(item);
+    }
+    el("incident-detail-actions").hidden = detail.status !== "opened" || activeMart?.id !== detail.connection_id
+      || el("demo-stage-panel").hidden;
+  } catch (error) {
+    if (revision === incidentDetailRevision) status.textContent = error.message || "Карточка недоступна.";
+  }
+}
+
+async function startIncidentFeed(continuing = false) {
   const revision = ++monitorRevision;
   monitorFeed?.close();
   clearTimeout(monitorReconnect);
   try {
-    const history = await api("monitor/incidents");
+    const history = await api("monitor/incidents" + (continuing ? "?after=" + latestIncident : ""));
     if (revision !== monitorRevision) return;
-    el("monitor-incidents-rows").replaceChildren();
-    el("monitor-incidents-table").hidden = true;
-    latestIncident = 0;
-    for (const event of history) addIncident(event, false);
+    if (!continuing) {
+      el("monitor-incidents-rows").replaceChildren();
+      el("monitor-incidents-table").hidden = true;
+      latestIncident = 0;
+    }
+    for (const event of history) addIncident(event, continuing);
     monitorFeed = new EventSource("/api/monitor/events?after=" + latestIncident);
     monitorFeed.onopen = () => { el("monitor-feed-status").textContent = "Лента подключена"; };
     monitorFeed.addEventListener("incident", (message) => {
@@ -205,13 +294,13 @@ async function startIncidentFeed() {
       if (revision !== monitorRevision) return;
       el("monitor-feed-status").textContent = "Восстанавливаю соединение";
       if (monitorFeed.readyState === EventSource.CLOSED) {
-        monitorReconnect = setTimeout(startIncidentFeed, 2000);
+        monitorReconnect = setTimeout(() => startIncidentFeed(true), 2000);
       }
     };
   } catch {
     if (revision !== monitorRevision) return;
     el("monitor-feed-status").textContent = "Не удалось открыть ленту. Повторяю подключение.";
-    monitorReconnect = setTimeout(startIncidentFeed, 2000);
+    monitorReconnect = setTimeout(() => startIncidentFeed(continuing), 2000);
   }
 }
 

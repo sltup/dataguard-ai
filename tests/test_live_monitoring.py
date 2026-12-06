@@ -116,7 +116,8 @@ class LiveMonitoringTest(unittest.TestCase):
         checks = {item["id"]: item["violations"] for item in report["checks"]}
         self.assertEqual(checks["journal_duplicate_line"], 1)
         self.assertEqual(checks["journal_balance"], 1)
-        self.assertEqual(self.call("monitor/incidents", cookie=self.owner)[2][0]["status"], "opened")
+        incidents = self.call("monitor/incidents", cookie=self.owner)[2]
+        self.assertEqual([(event["code"], event["status"]) for event in incidents], [("accounting_findings", "opened")])
 
 
 class ObservationConditionsTest(unittest.TestCase):

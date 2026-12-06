@@ -37,7 +37,7 @@
       <div class="workspace">
         <div id="banner" role="status" aria-live="polite"></div>
         <aside id="incident-toast" class="card incident-toast" hidden>
-          <a id="incident-toast-text" href="#live-incidents" role="status" aria-live="polite"></a>
+          <a id="incident-toast-text" href="#incident-details" role="status" aria-live="polite"></a>
           <button type="button" class="secondary" id="dismiss-incident">Закрыть</button>
         </aside>
 
@@ -81,9 +81,21 @@
             <p id="monitor-live-note" class="hint incident-message" role="status" aria-live="polite"></p>
             <div id="monitor-incidents-table" class="table-wrap" hidden>
               <table>
-                <thead><tr><th>Витрина</th><th>Сигнал</th><th>Статус</th><th>Когда</th></tr></thead>
+                <thead><tr><th>Витрина</th><th>Сигнал</th><th>Статус</th><th>Когда</th><th>Карточка</th></tr></thead>
                 <tbody id="monitor-incidents-rows"></tbody>
               </table>
+            </div>
+          </section>
+
+          <section id="incident-details" class="card table-panel" aria-labelledby="incident-detail-title" hidden>
+            <div class="panel-header">
+              <div><h2 id="incident-detail-title" tabindex="-1">Карточка инцидента</h2><p id="incident-detail-summary"></p></div>
+              <button type="button" class="secondary" id="close-incident-details">Закрыть карточку</button>
+            </div>
+            <p class="hint incident-message" id="incident-detail-status" role="status"></p>
+            <ol id="incident-detail-timeline"></ol>
+            <div class="actions incident-detail-actions" id="incident-detail-actions" hidden>
+              <a class="secondary" href="#demo-stage-panel">К учебному исправлению</a>
             </div>
           </section>
 
