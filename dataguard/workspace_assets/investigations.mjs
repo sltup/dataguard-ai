@@ -39,10 +39,31 @@ function table(headings, values) {
   return frame;
 }
 
-function renderDemo(report, result) {
+function renderDemo(report, result, inspectRun) {
   result.append(node("h3", marks[report.finding]));
   result.append(node("p", report.accepted ? "Контрольные ожидания стенда выполнены." : "Расчёт расходится с эталоном."));
-  result.append(table(["Этап", "UTC", report.metric], report.timeline.map((r) => [r.label, r.at, r.value])));
+  if (report.delivery) {
+    const delivery = report.delivery;
+    const states = { none: "Штатно", opened: "Открыт", open: "Остаётся открытым", resolved: "Устранён" };
+    const money = new Intl.NumberFormat("ru", { maximumFractionDigits: 2 });
+    const deadline = delivery.deadline_at.slice(0, 16).replace("T", " ");
+    result.append(node("p", `Бизнес-дата ${delivery.business_date} · срок ${deadline} UTC · ожидается договоров ${delivery.expected_contracts} на ${money.format(report.expected)} ₽.`));
+    const checks = table(["Этап", "Время UTC", "Договоры", report.metric, "Версия", "Инцидент", "Журнал ETL"],
+      report.timeline.map((r) => [r.label, r.at.slice(11, 16), `${r.positions} из ${r.expected_positions}`,
+        money.format(r.value), r.version, states[r.incident_status]]));
+    [...checks.querySelectorAll("tbody tr")].forEach((row, i) => {
+      const checkpoint = report.timeline[i];
+      const button = node("button", "К запуску");
+      button.type = "button";
+      button.className = "secondary";
+      button.setAttribute("aria-label", `Открыть запуск · ${checkpoint.label}`);
+      button.addEventListener("click", () => inspectRun(checkpoint));
+      row.insertCell().append(button);
+    });
+    result.append(checks);
+  } else {
+    result.append(table(["Этап", "UTC", report.metric], report.timeline.map((r) => [r.label, r.at, r.value])));
+  }
   const facts = node("ul");
   for (const fact of report.evidence) facts.append(evidenceAnchor(node("li", fact.text), fact.id));
   result.append(facts);
@@ -165,8 +186,16 @@ export function setupInvestigations({ api, perform, message, submitAnalysis }) {
 
   function show(kind, data) {
     clearResult();
-    const render = { demo: renderDemo, passport: renderPassport, reconciliation: renderComparison, run: renderRun };
-    render[kind](data, result);
+    const render = { passport: renderPassport, reconciliation: renderComparison, run: renderRun };
+    if (kind === "demo") {
+      renderDemo(data, result, (checkpoint) => perform(async () => {
+        const events = data.lineage.filter((event) => event.run.runId === checkpoint.run_id);
+        await api("investigations/events", { events });
+        await open("run", checkpoint.run_ref);
+      }, "Открываю запуск по контрольной точке…"));
+    } else {
+      render[kind](data, result);
+    }
     opened = { kind, id: data.id };
     result.hidden = false;
     agent.hidden = false;
@@ -344,15 +373,17 @@ export function setupInvestigations({ api, perform, message, submitAnalysis }) {
     message("");
   }, "Сопоставляем вопрос с доказательствами…");
 
+  async function open(kind, id) {
+    selector.value = kind;
+    for (const type of kinds) el("investigation-" + type).hidden = kind !== type;
+    show(kind, await api(endpoint(kind) + "/" + id));
+    await loadHistory(kind, id);
+    result.focus();
+    message("");
+  }
+
   return {
-    async open(kind, id) {
-      selector.value = kind;
-      for (const type of kinds) el("investigation-" + type).hidden = kind !== type;
-      show(kind, await api(endpoint(kind) + "/" + id));
-      await loadHistory(kind, id);
-      result.focus();
-      message("");
-    },
+    open,
     sources(profiles) {
       const options = profiles.filter((profile) => supported.has(profile.engine));
       for (const input of document.querySelectorAll("[data-investigation-source]")) {

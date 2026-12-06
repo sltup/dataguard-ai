@@ -6,10 +6,11 @@ import json
 import os
 import re
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.client import HTTPException
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
+from .deposit_delivery_demo import replay_deposit_delivery, stamp
 from .local_model import local_json
 from .portfolio_replay import build_replay, rwa_bridge
 from .portfolio_risk import summarize_portfolio_risk
@@ -179,12 +180,11 @@ class InvestigationStore:
         entries = [normalize_event(event) for event in raw_events]
         observed_at = current_stamp()
         with self.transaction() as db:
-            before = db.total_changes
-            db.executemany("INSERT OR IGNORE INTO lineage_events VALUES (?, ?, ?, ?, ?, ?)", [
+            inserted = db.executemany("INSERT OR IGNORE INTO lineage_events VALUES (?, ?, ?, ?, ?, ?)", [
                 (owner, key, event["id"], event["event_at"], observed_at, canonical(event))
                 for key, event in entries
             ])
-            return db.total_changes - before
+            return inserted.rowcount
 
     def runs(self, owner, key=None, before=None, output=None, *, compact=False):
         namespace, name = (output["namespace"], output["name"]) if output else (None, None)
@@ -341,49 +341,84 @@ def demo_lineage(scenario):
     } for attempt, status, stamp in schedule]
 
 
+def deposit_demo_lineage(timeline):
+    task = {"namespace": "dataguard.demo", "name": "deposit-late.publish"}
+    events = []
+    for checkpoint in timeline:
+        run_id = str(uuid5(NAMESPACE_URL, f'dataguard:demo:deposit-late:delivery-v1:{checkpoint["phase"]}'))
+        record = {
+            "job": task, "run": {"runId": run_id}, "schemaURL": "https://openlineage.io/spec/1-0-5/OpenLineage.json",
+            "producer": "https://github.com/sltup/dataguard-ai",
+            "inputs": [{"namespace": task["namespace"], "name": checkpoint["source"]}],
+        }
+        inputs_available = checkpoint["version"] is not None
+        at = datetime.fromisoformat(checkpoint["at"])
+        start = {**record, "eventType": "START", "eventTime": stamp(at - timedelta(minutes=3)), "outputs": []}
+        end = {**record, "eventType": "COMPLETE" if inputs_available else "FAIL",
+               "eventTime": checkpoint["at"],
+               "outputs": [{"namespace": task["namespace"], "name": checkpoint["dataset"]}] if inputs_available else []}
+        checkpoint["run_id"] = run_id
+        checkpoint["run_ref"] = normalize_event(end)[1]["id"]
+        events.extend((start, end))
+    return events
+
+
+def deposit_demo_incident():
+    delivery = replay_deposit_delivery()
+    timeline = delivery.pop("timeline")
+    timely, late, partial, recovered = timeline
+    expected = timely["expected_positions"]
+    finding = "missing_partition" if expected > 0 and late["positions"] == 0 else "normal"
+    accepted = (finding == "missing_partition" and timely["reconciliation"] == "match"
+                and 0 < partial["positions"] < expected and partial["incident_status"] == "open"
+                and recovered["incident_status"] == "resolved")
+    missing = ", ".join(item["key"] for item in partial["differences"] if not item["right"])
+    coverage = f'Остаток {partial["value"]} ₽.' + (f" Отсутствующие ключи · {missing}." if missing else "")
+    verification = "Сверка прошла." if recovered["reconciliation"] == "match" else "Сверка выявила расхождения."
+    evidence = [
+        fact("schedule", f'Срок поставки {delivery["deadline_at"]}. На срезе доступно {late["positions"]} из '
+             f'{expected} договоров.', "inspect_run"),
+        fact("partial", f'Частичная поставка содержит {partial["positions"]} из {expected} договоров. '
+             + coverage, "show_differences"),
+        fact("balances", f'Договоров в финальном срезе {recovered["positions"]}, остаток {recovered["value"]} ₽. '
+             + verification, "show_differences"),
+    ]
+    return {
+        "id": "deposit-late", "finding": finding, "accepted": accepted, "demo": True,
+        "metric": "Остаток вкладов, ₽", "expected": timely["expected_value"], "evidence": evidence,
+        "delivery": delivery, "timeline": timeline,
+        "lineage": deposit_demo_lineage(timeline),
+    }
+
+
 def demo_incident(scenario):
     if scenario not in DEMO_CASES:
         raise ValueError("Выбери один из сценариев стенда.")
     if scenario == "deposit-late":
-        releases = [
-            {"contracts": {"D-01": 700, "D-02": 300}},
-            {"contracts": {}},
-            {"contracts": {"D-01": 750, "D-02": 300}},
-        ]
-        values = [sum(snapshot["contracts"].values()) for snapshot in releases]
-        expected = 1050
-        finding = "missing_partition" if not releases[1]["contracts"] else "normal"
-        accepted = finding == "missing_partition" and values[2] == expected
-        unit = "Остаток вкладов, ₽"
-        evidence = [
-            fact("schedule", "Операционная партиция отсутствовала к 06:00 UTC.", "inspect_run"),
-            fact("balances", f"После поставки сверены два договора и остаток {values[2]} ₽.", "show_differences"),
-        ]
-    else:
-        replay = build_replay("positions")
-        observed = replay.incident if scenario == "credit-duplicate" else replay.healthy
-        final = replay.corrected if scenario == "credit-duplicate" else replay.healthy
-        values = [snapshot.rwa for snapshot in (replay.prior, observed, final)]
-        expected = replay.prior.rwa if scenario == "credit-duplicate" else replay.healthy.rwa
-        checks = summarize_portfolio_risk(observed.rows)
-        duplicates = checks["duplicate_keys"]
-        finding = "duplicate_positions" if duplicates else "normal"
-        accepted = (
-            bool(duplicates) == (scenario == "credit-duplicate")
-            and observed.rwa == replay.healthy.rwa
-            and final.rwa == expected
-            and summarize_portfolio_risk(final.rows)["duplicate_keys"] == 0
-        )
-        unit = "RWA, ₽"
-        bridge = rwa_bridge(replay.prior, observed)
-        evidence = [
-            fact("grain", f"Дубликатов ключей {duplicates}. Вклад новых договоров {bridge['new_positions']} ₽, "
-                          f"вклад дублей {bridge['duplicate_keys']} ₽.", "show_differences"),
-            fact("versions", f"RWA при закрытии {values[1]} ₽, после сверки {values[2]} ₽.", "review_versions"),
-        ]
+        return deposit_demo_incident()
+    replay = build_replay("positions")
+    observed = replay.incident if scenario == "credit-duplicate" else replay.healthy
+    final = replay.corrected if scenario == "credit-duplicate" else replay.healthy
+    values = [snapshot.rwa for snapshot in (replay.prior, observed, final)]
+    expected = replay.prior.rwa if scenario == "credit-duplicate" else replay.healthy.rwa
+    checks = summarize_portfolio_risk(observed.rows)
+    duplicates = checks["duplicate_keys"]
+    finding = "duplicate_positions" if duplicates else "normal"
+    accepted = (
+        bool(duplicates) == (scenario == "credit-duplicate")
+        and observed.rwa == replay.healthy.rwa
+        and final.rwa == expected
+        and summarize_portfolio_risk(final.rows)["duplicate_keys"] == 0
+    )
+    bridge = rwa_bridge(replay.prior, observed)
+    evidence = [
+        fact("grain", f"Дубликатов ключей {duplicates}. Вклад новых договоров {bridge['new_positions']} ₽, "
+                      f"вклад дублей {bridge['duplicate_keys']} ₽.", "show_differences"),
+        fact("versions", f"RWA при закрытии {values[1]} ₽, после сверки {values[2]} ₽.", "review_versions"),
+    ]
     return {
         "id": scenario, "finding": finding, "accepted": accepted, "demo": True,
-        "metric": unit, "expected": str(expected), "evidence": evidence, "lineage": demo_lineage(scenario),
+        "metric": "RWA, ₽", "expected": str(expected), "evidence": evidence, "lineage": demo_lineage(scenario),
         "timeline": [
             {"at": stamp, "label": label, "value": str(value)}
             for (stamp, label), value in zip((
@@ -400,9 +435,15 @@ def demo_benchmark(cases):
     healthy = [case for case in cases if case["id"] == "month-end-normal"]
     elapsed = {}
     for case in defects:
-        events = case["lineage"]
-        end = datetime.fromisoformat(events[-1]["eventTime"])
-        start = datetime.fromisoformat(events[1]["eventTime"])
+        if "delivery" in case:
+            if case["timeline"][-1]["incident_status"] != "resolved":
+                continue
+            start = datetime.fromisoformat(case["delivery"]["deadline_at"])
+            end = datetime.fromisoformat(case["timeline"][-1]["at"])
+        else:
+            events = case["lineage"]
+            end = datetime.fromisoformat(events[-1]["eventTime"])
+            start = datetime.fromisoformat(events[1]["eventTime"])
         elapsed[case["id"]] = int((end - start).total_seconds())
     return {
         "cases": cases,

@@ -10,7 +10,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import UUID
 
-from dataguard.investigations import demo_incident, investigation_answer
+from dataguard.deposit_delivery_demo import FIXTURE
+from dataguard.investigations import demo_benchmark, demo_incident, investigation_answer, normalize_event
 from dataguard.reconciliation import reconcile
 from dataguard.table_source import capture_portfolio
 from dataguard.workspace import create_server
@@ -93,6 +94,58 @@ class IncidentDemoTest(unittest.TestCase):
                 self.assertEqual(result["finding"], expected)
                 self.assertTrue(result["accepted"])
                 self.assertTrue(result["evidence"])
+
+    @unittest.skipUnless(HAS_DUCKDB, "install the optional DuckDB dependency")
+    def test_deposit_delivery_replays_one_business_partition_and_confirms_recovery(self):
+        case = demo_incident("deposit-late")
+        delivery = case["delivery"]
+        self.assertEqual(delivery["business_date"], "2026-11-30")
+        self.assertEqual(delivery["deadline_at"], "2026-12-01T06:00:00Z")
+        self.assertEqual((delivery["expected_contracts"], case["expected"]), (2, "1050"))
+        timeline = case["timeline"]
+        self.assertEqual([
+            (row["phase"], row["positions"], row["value"], row["reconciliation"], row["incident_status"])
+            for row in timeline
+        ], [
+            ("on_time", 2, "1050", "match", "none"),
+            ("late", 0, "0", "differences", "opened"),
+            ("partial", 1, "750", "differences", "open"),
+            ("recovered", 2, "1050", "match", "resolved"),
+        ])
+        self.assertEqual(timeline[2]["differences"], [
+            {"currency": "RUB", "key": "D-02", "left": ["300"], "right": []},
+        ])
+        self.assertEqual(timeline[-1]["differences"], [])
+        self.assertIsNone(timeline[1]["version"])
+        self.assertNotEqual(timeline[2]["version"], timeline[-1]["version"])
+        self.assertEqual(case, demo_incident("deposit-late"))
+        self.assertEqual(demo_benchmark([case])["benchmark"]["simulated_recovery_seconds"], {"deposit-late": 900})
+
+        terminal = {event["run"]["runId"]: event for event in case["lineage"] if event["eventType"] != "START"}
+        self.assertEqual(len(terminal), 4)
+        for row in timeline:
+            event = terminal[row["run_id"]]
+            self.assertEqual(normalize_event(event)[1]["id"], row["run_ref"])
+            self.assertEqual(event["eventTime"], row["at"])
+            self.assertEqual(event["inputs"][0]["name"], row["source"])
+            self.assertEqual(event["eventType"], "FAIL" if row["phase"] == "late" else "COMPLETE")
+            self.assertEqual(bool(event["outputs"]), row["version"] is not None)
+
+    @unittest.skipUnless(HAS_DUCKDB, "install the optional DuckDB dependency")
+    def test_deposit_delivery_refuses_recovery_when_the_full_row_count_hides_a_wrong_balance(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "wrong_recovery.sql"
+            path.write_text(FIXTURE.read_text() + """
+                UPDATE deposit_delivery_demo.deposit_mart SET deposit_balance = 301.00
+                WHERE deposit_id = 'D-02' AND date = DATE '2026-11-30';
+            """, encoding="utf-8")
+            with patch("dataguard.deposit_delivery_demo.FIXTURE", path):
+                result = demo_incident("deposit-late")
+        final = result["timeline"][-1]
+        self.assertEqual((final["positions"], final["value"]), (2, "1051"))
+        self.assertEqual((final["reconciliation"], final["incident_status"]), ("differences", "open"))
+        self.assertFalse(result["accepted"])
+        self.assertEqual(demo_benchmark([result])["benchmark"]["simulated_recovery_seconds"], {})
 
     def test_agent_rejects_references_outside_current_incident(self):
         report = demo_incident("credit-duplicate")
@@ -206,6 +259,22 @@ class InvestigationsHttpTest(unittest.TestCase):
         question = {"kind": "run", "id": key, "question": "Когда завершилась задача?"}
         self.assertEqual(self.call("investigations/ask", question, self.other)[0], 404)
         self.assertEqual(self.call("investigations/ask", question, self.cookie)[0], 200)
+
+    @unittest.skipUnless(HAS_DUCKDB, "install the optional DuckDB dependency")
+    def test_deposit_checkpoint_opens_its_exact_etl_run_in_the_current_account(self):
+        demo_path = "investigations/demo/deposit-late"
+        self.assertEqual(self.call(demo_path)[0], 401)
+        status, _, case = self.call(demo_path, cookie=self.cookie)
+        self.assertEqual(status, 200)
+        checkpoint = case["timeline"][2]
+        events = [event for event in case["lineage"] if event["run"]["runId"] == checkpoint["run_id"]]
+        self.assertEqual(self.call("investigations/events", {"events": events}, self.cookie)[2], {"accepted": 2})
+        self.assertEqual(self.call("investigations/events", {"events": events}, self.cookie)[2], {"accepted": 0})
+        run_path = "investigations/runs/" + checkpoint["run_ref"]
+        status, _, run = self.call(run_path, cookie=self.cookie)
+        self.assertEqual((status, run["run_id"], run["status"]), (200, checkpoint["run_id"], "COMPLETE"))
+        self.assertEqual(run["outputs"], [{"namespace": "dataguard.demo", "name": checkpoint["dataset"]}])
+        self.assertEqual(self.call(run_path, cookie=self.other)[0], 404)
 
     def test_passport_links_only_dbt_and_lineage_available_at_cutoff(self):
         profile = {"engine": "postgres", "host": "db.example", "label": "Mortgage",
