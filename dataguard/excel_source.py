@@ -1,21 +1,25 @@
 """Import bounded XLSX workbooks as isolated, typed DuckDB tables."""
 
+import csv
 import math
 import os
+import re
 from contextlib import closing
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile, ZipFile
 
 from .analytics import MAX_COLUMNS
+from .accounting import MONEY_ROLES, accounting_role
 
 
 EXCEL_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 EXCEL_IMPORT_VERSION = "xlsx-v1"
+CSV_MIME = "text/csv"
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 MAX_XML_BYTES = 64 * 1024 * 1024
 MAX_SHEETS = 12
@@ -147,13 +151,15 @@ def typed_column(name, source):
         return "BOOLEAN", values
     if all(type(value) is int and -(2 ** 63) <= value < 2 ** 63 for value in present):
         return "BIGINT", values
-    if all(type(value) in {int, float} and math.isfinite(value) for value in present):
-        decimals = [Decimal(str(value)).normalize() if value is not None else None for value in values]
+    if all(type(value) in {int, float, Decimal} and math.isfinite(value) for value in present):
+        decimals = [Decimal(str(value)) if value is not None else None for value in values]
         finite = [value for value in decimals if value is not None]
         scale = max(0, max(-value.as_tuple().exponent for value in finite))
         digits = max(1, max(value.adjusted() + 1 for value in finite))
         if digits + scale <= 38:
             return f"DECIMAL({digits + scale},{scale})", decimals
+        if any(isinstance(value, Decimal) for value in present):
+            raise ValueError("Числа CSV превышают точность DECIMAL(38).")
         return "DOUBLE", values
     if all(isinstance(value, date) for value in present):
         if all(not isinstance(value, datetime) or value.time() == time() for value in present):
@@ -181,6 +187,57 @@ def insert_sheet(db, name, columns, rows):
         batch = list(zip(*(values[start:start + batch_size] for values in columns_data)))
         bindings = ", ".join([placeholder] * len(batch))
         db.execute(f"INSERT INTO {quoted(name)} VALUES {bindings}", [value for row in batch for value in row])
+
+
+def import_csv(payload, destination, title):
+    """Keep identifier strings intact and use decimal arithmetic for amounts."""
+    if not 1 <= len(payload) <= MAX_UPLOAD_BYTES or b"\0" in payload:
+        raise ValueError("Проверь размер CSV и кодировку UTF-8.")
+    try:
+        text = payload.decode("utf-8-sig")
+        header = text.split("\n", 1)[0]
+        delimiter = max((",", ";", "\t"), key=lambda char: len(next(csv.reader([header], delimiter=char))))
+        source = csv.reader(StringIO(text, newline=""), delimiter=delimiter, strict=True)
+        raw = next(source)
+        if not 1 <= len(raw) <= MAX_COLUMNS or not any(field.strip() for field in raw):
+            raise ValueError("Проверь заголовок CSV.")
+        taken = set()
+        columns = [unique_name(clean_label(value) or f"column_{i+1}", taken) for i, value in enumerate(raw)]
+        rows = []
+        for row in source:
+            if not row:
+                continue
+            if len(row) != len(columns):
+                raise ValueError("Число полей строки CSV отличается от заголовка.")
+            if len(rows) >= MAX_ROWS or (len(rows) + 1) * len(columns) > MAX_CELLS:
+                raise ValueError("CSV превышает лимит строк или ячеек.")
+            rows.append([value if value != "" else None for value in row])
+    except (StopIteration, UnicodeError, csv.Error) as error:
+        raise ValueError("Проверь CSV, разделитель и кодировку UTF-8.") from error
+    if not rows:
+        raise ValueError("В CSV нужны заголовок и строки данных.")
+    for i, name in enumerate(columns):
+        role = accounting_role(name)
+        values = [row[i] for row in rows if row[i] is not None]
+        if role in {"date", "period_date"} and all(re.fullmatch(r"\d{4}-\d\d-\d\d", x) for x in values):
+            convert = date.fromisoformat
+        elif role in MONEY_ROLES and all(re.fullmatch(r"[+-]?[0-9]{1,38}([.,][0-9]{1,38})?", x) for x in values):
+            def convert(value):
+                return Decimal(value.replace(",", "."))
+        else:
+            continue
+        for row in rows:
+            if row[i] is not None:
+                row[i] = convert(row[i])
+    table = clean_label(title) or "CSV"
+    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix="csv-", dir=destination.parent) as stage:
+        path = Path(stage) / "data.duckdb"
+        with closing(open_sandbox(path, read_only=False)) as db:
+            insert_sheet(db, table, columns, rows)
+        path.chmod(0o600)
+        os.replace(path, destination)
+    return [{"sheet": table, "table": table, "rows": len(rows), "columns": len(columns), "headers": columns}]
 
 
 def import_workbook(payload, destination):
@@ -216,7 +273,8 @@ def import_workbook(payload, destination):
                     continue
                 name = unique_name(clean_label(sheet.title) or "Лист", seen)
                 insert_sheet(db, name, columns, rows)
-                tables.append({"sheet": sheet.title, "table": name, "rows": len(rows), "columns": len(columns)})
+                tables.append({"sheet": sheet.title, "table": name, "rows": len(rows), "columns": len(columns),
+                               "headers": columns})
                 remaining_rows -= len(rows)
                 remaining_cells -= len(rows) * len(columns)
         if not tables:

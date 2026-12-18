@@ -1,0 +1,86 @@
+"""FastAPI boundary shared by the workspace and the in-process ASGI client."""
+
+from threading import BoundedSemaphore
+from typing import Literal
+
+import httpx
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from langsmith import tracing_context
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from starlette.concurrency import run_in_threadpool
+
+from .agent_graph import build_graph
+from .agent_history import remember, setup_history
+
+
+class AgentQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+
+    question: str = Field(min_length=1, max_length=700)
+    project: str | None = Field(default=None, max_length=256)
+    use_model: bool = False
+    provider: Literal["local", "external"] = "local"
+    incident_id: int | None = Field(default=None, gt=0, lt=10**18)
+    connection_id: int | None = Field(default=None, gt=0, lt=2**63)
+    table: str | None = Field(default=None, min_length=1, max_length=120)
+
+    @model_validator(mode="after")
+    def check_scope(self):
+        if (self.connection_id is None) != (self.table is None):
+            raise ValueError("A sheet requires both a connection and table.")
+        if self.incident_id is not None and (self.connection_id is not None or self.project):
+            raise ValueError("An incident has its own scope.")
+        if self.provider == "external" and self.use_model:
+            raise ValueError("Select exactly one provider.")
+        if any("\0" in text for text in (self.question, self.project or "", self.table or "")):
+            raise ValueError("Invalid input.")
+        return self
+
+
+def create_agent_app(server, error_type, cookie_name):
+    setup_history(server.state)
+    app = FastAPI(title="DataGuard Agent", docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.graph = build_graph(server, error_type)
+    slots = BoundedSemaphore(4)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(request, error):
+        return JSONResponse({"error": "Проверь вопрос и выбранный источник."}, 400)
+
+    @app.exception_handler(error_type)
+    async def error_response(request, error):
+        return JSONResponse({"error": str(error)}, error.status)
+
+    @app.post("/api/agent/search")
+    async def search(query: AgentQuery, request: Request):
+        if (request.headers.getlist("origin") != [server.origin]
+                or request.headers.getlist("host") != [server.expected_host]):
+            raise error_type(403, "Запрос отклонён.")
+        token = request.cookies.get(cookie_name)
+        user = await run_in_threadpool(server.state.user, token)
+        if not user:
+            raise error_type(401, "Войди в рабочее пространство.")
+        if not slots.acquire(blocking=False):
+            raise error_type(429, "Агент занят. Повтори вопрос через несколько секунд.")
+        try:
+            with tracing_context(enabled=False):
+                final = await app.state.graph.ainvoke({"owner": user[0], "query": query.model_dump()})
+            if await run_in_threadpool(server.state.user, token) != user:
+                raise error_type(401, "Сеанс завершён.")
+            await run_in_threadpool(remember, server.state, user[0], query.model_dump(), final["result"])
+            return JSONResponse(final["result"], headers={"Cache-Control": "no-store"})
+        finally:
+            slots.release()
+
+    return app
+
+
+async def query_agent(server, body, token, cookie_name):
+    """Reuse the running workspace's index and session store without a second listener."""
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.agent_app),
+                                 base_url=server.origin, trust_env=False) as client:
+        client.cookies.set(cookie_name, token)
+        response = await client.post("/api/agent/search", headers={"Origin": server.origin}, json=body)
+        return response.status_code, response.json()

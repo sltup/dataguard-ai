@@ -1,8 +1,28 @@
 """Use the workspace's loopback Ollama endpoint for bounded JSON replies."""
 
 import json
+import math
 from contextlib import closing
 from http.client import HTTPConnection
+
+
+def local_embeddings(model, texts):
+    """An optional loopback-only encoder, with a bounded response and no text truncation."""
+    data = json.dumps({"model": model, "input": texts, "truncate": False})
+    with closing(HTTPConnection("127.0.0.1", 11434, timeout=5)) as connection:
+        connection.request("POST", "/api/embed", data, {"Content-Type": "application/json"})
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError("Encoder unavailable.")
+        vectors = json.loads(response.read(4 * 1024 * 1024))["embeddings"]
+    if not isinstance(vectors, list) or not vectors or len(vectors) != len(texts):
+        raise ValueError("Incomplete embedding batch.")
+    for vector in vectors:
+        if (not isinstance(vector, list) or not 1 <= len(vector) <= 8192 or len(vector) != len(vectors[0])
+                or not all(type(x) in (float, int) and math.isfinite(x) and abs(x) <= 1.001 for x in vector)
+                or not any(vector)):
+            raise ValueError("Invalid embedding.")
+    return vectors
 
 
 def unique_keys(pairs):

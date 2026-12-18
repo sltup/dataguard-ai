@@ -124,6 +124,11 @@
 #agent-search-results li { padding: 10px 12px; border: 1px solid var(--edge); border-radius: 10px; overflow-wrap: anywhere; }
 #agent-search-results p { margin: 5px 0 8px; color: var(--muted); font-size: 14px; }
 #agent-search-results button { display: block; margin-top: 6px; }
+#agent-search-results details { margin-top: 8px; }
+#agent-search-results summary { color: var(--accent); cursor: pointer; }
+#agent-search-results details p { padding: 8px 0; border-top: 1px solid var(--edge); white-space: pre-wrap; }
+#agent-sheet { width: 100%; min-width: 0; text-overflow: ellipsis; }
+#agent-search label { min-width: 0; }
 body:has(#workspace-agent:not([hidden])) .incident-toast { left: 16px; right: auto; }
 @media (max-width: 860px) {
   body:has(#workspace-agent:not([hidden])) .incident-toast { inset: 12px 12px auto auto; }

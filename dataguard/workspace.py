@@ -1,6 +1,7 @@
 """DataGuard workspace for user-owned connections and mart reports."""
 
 import argparse
+import asyncio
 import errno
 import hashlib
 import hmac
@@ -23,7 +24,7 @@ from uuid import UUID, uuid4
 from .analysis_jobs import AnalysisJobError, AnalysisJobs
 from .agent_memory import AgentMemory
 from .dbt_lineage import HISTORY_LIMIT, MAX_ARTIFACT_BYTES, build_history, import_artifacts, mart_lineage
-from .excel_source import EXCEL_IMPORT_VERSION, EXCEL_MIME, MAX_UPLOAD_BYTES, import_workbook
+from .excel_source import CSV_MIME, EXCEL_IMPORT_VERSION, EXCEL_MIME, MAX_UPLOAD_BYTES, import_csv, import_workbook
 from .investigations import (
     MAX_LINEAGE_BYTES, InvestigationStore, canonical, demo_incident, evidence_for, investigation_answer, utc_stamp,
 )
@@ -523,7 +524,7 @@ class State:
             db.row_factory = sqlite3.Row
             return [dict(row) for row in db.execute("""
                 SELECT status, resource, sheets, rows, created_at
-                FROM workspace_audit WHERE user_id = ? AND kind = 'xlsx' ORDER BY id DESC LIMIT 20
+                FROM workspace_audit WHERE user_id = ? AND kind IN ('xlsx', 'csv') ORDER BY id DESC LIMIT 20
             """, (owner,))]
 
     def save_dbt_lineage(self, owner, profile, snapshot):
@@ -600,26 +601,27 @@ class State:
             return {**profile, "_sandbox_path": str(self.sandbox_file(owner, profile["_sandbox_key"]))}
         return profile
 
-    def import_excel(self, owner, filename, content, *, demo_scenario=None):
+    def import_excel(self, owner, filename, content, *, demo_scenario=None, project="Личное"):
         key = uuid4().hex
         path = self.sandbox_file(owner, key)
+        kind = "csv" if filename.casefold().endswith(".csv") else "xlsx"
         try:
-            sheets = import_workbook(content, path)
+            sheets = import_csv(content, path, filename[:-4]) if kind == "csv" else import_workbook(content, path)
             profile = {"engine": "duckdb", "auth": "LOCAL", "schema": "main", "database": filename,
-                       "label": filename, "sheets": sheets, "_sandbox_key": key,
+                       "label": filename, "project": project, "sheets": sheets, "_sandbox_key": key,
                        "_excel_sha256": hashlib.sha256(content).hexdigest(),
-                       "_excel_import_version": EXCEL_IMPORT_VERSION}
+                       "_excel_import_version": "csv-v1" if kind == "csv" else EXCEL_IMPORT_VERSION}
             if demo_scenario is not None:
                 profile["_monitor_demo"] = demo_scenario
             with self.transaction() as db:
                 connection_id = db.execute(
                     "INSERT INTO connections (user_id, profile) VALUES (?, ?)", (owner, json.dumps(profile)),
                 ).lastrowid
-                self.audit(db, owner, "xlsx", "imported", filename, len(sheets), sum(sheet["rows"] for sheet in sheets))
+                self.audit(db, owner, kind, "imported", filename, len(sheets), sum(sheet["rows"] for sheet in sheets))
         except Exception:
             path.unlink(missing_ok=True)
             with self.transaction() as db:
-                self.audit(db, owner, "xlsx", "rejected", filename)
+                self.audit(db, owner, kind, "rejected", filename)
             raise
         return self.public_connection(connection_id, profile)
 
@@ -641,7 +643,8 @@ class State:
                     AND (connection_id = ? OR json_extract(request, '$.right.id') = ?)
                 """, (owner, key, key)).fetchone():
                     raise RequestError(409, "Дождись завершения фонового расчёта или отмени его в очереди.")
-                self.audit(db, owner, "xlsx", "removed", profile["label"])
+                self.audit(db, owner, "csv" if profile["label"].lower().endswith(".csv") else "xlsx",
+                           "removed", profile["label"])
             if remove:
                 db.execute("DELETE FROM connections WHERE id = ? AND user_id = ?", (key, owner))
         source = self.source_profile(owner, profile)
@@ -920,19 +923,20 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
         user = state.user(self.token())
         if not user:
             raise RequestError(401, "Войди в рабочее пространство.")
-        if self.headers.get_content_type() != EXCEL_MIME:
-            raise RequestError(415, "Ожидается файл Excel .xlsx.")
+        suffix = {EXCEL_MIME: ".xlsx", CSV_MIME: ".csv"}.get(self.headers.get_content_type())
+        if not suffix:
+            raise RequestError(415, "Ожидается файл .xlsx или .csv.")
         filename = unquote(self.headers.get("X-DataGuard-Filename", ""), errors="strict").strip()
-        if (not 6 <= len(filename) <= 180 or not filename.casefold().endswith(".xlsx")
+        if (not len(suffix) < len(filename) <= 180 or not filename.casefold().endswith(suffix)
                 or any(character in filename for character in "/\\")
                 or any(ord(character) < 32 for character in filename)):
-            raise ValueError("Укажи имя файла Excel с расширением .xlsx.")
+            raise ValueError("Укажи имя файла с подходящим расширением .xlsx или .csv.")
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError as error:
             raise RequestError(400, "Некорректный размер файла.") from error
         if not 1 <= length <= MAX_UPLOAD_BYTES:
-            raise RequestError(413, "Размер файла .xlsx должен быть не больше 8 МБ.")
+            raise RequestError(413, "Размер файла должен быть не больше 8 МБ.")
         timeout = self.connection.gettimeout()
         try:
             self.connection.settimeout(10)
@@ -943,7 +947,10 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             self.connection.settimeout(timeout)
         if len(content) != length:
             raise RequestError(400, "Не удалось получить файл целиком.")
-        return self.json(201, state.import_excel(user[0], filename, content))
+        project = unquote(self.headers.get("X-DataGuard-Project", ""), errors="strict").strip() or "Личное"
+        if len(project) > 128 or any(ord(char) < 32 for char in project):
+            raise ValueError("Укажи название проекта длиной до 128 символов.")
+        return self.json(201, state.import_excel(user[0], filename, content, project=project))
 
     def download_parquet(self, owner, job_id):
         job = self.server.jobs.get(owner, job_id)
@@ -1041,44 +1048,10 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             publish_demo(profile["_sandbox_path"], scenario, faulty=stage == "fault")
             return self.json(200, {"stage": stage})
         if path == "/api/agent/search" and body is not None:
-            question = text_field(body, "question", 700)
-            if "incident_id" in body:
-                incident_id = body["incident_id"]
-                if type(incident_id) is not int or not 1 <= incident_id < 10 ** 18:
-                    raise ValueError("Укажи допустимый номер инцидента.")
-                detail = state.monitor_incident_details(owner, incident_id)
-                response = investigation_answer(question, evidence_for("monitor", detail),
-                                                use_model=body.get("use_model") is True)
-                timeline = {str(event["id"]): event for event in detail["timeline"]}
-                sources = []
-                for item in response["evidence"]:
-                    event = timeline[item["id"]]
-                    sources.append({
-                        "kind": "monitor_event", "ref": event["id"], "incident_id": detail["id"],
-                        "project": f'Инцидент №{detail["id"]}',
-                        "title": "Обнаружение" if event["status"] == "opened" else "Проверка восстановления",
-                        "observed_at": event["observed_at"], "summary": item["text"],
-                    })
-                return self.json(200, {
-                    "status": "ready", "mode": response["mode"], "decision": response["decision"],
-                    "answer": sources[0]["summary"] if sources else None, "evidence": sources,
-                })
-            if self.server.agent_memory is None:
-                raise RequestError(503, "Для памяти агента установи зависимости из deploy/requirements.txt.")
-            project = text_field(body, "project", 256) if body.get("project") not in (None, "") else None
-            result = self.server.agent_memory.search(owner, question, project)
-            if body.get("use_model") is True and result["evidence"]:
-                facts = {str(i): item for i, item in enumerate(result["evidence"])}
-                chosen = investigation_answer(question, [
-                    {"id": key, "text": item["title"] + " · " + item["summary"], "action": "inspect_run"}
-                    for key, item in facts.items()
-                ])
-                if chosen["mode"] == "ollama":
-                    result["mode"] = "ollama"
-                    result["decision"] = chosen["decision"]
-                    result["evidence"] = [facts[item["id"]] for item in chosen["evidence"]]
-                    result["answer"] = result["evidence"][0]["summary"] if result["evidence"] else None
-            return self.json(200, result)
+            from .agent_api import query_agent
+
+            status, data = asyncio.run(query_agent(self.server, body, token, SESSION_COOKIE))
+            return self.json(status, data)
         if path.startswith("/api/investigations/"):
             return self.investigation_route(owner, path, body)
         if path == "/api/connections" and body is None:
@@ -1370,7 +1343,10 @@ def create_server(port, state_path, *, public_origin=None, signup_code=None):
         lineage_key = os.environ.get("DATAGUARD_LINEAGE_TOKEN")
         server.lineage_token = f"Bearer {lineage_key}".encode() if lineage_key else None
         server.server_activate()
+        from .agent_api import create_agent_app
+
         server.state = State(path)
+        server.agent_app = create_agent_app(server, RequestError, SESSION_COOKIE)
         server.monitor_worker = MonitorWorker(server.state, server.monitor_stop)
         server.jobs = AnalysisJobs(server.state, lambda *args, **kwargs: analyze_job(*args, state=server.state, **kwargs),
                                    workers=2)

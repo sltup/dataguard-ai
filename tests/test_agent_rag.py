@@ -1,0 +1,351 @@
+import json
+import os
+import threading
+import time
+import unittest
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from urllib.parse import quote
+
+import httpx
+from openpyxl import Workbook
+
+from dataguard.excel_source import EXCEL_MIME
+from dataguard.monitor_demo import demo_workbook
+from dataguard.workspace import create_server
+
+
+def workbook(rows, title="Платежи"):
+    book = Workbook()
+    book.active.title = title
+    for row in rows:
+        book.active.append(row)
+    content = BytesIO()
+    book.save(content)
+    return content.getvalue()
+
+
+class AgentRagTest(unittest.TestCase):
+    def setUp(self):
+        folder = self.enterContext(TemporaryDirectory())
+        self.server = self.enterContext(create_server(0, Path(folder) / "workspace.sqlite3"))
+        thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02})
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(self.server.shutdown)
+        self.client = self.account("analyst")
+
+    def account(self, username):
+        client = self.enterContext(httpx.Client(base_url=self.server.origin, trust_env=False,
+                                                headers={"Origin": self.server.origin}))
+        response = client.post("/api/signup", json={"username": username, "password": "synthetic-analyst-pass"})
+        self.assertEqual(response.status_code, 201)
+        return client
+
+    def upload(self, content, project="Казначейство", label="Отчёт.xlsx"):
+        headers = {"Content-Type": EXCEL_MIME, "X-DataGuard-Filename": quote(label)}
+        if project:
+            headers["X-DataGuard-Project"] = quote(project)
+        response = self.client.post("/api/excel", content=content, headers=headers)
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()
+
+    def ask(self, **body):
+        response = self.client.post("/api/agent/search", json=body)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def test_live_sheet_totals_are_exact_by_currency_and_follow_republication(self):
+        fixture = self.client.post("/api/monitor-demo", json={"scenario": "cashflow"}).json()
+        scope = {"connection_id": fixture["id"], "table": fixture["table"]}
+        question = {"question": "Сумма по «Выплаты»", **scope}
+        result = self.ask(**question)
+        self.assertEqual(result["decision"], "select", result)
+        fact, = result["evidence"]
+        self.assertEqual((fact["kind"], fact["table"], fact["ref"]), ("sheet", fixture["table"], fixture["id"]))
+        self.assertEqual(fact["totals"], {"RUB": "120000", "USD": "18500"})
+        self.assertIn("120000 RUB", result["answer"])
+        self.assertNotIn("_sandbox", json.dumps(result))
+        watch = {"id": fixture["id"], "table": fixture["table"], "monitor": True, "interval_seconds": 55}
+        self.assertEqual(self.client.post("/api/profile", json=watch).status_code, 200)
+        self.assertEqual(self.client.post("/api/monitor-demo/stage",
+                                         json={"id": fixture["id"], "stage": "fault"}).status_code, 200)
+        changed = self.ask(**question)["evidence"][0]
+        self.assertEqual(changed["totals"], {"RUB": "0", "USD": "18500"})
+
+    def test_sheet_is_scoped_to_account_project_and_existing_import(self):
+        book = self.upload(demo_workbook("journal"))
+        self.assertEqual(book["project"], "Казначейство")
+        query = {"question": "Сколько строк?", "project": "казначейство", "connection_id": book["id"],
+                 "table": "Журнал проводок"}
+        self.assertEqual(self.ask(**query)["evidence"][0]["rows"], 2)
+        path = "/api/agent/search"
+        other = self.account("outsider")
+        self.assertEqual(other.post(path, json=query).status_code, 404)
+        for changes in ({"project": "чужой"}, {"table": "unknown"}, {"table": '" UNION SELECT 1 --'}):
+            self.assertEqual(self.client.post(path, json={**query, **changes}).status_code, 404)
+        for changes in ({"owner": 1}, {"sql": "SELECT 1"}, {"connection_id": True}, {"incident_id": 1},
+                        {"table": ""}, {"question": "  "}, {"use_model": "true"}):
+            self.assertEqual(self.client.post(path, json={**query, **changes}).status_code, 400)
+        self.assertEqual(self.client.post("/api/connections/delete", json={"id": book["id"]}).status_code, 200)
+        self.assertEqual(self.client.post(path, json=query).status_code, 404)
+
+    def test_unsupported_questions_do_not_silently_drop_conditions_or_blend_currencies(self):
+        book = self.upload(workbook([["Сумма", "Валюта"], [10, "EUR"], [5, None]]))
+        scope = {"connection_id": book["id"], "table": "Платежи"}
+        for question in ("Сумма по «Сумма»", "Сумма по «Сумма» за вчера", "Сколько строк в ноябре?",
+                         "Удали все строки", "Сумма по «Номер счёта»", "Почему упал ETL?"):
+            result = self.ask(question=question, **scope)
+            self.assertEqual((result["decision"], result["evidence"]), ("unknown", []), result)
+
+    def test_project_index_finds_sheet_metadata_without_row_values(self):
+        self.upload(workbook([["Сумма", "ФИО"], [10.25, "PRIVATE-SENTINEL"]], title="Сверхприбыль"))
+        self.upload(workbook([["Сумма"], [700]], title="Сверхприбыль"), project="Вклады", label="Чужой.xlsx")
+        deadline = time.monotonic() + 5
+        while True:
+            result = self.ask(question="Сверхприбыль", project="Казначейство")
+            if result["status"] != "indexing" or time.monotonic() > deadline:
+                break
+            time.sleep(0.05)
+        sheets = [item for item in result["evidence"] if item["kind"] == "sheet"]
+        self.assertEqual([item["table"] for item in sheets], ["Сверхприбыль"])
+        self.assertNotIn("PRIVATE-SENTINEL", json.dumps(result))
+        self.assertNotIn("Чужой", json.dumps(result, ensure_ascii=False))
+        self.assertEqual(self.ask(question="Сверхприбыль", project="нет")["decision"], "unknown")
+
+    def test_literal_search_returns_complete_owned_rows_without_model_disclosure(self):
+        private = "PRIVATE-CELL-001"
+        book = self.upload(workbook([['Номер "операции"', "Контакт", "Сумма"],
+                                     ["A-01", private, 0.1], ["A-01", "Другой", 0.2]]), project=None)
+        scope = {"connection_id": book["id"], "table": "Платежи"}
+        with patch("dataguard.investigations.ask_local_model") as model:
+            result = self.ask(question="Найди «A-01»", use_model=True, **scope)
+            model.assert_not_called()
+        fact, = result["evidence"]
+        self.assertEqual((fact["project"], fact["rows"]), ("Личное", 2))
+        self.assertEqual(fact["records"][0], {'Номер "операции"': "A-01", "Контакт": private, "Сумма": "0.1"})
+        self.assertNotIn(private, result["answer"])
+        self.assertEqual(self.account("other-analyst").post("/api/agent/search",
+                         json={"question": "Найди «A-01»", **scope}).status_code, 404)
+        for literal in ("%", "A-0", "x' OR 1=1 --"):
+            result = self.ask(question=f"Найди «{literal}»", **scope)
+            self.assertEqual(result["evidence"][0]["rows"], 0)
+        self.assertEqual(self.ask(question="Сумма по «Сумма»", **scope)["evidence"][0]["totals"], {"RUB": "0.3"})
+
+    def test_api_is_an_authenticated_fastapi_graph_and_rejects_spoofed_identity(self):
+        import asyncio
+        from fastapi import FastAPI
+
+        app = self.server.agent_app
+        self.assertIsInstance(app, FastAPI)
+        self.assertIn("/api/agent/search", app.openapi()["paths"])
+        self.assertTrue({"projects", "incident", "sheet", "compose", "verify"} <= set(app.state.graph.get_graph().nodes))
+
+        async def direct():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                         base_url=self.server.origin) as client:
+                body = {"question": "Что произошло?"}
+                path = "/api/agent/search"
+                self.assertEqual((await client.post(path, json=body)).status_code, 403)
+                client.headers["origin"] = self.server.origin
+                self.assertEqual((await client.post(path, json=body)).status_code, 401)
+                client.cookies.update(self.client.cookies)
+                self.assertEqual((await client.post(path, json={**body, "owner": 2})).status_code, 400)
+                self.assertEqual((await client.post(path, json=body)).status_code, 200)
+
+        asyncio.run(direct())
+
+    def test_revision_changed_during_generation_discards_old_sources(self):
+        book = self.upload(demo_workbook("cashflow"))
+        query = {"question": "Движение денег", "project": "Казначейство"}
+        deadline = time.monotonic() + 5
+        while self.ask(**query)["status"] == "indexing" and time.monotonic() < deadline:
+            time.sleep(0.05)
+
+        def delete_while_answering(model, question, evidence):
+            self.server.state.connection(1, book["id"], remove=True)
+            return {"decision": "select", "evidence_ids": [evidence[0]["id"]]}
+
+        with patch.dict(os.environ, {"DATAGUARD_OLLAMA_MODEL": "test"}), \
+                patch("dataguard.investigations.ask_local_model", side_effect=delete_while_answering) as model:
+            result = self.ask(**query, use_model=True)
+        model.assert_called_once()
+        self.assertEqual((result["status"], result["answer"], result["evidence"]), ("indexing", None, []))
+
+    def test_one_matching_sheet_can_be_selected_by_project_but_two_require_clarification(self):
+        first = self.upload(demo_workbook("cashflow"))
+        self.upload(demo_workbook("journal"), label="Проводки.xlsx")
+        self.upload(demo_workbook("cashflow"), project="Вклады", label="Другой.xlsx")
+        query = {"question": "Сумма по “Выплаты”", "project": "Казначейство"}
+        result = self.ask(**query)
+        self.assertEqual(result["retrieval"], "duckdb")
+        self.assertEqual(result["evidence"][0]["ref"], first["id"])
+        self.assertNotIn("Другой", json.dumps(result, ensure_ascii=False))
+        self.upload(demo_workbook("cashflow"), label="Второй.xlsx")
+        ambiguous = self.ask(**query)
+        self.assertEqual((ambiguous["decision"], ambiguous["evidence"]), ("unknown", []))
+        self.assertIn("лист", ambiguous["hint"])
+
+    def test_explicit_day_filter_does_not_aggregate_the_rest_of_the_month(self):
+        from datetime import date
+
+        book = self.upload(workbook([["Дата операции", "Сумма"], [date(2026, 11, 29), 12],
+                                     [date(2026, 11, 30), 45], [date(2026, 11, 30), 50]]))
+        scope = {"connection_id": book["id"], "table": "Платежи"}
+        result = self.ask(question="Сумма по «Сумма» за 2026-11-30", **scope)
+        self.assertEqual(result["evidence"][0]["totals"], {"RUB": "95"})
+        self.assertIn("2026-11-30", result["answer"])
+        self.assertEqual(self.ask(question="Сколько строк за 2026-11-29?", **scope)["evidence"][0]["rows"], 1)
+        for day in ("2026-11-31", "2026-11", "сегодня"):
+            self.assertEqual(self.ask(question=f"Сумма по «Сумма» за {day}", **scope)["decision"], "unknown")
+
+    def test_csv_import_keeps_identifiers_decimals_and_history_in_owner_project(self):
+        headers = {"Content-Type": "text/csv", "X-DataGuard-Filename": quote("Банк.csv"),
+                   "X-DataGuard-Project": quote("Платежи")}
+        content = "client_id;Сумма;Дата;ФИО\n001;1,20;2026-11-30;Личный клиент\n002;0,2;2026-11-30;Другой\n"
+        result = self.client.post("/api/excel", headers=headers, content=content.encode("utf-8-sig"))
+        self.assertEqual(result.status_code, 201, result.text)
+        book = result.json()
+        scope = {"connection_id": book["id"], "table": "Банк", "project": "Платежи"}
+        self.assertEqual(self.client.get("/api/import-log").json()[0]["rows"], 2)
+        self.assertEqual(self.ask(question="Найди «001»", **scope)["evidence"][0]["records"][0]["ФИО"], "Личный клиент")
+        self.upload(demo_workbook("cashflow"), project="Платежи")
+        self.upload(demo_workbook("cashflow"), project="Вклады")
+        query = {"question": "Сумма по «Сумма» на том же листе", "project": "Платежи"}
+        self.assertEqual(self.ask(**query)["evidence"][0]["totals"], {"RUB": "1.4"})
+        self.assertEqual(self.ask(**{**query, "project": "Вклады"})["decision"], "unknown")
+        history = self.ask(question="Что я спрашивал?", project="Платежи")
+        self.assertIn("Сумма", history["answer"])
+        self.assertNotIn("Личный клиент", json.dumps(history, ensure_ascii=False))
+        self.assertNotIn("001»", json.dumps(history, ensure_ascii=False))
+        self.assertIn("Банк", self.ask(question="Что я считал?", project="Платежи")["answer"])
+        projects = self.ask(question="Какие проекты я вёл?")
+        self.assertEqual({row["project"] for row in projects["evidence"]}, {"Платежи", "Вклады"})
+        outsider = self.account("no-history")
+        for question in ("Что я спрашивал?", "Какие проекты я вёл?", "Что я считал?"):
+            self.assertEqual(outsider.post("/api/agent/search", json={"question": question}).json()["evidence"], [])
+        self.client.post("/api/connections/delete", json={"id": book["id"]}).raise_for_status()
+        self.assertEqual(self.ask(**query)["decision"], "unknown")
+
+    def test_csv_rejects_bad_rows_and_preserves_quoted_delimiters(self):
+        headers = {"Content-Type": "text/csv", "X-DataGuard-Filename": "report.csv"}
+        for bad in (b"\xff", b"no,data\n", b"a,b\n1,2,3\n", b'a,b\n"unclosed,1\n', b"a,b\n1,\0\n"):
+            self.assertEqual(self.client.post("/api/excel", headers=headers, content=bad).status_code, 400)
+        self.assertEqual(self.client.get("/api/connections").json(), [])
+        receipt = self.client.post("/api/excel", headers=headers, content=b'id,description\n0001,"a,b"\n').json()
+        item = self.ask(question="Найди «0001»", table="report", connection_id=receipt["id"])["evidence"][0]
+        self.assertEqual(item["records"], [{"id": "0001", "description": "a,b"}])
+
+    def test_external_provider_is_opt_in_for_project_metadata_and_never_sees_tables_or_history(self):
+        self.upload(workbook([["Клиент", "Сумма"], ["PRIVATE-CELL-001", 12]]))
+        query = {"question": "Платежи", "project": "Казначейство"}
+        deadline = time.monotonic() + 5
+        while self.ask(**query)["status"] == "indexing" and time.monotonic() < deadline:
+            time.sleep(0.05)
+        with patch("dataguard.agent_graph.external_selection") as remote:
+            remote.return_value = {"decision": "select", "evidence_ids": ["0"]}
+            self.ask(**query)
+            self.ask(question="Найди «PRIVATE-CELL-001»", provider="external")
+            self.ask(question="Что я спрашивал?", provider="external")
+            remote.assert_not_called()
+            result = self.ask(**query, provider="external")
+            self.assertEqual((result["mode"], result["decision"]), ("external", "select"))
+            remote.assert_called_once()
+            self.assertNotIn("PRIVATE-CELL-001", str(remote.call_args))
+            for reply in ({"decision": "select", "evidence_ids": ["9999"]},
+                          {"decision": "unknown", "evidence_ids": []}, None):
+                remote.return_value = reply
+                self.assertEqual(self.ask(**query, provider="external")["decision"], "unknown")
+        self.assertEqual(self.client.post("/api/agent/search", json={**query, "api_url": "https://example.org"}).status_code, 400)
+
+    def test_removed_sheet_is_revalidated_before_returning_records(self):
+        from dataguard.agent_tables import read_sheet
+
+        book = self.upload(demo_workbook("journal"))
+
+        def remove_after_read(profile, table, plan):
+            fact = read_sheet(profile, table, plan)
+            self.server.state.connection(1, book["id"], remove=True)
+            return fact
+
+        with patch("dataguard.agent_graph.read_sheet", side_effect=remove_after_read):
+            response = self.client.post("/api/agent/search", json={
+                "connection_id": book["id"], "table": "Журнал проводок", "question": "Найди «EXP-742»",
+            })
+        self.assertEqual(response.status_code, 404)
+        self.assertNotIn("EXP-742", response.text)
+
+    def test_history_can_locate_prior_calculation_but_not_invent_a_project_from_an_empty_search(self):
+        self.upload(demo_workbook("cashflow"))
+        self.ask(question="Сумма по «Выплаты»", project="Казначейство")
+        self.ask(question="Сколько строк?", project="Не существует")
+        self.assertEqual([fact["project"] for fact in self.ask(question="Мои проекты")["evidence"]], ["Казначейство"])
+        recall = self.ask(question="Где я считал «Выплаты»?")
+        self.assertEqual(recall["retrieval"], "history")
+        self.assertEqual(recall["evidence"][0]["kind"], "sheet")
+        self.assertEqual(recall["evidence"][0]["table"], "Движение денег")
+        self.assertEqual(self.ask(question="Где я считал «Другое»?")["decision"], "unknown")
+
+    def test_private_question_is_redacted_before_persistence(self):
+        book = self.upload(demo_workbook("journal"))
+        self.ask(question="пароль = synthetic-secret-marker", connection_id=book["id"], table="Журнал проводок")
+        self.assertEqual(self.ask(question="Что я спрашивал?")["answer"], "[скрыто]")
+
+
+class ProviderTest(unittest.TestCase):
+    def test_server_controlled_chat_endpoint_rejects_redirects_invalid_json_and_duplicate_fields(self):
+        from dataguard.agent_provider import external_selection
+
+        settings = {"DATAGUARD_AGENT_API_URL": "https://provider.invalid/v1/chat/completions",
+                    "DATAGUARD_AGENT_API_MODEL": "test", "DATAGUARD_AGENT_API_KEY": "synthetic"}
+        self.enterContext(patch.dict(os.environ, settings))
+        stub = self.enterContext(patch("dataguard.agent_provider.httpx.stream"))
+        response = stub.return_value.__enter__.return_value
+        response.status_code = 200
+        facts = [{"id": "0", "text": "Отчёт завершён"}]
+        for raw, expected in [('{"decision":"unknown","evidence_ids":[]}', {"decision": "unknown", "evidence_ids": []}),
+                              ('{"decision":"select","decision":"unknown"}', None), ("bad", None)]:
+            response.iter_bytes.return_value = [json.dumps({"choices": [{"message": {"content": raw}}]}).encode()]
+            self.assertEqual(external_selection("Статус", facts), expected)
+        self.assertIs(stub.call_args.kwargs["follow_redirects"], False)
+        response.status_code = 307
+        self.assertIsNone(external_selection("Статус", facts))
+        stub.reset_mock()
+        with patch.dict(os.environ, {"DATAGUARD_AGENT_API_URL": "http://provider.invalid/api"}):
+            self.assertIsNone(external_selection("Статус", facts))
+        stub.assert_not_called()
+
+
+class SemanticRetrievalTest(unittest.TestCase):
+    def test_semantic_match_is_scoped_and_offline_fallback_stays_available(self):
+        requests = []
+
+        def embed(model, texts):
+            requests.extend(texts)
+            return [[1.0, 0.0] if "Платежи" in text or text == "remittance" else [0.0, 1.0] for text in texts]
+
+        self.enterContext(patch.dict(os.environ, {"DATAGUARD_OLLAMA_EMBED_MODEL": "test-local"}))
+        helper = self.enterContext(patch("dataguard.agent_memory.local_embeddings", side_effect=embed))
+        folder = self.enterContext(TemporaryDirectory())
+        server = self.enterContext(create_server(0, Path(folder) / "workspace.sqlite3"))
+        for owner, project, name in [(1, "a", "Мои"), (1, "b", "Иной"), (2, "a", "Чужой")]:
+            if not server.state.connections(owner):
+                server.state.authenticate({"username": f"account-{owner}", "password": "synthetic-test-owner"}, True)
+            data = workbook([["Сумма", "Клиент"], [100, "PRIVATE-CELL-001"]])
+            server.state.import_excel(owner, name + ".xlsx", data, project=project)
+        deadline = time.monotonic() + 6
+        while True:
+            result = server.agent_memory.search(1, "remittance", "a")
+            if result.get("retrieval") == "hybrid" or time.monotonic() >= deadline:
+                break
+            time.sleep(0.05)
+        self.assertEqual(result["retrieval"], "hybrid")
+        self.assertEqual([fact["title"] for fact in result["evidence"] if fact["kind"] == "sheet"],
+                         ["Мои.xlsx · Платежи"])
+        self.assertNotIn("PRIVATE-CELL-001", str(requests))
+        helper.side_effect = TimeoutError
+        offline = server.agent_memory.search(1, "Платежи", "a")
+        self.assertEqual(offline["retrieval"], "lexical")
+        self.assertEqual(offline["evidence"][0]["table"], "Платежи")

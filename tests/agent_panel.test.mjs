@@ -34,14 +34,48 @@ function workspace() {
   const question = new Element();
   const project = new Element();
   const model = new Element();
-  form.elements = { question, project, use_model: model };
+  const sheet = el("agent-sheet");
+  form.elements = { question, project, use_model: model, sheet };
   form.reset = () => {
     question.value = project.value = "";
+    sheet.value = "";
     model.checked = false;
   };
   const submit = () => form.dispatchEvent(new Event("submit", { cancelable: true }));
   return { view, el, panel, question, project, submit };
 }
+
+test("a sheet question sends its exact source, links back and clears private context on logout", async () => {
+  const { view, el, question, project, submit } = workspace();
+  const opened = [];
+  const requests = [];
+  const fact = { kind: "sheet", ref: 42, table: "ДДС", project: "Банк", title: "Книга · ДДС", summary: "2 строки" };
+  const agent = setupAgentPanel({
+    view, openSource: (item) => opened.push(item),
+    search: async (data) => {
+      requests.push(data);
+      return { answer: fact.summary, evidence: [fact] };
+    },
+  });
+  agent.setAccount("owner");
+  agent.setSources([{ id: 42, engine: "duckdb", project: "Банк", label: "Книга", sheets: [{ table: "ДДС" }] },
+    { id: 87, engine: "postgres", label: "Не читать" }]);
+  const sheet = el("agent-sheet");
+  assert.equal(sheet.children.length, 2);
+  sheet.value = sheet.children[1].value;
+  sheet.dispatchEvent(new Event("change"));
+  assert.equal(project.value, "Банк");
+  question.value = "Сколько строк?";
+  submit();
+  await setImmediate();
+  assert.deepEqual(requests[0], { question: "Сколько строк?", project: "Банк", connection_id: 42, table: "ДДС", use_model: false });
+  el("agent-search-results").children[0].children.at(-1).click();
+  assert.deepEqual(opened, [fact]);
+  agent.setAccount(null);
+  assert.equal(sheet.children.length, 1);
+  assert.equal(project.value, "");
+  assert.equal(el("agent-search-status").textContent, "");
+});
 
 test("the launcher opens the panel, and Escape preserves the draft and restores focus", () => {
   const { view, el, panel, question } = workspace();
@@ -66,6 +100,34 @@ test("the launcher opens the panel, and Escape preserves the draft and restores 
   assert.equal(view.activeElement, launcher);
   launcher.click();
   assert.equal(question.value, "Почему опоздали вклады?");
+});
+
+test("full matches are collapsed text and the external API is a per-question choice", async () => {
+  const { view, el, question, submit } = workspace();
+  const requests = [];
+  const agent = setupAgentPanel({
+    view, search: async (data) => {
+      requests.push(data);
+      return { answer: "1 строка", evidence: [{ project: "Мой", title: "Импорт", summary: "1 строка",
+        kind: "sheet", ref: 1, table: "Операции", records: [{ "Назначение": "<b>сырой текст</b>" }] }] };
+    },
+  });
+  agent.setAccount("owner");
+  el("agent-external").checked = true;
+  el("agent-external").dispatchEvent(new Event("change"));
+  question.value = "Покажи запуски";
+  submit();
+  await setImmediate();
+  assert.equal(requests[0].provider, "external");
+  assert.equal(el("agent-external").checked, false);
+  const card = el("agent-search-results").children[0];
+  const details = card.children[1];
+  assert.equal(Boolean(details.open), false);
+  assert.match(details.children[0].textContent, /строк/);
+  assert.match(details.children[1].textContent, /<b>сырой текст<\/b>/);
+  submit();
+  await setImmediate();
+  assert.equal(requests[1].provider, undefined);
 });
 
 test("an answer stays on reopen and is cleared when the signed-in user changes", async () => {

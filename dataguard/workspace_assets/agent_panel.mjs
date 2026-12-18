@@ -8,12 +8,25 @@ export function setupAgentPanel({ search, openSource, view = document }) {
   const status = el("agent-search-status");
   const results = el("agent-search-results");
   const contextLine = el("agent-context");
+  const sheet = el("agent-sheet");
+  const external = el("agent-external");
+  function resetExternal() {
+    external.checked = false;
+    el("agent-disclosure").hidden = true;
+  }
+  external.addEventListener("change", () => {
+    if (external.checked) form.elements.use_model.checked = false;
+    el("agent-disclosure").hidden = !external.checked;
+  });
+  form.elements.use_model.addEventListener("change", resetExternal);
+  const sources = new Map();
   let account = null;
   let incident = null;
   let opener = launcher;
   let pending = null;
 
   function close(restoreFocus = false) {
+    resetExternal();
     if (panel.hidden) return;
     panel.hidden = true;
     launcher.setAttribute("aria-expanded", "false");
@@ -48,29 +61,84 @@ export function setupAgentPanel({ search, openSource, view = document }) {
     }
   });
 
-  function setContext(next) {
+  function clearAnswer() {
+    resetExternal();
     pending?.abort();
     pending = null;
-    incident = next;
     submit.disabled = false;
-    form.reset();
     results.replaceChildren();
     results.hidden = true;
     status.textContent = "";
+  }
+
+  function sheetState() {
+    const source = sources.get(sheet.value);
+    el("agent-sheet-field").hidden = Boolean(incident) || !sources.size;
+    el("agent-model").hidden = Boolean(source);
+    el("agent-examples").hidden = !source;
+    form.elements.project.readOnly = Boolean(source);
+    if (source) form.elements.project.value = source.project;
+    el("agent-external-field").hidden = Boolean(source || incident);
+    el("agent-history-help").hidden = Boolean(source || incident);
+    el("agent-question-label").textContent = source ? "Вопрос по таблице"
+      : incident ? "Вопрос об инциденте" : "Вопрос по проектам и ETL";
+    form.elements.question.placeholder = source ? "Сколько строк?"
+      : incident ? "Что подтвердило восстановление?" : "Где упала загрузка ипотечного портфеля?";
+  }
+
+  function option(value, text) {
+    const item = view.createElement("option");
+    item.value = value;
+    item.textContent = text;
+    return item;
+  }
+
+  function setSources(profiles) {
+    const previous = sheet.value;
+    sources.clear();
+    const projects = new Set();
+    const options = [option("", "Проекты и ETL")];
+    for (const profile of profiles) {
+      const project = profile.project || (profile.engine === "duckdb" ? "Личное" : profile.label);
+      projects.add(project);
+      if (profile.engine !== "duckdb") continue;
+      for (const { table } of profile.sheets) {
+        const key = JSON.stringify([profile.id, table]);
+        sources.set(key, { connection_id: profile.id, table, project });
+        options.push(option(key, project + " · " + profile.label + " · " + table + " (#" + profile.id + ")"));
+      }
+    }
+    el("agent-projects").replaceChildren(...Array.from(projects, (name) => option(name, name)));
+    sheet.replaceChildren(...options);
+    sheet.value = sources.has(previous) ? previous : "";
+    if (previous && !sheet.value) clearAnswer();
+    sheetState();
+  }
+
+  sheet.addEventListener("change", () => {
+    clearAnswer();
+    if (!sheet.value) form.elements.project.value = "";
+    sheetState();
+  });
+  form.elements.project.addEventListener("input", clearAnswer);
+
+  function setContext(next) {
+    clearAnswer();
+    incident = next;
+    form.reset();
+    sheet.value = "";
+    sheetState();
     contextLine.hidden = !incident;
     el("agent-project").hidden = Boolean(incident);
     el("agent-context-label").textContent = incident ? `Инцидент №${incident.id} · ${incident.table_name}` : "";
-    el("agent-question-label").textContent = incident ? "Вопрос об инциденте" : "Вопрос по проектам и ETL";
-    form.elements.question.placeholder = incident ? "Что подтвердило восстановление?"
-      : "Где упала загрузка ипотечного портфеля?";
     if (incident) form.elements.question.value = "Что произошло?";
   }
 
   function showAnswer(response) {
     status.textContent = response.status === "indexing"
       ? "Обновляю индекс проектов. Повтори поиск через несколько секунд."
-      : response.decision === "unknown" ? "Не знаю. Недостаточно фактов для ответа."
-      : response.evidence.length ? (response.mode === "ollama" ? "Ollama · " : "") + response.answer
+      : response.decision === "unknown" ? "Не знаю. " + (response.hint || "Недостаточно фактов для ответа.")
+      : response.evidence.length ? (response.mode === "ollama" ? "Ollama · " : response.mode === "external" ? "Внешний API · " : "") + response.answer
         : "По этому вопросу в твоих проектах пока нет подходящих материалов.";
     for (const fact of response.evidence) {
       const item = view.createElement("li");
@@ -84,7 +152,19 @@ export function setupAgentPanel({ search, openSource, view = document }) {
         body.textContent = fact.summary;
         item.append(body);
       }
-      if (["job", "run", "passport", "reconciliation", "monitor_event"].includes(fact.kind)) {
+      if (fact.records?.length) {
+        const details = view.createElement("details");
+        const heading = view.createElement("summary");
+        heading.textContent = "Показать полные строки · " + fact.records.length;
+        details.append(heading);
+        for (const record of fact.records) {
+          const text = view.createElement("p");
+          text.textContent = Object.entries(record).map(([field, value]) => field + " — " + (value ?? "NULL")).join("\n");
+          details.append(text);
+        }
+        item.append(details);
+      }
+      if (["job", "run", "passport", "reconciliation", "monitor_event", "sheet"].includes(fact.kind)) {
         const button = view.createElement("button");
         button.type = "button";
         button.className = "secondary";
@@ -103,15 +183,20 @@ export function setupAgentPanel({ search, openSource, view = document }) {
     const request = new AbortController();
     pending = request;
     submit.disabled = true;
-    status.textContent = incident ? "Сверяюсь с историей инцидента…" : "Ищу в контексте твоих проектов…";
+    const source = sources.get(sheet.value);
+    status.textContent = source ? "Проверяю данные листа…"
+      : incident ? "Сверяюсь с историей инцидента…" : "Ищу в контексте твоих проектов…";
     results.replaceChildren();
     results.hidden = true;
     const { question, project, use_model } = form.elements;
+    const sendExternal = !source && !incident && external.checked;
+    resetExternal();
     try {
       const response = await search({
         question: question.value,
-        ...(incident ? { incident_id: incident.id } : { project: project.value }),
-        use_model: use_model.checked,
+        ...(incident ? { incident_id: incident.id } : source || { project: project.value }),
+        use_model: !source && !sendExternal && use_model.checked,
+        ...(sendExternal ? { provider: "external" } : {}),
       }, request.signal);
       if (pending === request) showAnswer(response);
     } catch (error) {
@@ -126,6 +211,7 @@ export function setupAgentPanel({ search, openSource, view = document }) {
 
   return {
     close,
+    setSources,
     openIncident(next, trigger) {
       if (!account) return;
       if (incident?.id !== next.id) setContext(next);
@@ -136,6 +222,7 @@ export function setupAgentPanel({ search, openSource, view = document }) {
       if (account !== next) {
         close();
         setContext(null);
+        setSources([]);
       }
       account = next;
       launcher.hidden = !account;

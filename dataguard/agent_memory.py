@@ -3,9 +3,13 @@
 import hashlib
 import json
 import logging
+import os
 import re
+from http.client import HTTPException
 from threading import Event, Lock, Thread
 from uuid import NAMESPACE_URL, uuid5
+
+from .local_model import local_embeddings
 
 
 COLLECTION = "agent_context_v1"
@@ -38,6 +42,10 @@ def setup_revision_tracking(db):
             INSERT INTO agent_revisions (owner) VALUES (NEW.id);
         END;
     """)
+    # Migrate the existing on-disk collection in place. Old points are pruned on refresh.
+    if "schema_version" not in {row[1] for row in db.execute("PRAGMA table_info(agent_revisions)")}:
+        db.execute("ALTER TABLE agent_revisions ADD COLUMN schema_version INTEGER NOT NULL DEFAULT 2")
+        db.execute("UPDATE agent_revisions SET revision=revision+1")
     for table, field in (
         ("connections", "user_id"), ("analysis_jobs", "user_id"),
         ("lineage_events", "owner"), ("investigation_reports", "owner"), ("dbt_lineage", "connection_id"),
@@ -57,14 +65,25 @@ def document(project, kind, key, title, summary):
     return dict(project=(project or "Общий")[:256], kind=kind, ref=str(key), title=title[:350], summary=summary[:1800])
 
 
+def project_name(profile):
+    return profile.get("project") or ("Личное" if profile["engine"] == "duckdb" else profile["label"])
+
+
 def documents(db, owner):
     connection_projects = {}
     for key, raw in db.execute("SELECT id, profile FROM connections WHERE user_id = ?", (owner,)):
         profile = json.loads(raw)
-        project = profile.get("project") or profile["label"]
+        project = project_name(profile)
         connection_projects[key] = project
         yield document(project, "connection", key, profile["label"],
                        f'Витрины в источнике {profile["engine"]}. База {profile.get("database", "")}. Схема {profile.get("schema", "")}.')
+        for sheet in profile.get("sheets", []):
+            headers = ", ".join(sheet.get("headers", []))
+            summary = f'Лист Excel. Строк при импорте {sheet["rows"]}, столбцов {sheet["columns"]}.'
+            if headers:
+                summary += f" Поля — {headers}."
+            yield {**document(project, "sheet", key, f'{profile["label"]} · {sheet["table"]}', summary),
+                   "ref": key, "table": sheet["table"]}
 
     for key, raw in db.execute("""
         SELECT l.connection_id, l.graph FROM dbt_lineage l
@@ -127,6 +146,16 @@ def documents(db, owner):
                        summary)
 
 
+def ranked_union(*rankings):
+    """Reciprocal rank fusion. Compare ranks instead of unrelated cosine scores."""
+    scores, matches = {}, {}
+    for ranking in rankings:
+        for rank, point in enumerate(ranking, start=1):
+            scores[point.id] = scores.get(point.id, 0) + 1 / (60 + rank)
+            matches[point.id] = point
+    return [matches[key] for key in sorted(scores, key=scores.get, reverse=True)[:8]]
+
+
 class AgentMemory:
     def __init__(self, state):
         from qdrant_client import QdrantClient, models
@@ -134,6 +163,9 @@ class AgentMemory:
         self.state, self.models = state, models
         self.stop = Event()
         self.lock = Lock()
+        self.encoder = os.environ.get("DATAGUARD_OLLAMA_EMBED_MODEL", "").strip()
+        self.semantic = QdrantClient(":memory:") if self.encoder else None
+        self.encoded = {}
         path = state.path.with_suffix(state.path.suffix + ".vectors")
         path.mkdir(mode=0o700, exist_ok=True)
         self.client = QdrantClient(path=str(path), force_disable_check_same_thread=True)
@@ -149,6 +181,9 @@ class AgentMemory:
                     db.execute("UPDATE agent_revisions SET indexed=0")
             self.thread = Thread(target=self.index, name="dataguard-agent-memory", daemon=True)
             self.thread.start()
+            if self.semantic:
+                self.encoder_thread = Thread(target=self.encode, name="dataguard-agent-encoder", daemon=True)
+                self.encoder_thread.start()
         except Exception:
             self.client.close()
             raise
@@ -158,25 +193,55 @@ class AgentMemory:
         return m.Filter(must=[m.FieldCondition(key=key, match=m.MatchValue(value=value))
                               for key, value in values.items()])
 
-    def refresh(self, owner, revision):
+    def refresh(self, owner, revision, *, dense=False):
+        target = self.semantic if dense else self.client
         with self.state.transaction() as db:
             db.execute("BEGIN")
             facts = list(documents(db, owner))
-        for start in range(0, len(facts), 64):
+        size = 16 if dense else 64
+        for start in range(0, len(facts), size):
+            if self.stop.is_set():
+                return
+            items = facts[start:start + size]
+            texts = [f'{fact["project"]} {fact["title"]} {fact["summary"]}' for fact in items]
+            vectors = local_embeddings(self.encoder, texts) if dense else map(embedding, texts)
             batch = []
-            for fact in facts[start:start + 64]:
-                key = str(uuid5(NAMESPACE_URL, f'dataguard:{owner}:{revision}:{fact["kind"]}:{fact["ref"]}'))
-                vector = embedding(f'{fact["project"]} {fact["title"]} {fact["summary"]}')
+            for fact, vector in zip(items, vectors, strict=True):
+                key = str(uuid5(NAMESPACE_URL, f'dataguard:{owner}:{revision}:{fact["kind"]}:{fact["ref"]}:{fact.get("table", "")}'))
                 batch.append(self.models.PointStruct(id=key, vector=vector,
                     payload={**fact, "owner": owner, "revision": revision, "project_key": fact["project"].casefold()}))
             with self.lock:
-                self.client.upsert(COLLECTION, points=batch)
-        with self.state.transaction() as db:
-            db.execute("UPDATE agent_revisions SET indexed=? WHERE owner=? AND revision=?", (revision, owner, revision))
+                if dense and not target.collection_exists(COLLECTION):
+                    target.create_collection(COLLECTION, vectors_config=self.models.VectorParams(
+                        size=len(vectors[0]), distance=self.models.Distance.COSINE,
+                    ))
+                target.upsert(COLLECTION, points=batch)
+        if not dense:
+            with self.state.transaction() as db:
+                db.execute("UPDATE agent_revisions SET indexed=? WHERE owner=? AND revision=?", (revision, owner, revision))
         selector = self.models.Filter(must=self.where(owner=owner).must,
                                        must_not=self.where(revision=revision).must)
         with self.lock:
-            self.client.delete(COLLECTION, self.models.FilterSelector(filter=selector))
+            if target.collection_exists(COLLECTION):
+                target.delete(COLLECTION, self.models.FilterSelector(filter=selector))
+            if dense:
+                self.encoded[owner] = revision
+
+    def encode(self):
+        """A missing or cold local model never blocks lexical indexing."""
+        while not self.stop.is_set():
+            try:
+                with self.state.transaction() as db:
+                    ready = db.execute("SELECT owner, revision FROM agent_revisions WHERE indexed=revision").fetchall()
+                for owner, revision in ready:
+                    if self.stop.is_set():
+                        return
+                    if self.encoded.get(owner) != revision:
+                        self.refresh(owner, revision, dense=True)
+            except Exception as error:
+                LOG.warning("Semantic index delayed (%s).", type(error).__name__)
+                self.stop.wait(15)
+            self.stop.wait(0.5)
 
     def index(self):
         while not self.stop.is_set():
@@ -208,14 +273,32 @@ class AgentMemory:
         with self.lock:
             result = self.client.query_points(COLLECTION, query=vector, query_filter=self.where(**filters),
                                               limit=8, with_payload=True, score_threshold=0.12)
+        points = result.points
+        retrieval = "lexical"
+        if self.semantic and self.encoded.get(owner) == revision[0]:
+            try:
+                dense = local_embeddings(self.encoder, [question])[0]
+                with self.lock:
+                    if self.semantic.collection_exists(COLLECTION):
+                        hits = self.semantic.query_points(COLLECTION, query=dense, query_filter=self.where(**filters),
+                                                          limit=8, with_payload=True, score_threshold=0.5)
+                        points = ranked_union(points, hits.points)
+                        retrieval = "hybrid"
+            except (OSError, HTTPException, ValueError, TypeError, KeyError, OverflowError):
+                pass
         evidence = [
-            {key: point.payload[key] for key in ("project", "kind", "ref", "title", "summary")}
-            for point in result.points if all(point.payload.get(key) == value for key, value in filters.items())
+            {key: point.payload[key] for key in ("project", "kind", "ref", "title", "summary", "table")
+             if key in point.payload}
+            for point in points if all(point.payload.get(key) == value for key, value in filters.items())
         ]
         answer = evidence[0]["summary"] if evidence else None
-        return {"status": "ready", "answer": answer, "evidence": evidence}
+        return {"status": "ready", "answer": answer, "evidence": evidence, "revision": revision[0],
+                "retrieval": retrieval}
 
     def close(self):
         self.stop.set()
         self.thread.join()
+        if self.semantic:
+            self.encoder_thread.join()
+            self.semantic.close()
         self.client.close()

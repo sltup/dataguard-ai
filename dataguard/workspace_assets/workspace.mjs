@@ -16,6 +16,22 @@ const investigations = setupInvestigations({ api, perform, message, submitAnalys
 const agentPanel = setupAgentPanel({
   search: (data, signal) => api("agent/search", data, signal),
   openSource: (fact) => perform(async () => {
+    if (fact.kind === "sheet") {
+      const profile = connections.find((item) => item.id === fact.ref && item.engine === "duckdb");
+      if (!profile?.sheets.some((sheet) => sheet.table === fact.table)) throw new Error("Импорт недоступен.");
+      const selected = { id: fact.ref, table: fact.table };
+      const report = await api("profile", selected);
+      selection.value = String(fact.ref);
+      resetSelection();
+      tableName.value = fact.table;
+      activeMart = selected;
+      renderReport(report);
+      agentPanel.close();
+      el("report-title").focus({ preventScroll: true });
+      el("report").scrollIntoView({ block: "start" });
+      message("Открыт текущий профиль листа.");
+      return;
+    }
     if (fact.kind === "monitor_event") {
       await openIncidentDetails(fact.incident_id);
       const event = el("incident-event-" + fact.ref);
@@ -42,7 +58,7 @@ const percent = new Intl.NumberFormat("ru", { style: "percent", maximumFractionD
 const riskPercent = new Intl.NumberFormat("ru", { style: "percent", maximumFractionDigits: 4 });
 const engines = {
   postgres: "PostgreSQL", greenplum: "Greenplum", impala: "Impala", mysql: "MySQL",
-  mariadb: "MariaDB", mssql: "SQL Server", oracle: "Oracle", sqlite: "SQLite", sqlalchemy: "SQLAlchemy", duckdb: "Excel",
+  mariadb: "MariaDB", mssql: "SQL Server", oracle: "Oracle", sqlite: "SQLite", sqlalchemy: "SQLAlchemy", duckdb: "DuckDB",
 };
 const excelMime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const dbtEngines = new Set(["postgres", "greenplum", "impala"]);
@@ -85,7 +101,8 @@ async function api(path, body, signal) {
   const options = body === undefined ? {} : {
     method: "POST",
     headers: body instanceof File ? {
-      "Content-Type": excelMime, "X-DataGuard-Filename": encodeURIComponent(body.name),
+      "Content-Type": /\.csv$/i.test(body.name) ? "text/csv" : excelMime, "X-DataGuard-Filename": encodeURIComponent(body.name),
+      "X-DataGuard-Project": encodeURIComponent(excelForm.elements.project.value.trim()),
     } : { "Content-Type": "application/json" },
     body: body instanceof File ? body : JSON.stringify(body),
   };
@@ -464,6 +481,7 @@ function resetSelection() {
 async function refreshConnections(preferred) {
   connections = await api("connections");
   investigations.sources(connections);
+  agentPanel.setSources(connections);
   selection.replaceChildren(...connections.map((item) =>
     new Option(item.label + " · " + engines[item.engine], String(item.id))));
   if (connections.length === 0) {
@@ -1343,8 +1361,8 @@ excelForm.addEventListener("submit", (event) => {
   event.preventDefault();
   if (busy) return;
   const file = excelForm.elements.workbook.files[0];
-  if (!file || !/\.xlsx$/i.test(file.name) || file.size > 8 * 1024 * 1024 || !file.size) {
-    message("Выбери книгу Excel .xlsx размером до 8 МБ.", true);
+  if (!file || !/\.(xlsx|csv)$/i.test(file.name) || file.size > 8 * 1024 * 1024 || !file.size) {
+    message("Выбери файл .xlsx или .csv размером до 8 МБ.", true);
     return;
   }
   perform(async () => {
@@ -1353,11 +1371,11 @@ excelForm.addEventListener("submit", (event) => {
       excelForm.reset();
       await refreshConnections(imported.id);
       const rowCount = imported.sheets.reduce((total, sheet) => total + sheet.rows, 0);
-      message("Книга загружена · таблиц " + number.format(imported.sheets.length) + " · строк " + number.format(rowCount) + ".");
+      message("Файл загружен · таблиц " + number.format(imported.sheets.length) + " · строк " + number.format(rowCount) + ".");
     } finally {
       await refreshExcelLog();
     }
-  }, "Загружаю книгу в DuckDB…");
+  }, "Загружаю файл в DuckDB…");
 });
 
 el("show-tables").addEventListener("click", () => perform(async () => {

@@ -185,9 +185,10 @@
                 </form>
               </details>
               <section class="card table-panel" id="excel-sandbox" aria-labelledby="excel-title">
-                <div class="panel-header"><div><h2 id="excel-title">Песочница Excel</h2><p>Загрузи .xlsx до 8 МБ. Каждый видимый лист с данными станет отдельной таблицей.</p></div></div>
+                <div class="panel-header"><div><h2 id="excel-title">Песочница Excel и CSV</h2><p>До 8 МБ. Каждый видимый лист Excel или файл CSV в UTF-8 станет отдельной таблицей.</p></div></div>
                 <form id="excel-upload" class="workspace-form" method="post">
-                  <label>Книга Excel<input name="workbook" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label>
+                  <label>Файл Excel или CSV<input name="workbook" type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label>
+                  <label>Проект для файла<input name="project" maxlength="128" list="agent-projects" placeholder="Личное"></label>
                   <button type="submit" class="primary">Загрузить в песочницу</button>
                 </form>
                 <details id="excel-log-panel" class="psk-details" hidden>
@@ -559,8 +560,14 @@
         <label><span id="agent-question-label">Вопрос по проектам и ETL</span>
           <input name="question" maxlength="700" required autocomplete="off" placeholder="Где упала загрузка ипотечного портфеля?">
         </label>
-        <label id="agent-project">Проект<input name="project" maxlength="256" autocomplete="off" placeholder="Все мои проекты"></label>
-        <label class="checkbox"><input type="checkbox" name="use_model"> Уточнить поиск в Ollama</label>
+        <label id="agent-project">Проект<input name="project" maxlength="256" list="agent-projects" autocomplete="off" placeholder="Все мои проекты"></label>
+        <datalist id="agent-projects"></datalist>
+        <label id="agent-sheet-field" hidden>Источник<select id="agent-sheet" name="sheet"></select></label>
+        <p id="agent-examples" class="hint" hidden>Сколько строк? · Найди «EXP-742» · Сумма по «Выплаты» за 2026-11-30</p>
+        <p id="agent-history-help" class="hint">Вопросы сохраняются в аккаунте. Спроси «Что я считал?» или «Мои проекты». Не вводи пароли и ключи.</p>
+        <label class="checkbox" id="agent-model"><input type="checkbox" name="use_model"> Уточнить поиск в Ollama</label>
+        <label class="checkbox" id="agent-external-field"><input type="checkbox" id="agent-external"> Внешний API для этого вопроса</label>
+        <p id="agent-disclosure" class="hint" hidden>Настроенный на сервере провайдер получит вопрос, названия и сводки найденных материалов проекта. Не отправляй конфиденциальную информацию. Строки и история остаются в DataGuard.</p>
         <button class="primary" id="agent-submit" type="submit">Найти ответ</button>
       </form>
       <p id="agent-search-status" class="hint" role="status"></p>
