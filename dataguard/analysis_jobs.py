@@ -4,6 +4,7 @@ import hashlib
 import json
 import sqlite3
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from threading import Condition, Thread
 from uuid import uuid4
@@ -117,6 +118,22 @@ class AnalysisJobs:
         sources = {(conn["host"].lower(), conn["port"]) if conn.get("host") else (conn["id"],)
                    for conn in connections}
         return {("owner", owner), *(("source", *source) for source in sources)}
+
+    @contextmanager
+    def monitor_slot(self, owner, profile, connection_id):
+        """Never hold the queue lock during I/O or wait on a busy coordinator."""
+        scopes = self.scopes(owner, dict(profile, id=connection_id))
+        with self.condition:
+            acquired = not self.closing and scopes.isdisjoint(self.active_scopes)
+            if acquired:
+                self.active_scopes.update(scopes)
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                with self.condition:
+                    self.active_scopes.difference_update(scopes)
+                    self.condition.notify_all()
 
     @staticmethod
     def interrupt(db):

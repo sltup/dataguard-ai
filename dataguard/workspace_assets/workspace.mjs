@@ -1,3 +1,4 @@
+import { setupRules } from "./custom_rules.mjs";
 import { setupInvestigations } from "./investigations.mjs";
 import { condition, historyStrip, renderOverview, tip } from "./monitor_dashboard.mjs";
 import { setupAgentPanel } from "./agent_panel.mjs";
@@ -13,6 +14,7 @@ const riskForm = el("portfolio-risk-form");
 const retryForm = el("job-retry");
 const monitorSettings = el("monitor-settings");
 const selection = el("pick-connection");
+const rules = setupRules({ api, sourceLink, monitorTime, refreshMonitorList, message });
 const investigations = setupInvestigations({ api, perform, message, submitAnalysis });
 const agentPanel = setupAgentPanel({
   search: (data, signal) => api("agent/search", data, signal),
@@ -174,6 +176,7 @@ function showAccount(username) {
   agentPanel.setAccount(username);
   el("account-name").textContent = username || "";
   if (!username) {
+    rules.clear();
     monitorRevision += 1;
     clearTimeout(monitorReconnect);
     monitorFeed?.close();
@@ -321,9 +324,10 @@ async function refreshMonitorList() {
   clearTimeout(monitorListPoll);
   const revision = ++monitorListRevision;
   try {
-    const overview = await api("monitor/overview");
+    const [overview, checks] = await Promise.all([api("monitor/overview"), api("rules")]);
     const items = overview.monitors;
     if (revision !== monitorListRevision) return;
+    rules.render(checks);
     const rendered = JSON.stringify(overview);
     if (rendered !== renderedMonitors) {
       renderOverview(overview);
@@ -509,6 +513,7 @@ async function startIncidentFeed(continuing = false) {
 }
 
 function resetSelection() {
+  rules.reset();
   activeMart = null;
   activeMonitoring = null;
   activeMonitorDemo = null;
@@ -1153,6 +1158,7 @@ function renderPsk(report) {
 }
 
 function renderReport(report) {
+  rules.open(activeMart, selectedProfile()?.engine, report.rule_columns ?? report.columns);
   el("report-title").textContent = report.mart.name;
   el("sample-explanation").textContent = [
     report.sample.limited
@@ -1457,6 +1463,7 @@ analysis.addEventListener("submit", (event) => {
   if (busy) return;
   el("report").hidden = true;
   renderDbtLineage(null);
+  rules.reset();
   activeMart = null;
   perform(async () => {
     const selected = { id: Number(selection.value), table: tableName.value };

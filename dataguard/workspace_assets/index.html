@@ -100,6 +100,13 @@
               <p id="monitor-edit-status" class="hint" role="status"></p>
             </form>
             </div>
+            <article id="rule-list-panel" class="card table-panel watch-card" hidden>
+              <div class="panel-header"><div><h2>Мои правила</h2><p>У каждого правила своё расписание. Пауза общего мониторинга на него не влияет.</p></div></div>
+              <div class="table-wrap"><table>
+                <thead><tr><th>Источник</th><th>Условие</th><th>Результат</th><th>Расписание</th><th>Действие</th></tr></thead>
+                <tbody id="rule-list"></tbody>
+              </table></div>
+            </article>
           </section>
 
           <section id="live-incidents" class="card table-panel" aria-labelledby="incidents-title">
@@ -451,6 +458,45 @@
                   <tbody id="accounting-months"></tbody></table>
               </div>
             </article>
+            <details id="rule-editor" class="card table-panel setup-panel">
+              <summary>Добавить своё правило</summary>
+              <form id="rule-form" class="workspace-form">
+                <label>Одно условие для этой витрины
+                  <textarea id="rule-text" rows="3" maxlength="16000" required placeholder="Доля пропусков в «amount» не более 5%"></textarea>
+                </label>
+                <div class="hint" id="rule-examples"></div>
+                <div class="actions">
+                  <label class="secondary" for="rule-file">Из документа</label>
+                  <input id="rule-file" type="file" accept=".docx,.txt,.pdf" class="rule-upload">
+                  <span class="hint">TXT, DOCX или PDF с текстом · до 1 МБ</span>
+                </div>
+                <p id="rule-extraction" class="hint" hidden>Сверь текст с оригиналом, включая знак и исключения. Для разбора оставь в поле только одно самостоятельное условие.</p>
+                <div id="rule-slice" class="field-pair" hidden>
+                  <label>Колонка среза · DATE<select id="rule-column"></select></label>
+                  <label>Фиксированная дата<input type="date" id="rule-date"></label>
+                </div>
+                <div class="actions">
+                  <button class="secondary" id="rule-preview" type="submit">Разобрать условие</button>
+                  <label class="checkbox"><input type="checkbox" id="rule-advise">Сверить тип с локальной моделью</label>
+                </div>
+              </form>
+              <form id="rule-confirm" class="workspace-form" hidden>
+                <div id="rule-summary">
+                  <div id="rule-target"></div>
+                  <h3 id="rule-meaning"></h3>
+                  <p id="rule-policy"></p>
+                  <p id="rule-example"></p>
+                </div>
+                <div class="field-pair">
+                  <label><span id="rule-boundary"></span>
+                    <select id="rule-answer" required><option value="">Выбери ответ</option><option value="yes">Да, допустимо</option><option value="no">Нет, это нарушение</option></select>
+                  </label>
+                  <label>Интервал, секунд<input id="rule-interval" type="number" min="5" max="86400" value="300" required></label>
+                </div>
+                <button class="primary" type="submit">Подтвердить и включить мониторинг</button>
+              </form>
+              <div id="rule-note" role="status" aria-live="polite"></div>
+            </details>
             <article id="mart-monitor" class="card table-panel" aria-labelledby="mart-monitor-title">
               <div class="panel-header">
                 <div><h2 id="mart-monitor-title">Общий мониторинг</h2><p id="mart-monitor-note" role="status"></p></div>

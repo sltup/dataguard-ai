@@ -13,6 +13,8 @@ from .table_source import profile_table
 MIN_INTERVAL = 5
 MAX_INTERVAL = 86400
 LABELS = {
+    "rule_breach": "Нарушено пользовательское правило",
+    "rule_unavailable": "Нет результата пользовательской проверки",
     "schema_changed": "Изменилась схема витрины",
     "empty_mart": "Витрина опустела",
     "accounting_findings": "Бухгалтерская проверка выявила нарушения",
@@ -84,6 +86,8 @@ def observation_conditions(snapshot, before):
 
 
 def observation_evidence(code, detected, snapshot, before):
+    if code.startswith(("rule_breach:", "rule_unavailable:")):
+        return snapshot
     if code == "source_unavailable":
         return {"source_readable": not detected}
     if code == "accounting_findings":
@@ -106,6 +110,8 @@ def observation_evidence(code, detected, snapshot, before):
 def describe_observation(evidence):
     if not evidence:
         return []
+    if "rule" in evidence:
+        return [evidence["rule"], evidence["scope"], evidence["detail"]]
     if "checks" in evidence:
         return [
             f'Проверка «{check["label"]}». Проверено {check["evaluated"]}, нарушений {check["violations"]}.'
@@ -175,7 +181,8 @@ def schedule_status(enabled, secret_key):
 
 
 class MonitorWorker:
-    def __init__(self, state, stop):
+    def __init__(self, state, stop, jobs):
+        self.jobs = jobs
         self.state = state
         self.stop = stop
         self.thread = Thread(target=self.run, name="dataguard-monitor", daemon=True)
@@ -190,16 +197,21 @@ class MonitorWorker:
 
     def check_due(self):
         with self.state.transaction() as db:
-            task = db.execute("""
+            tasks = db.execute("""
                 SELECT c.user_id, u.username, s.connection_id, s.table_name, s.sample_limit,
                        s.requires_secret, c.profile, s.next_at
                 FROM mart_watch_settings s JOIN connections c ON c.id = s.connection_id
                 JOIN users u ON u.id = c.user_id
                 WHERE s.enabled = 1 AND s.next_at <= ?
-                ORDER BY s.next_at, s.connection_id, s.table_name LIMIT 1
-            """, (time.time(),)).fetchone()
-        if task is None:
-            return
+                ORDER BY s.next_at, s.connection_id, s.table_name LIMIT 128
+            """, (time.time(),)).fetchall()
+        for task in tasks:
+            with self.jobs.monitor_slot(task[0], json.loads(task[6]), task[2]) as acquired:
+                if acquired:
+                    self.check(task)
+                    return
+
+    def check(self, task):
         owner, username, connection_id, table, limit, requires_secret, stored_profile, due_at = task
         password = os.environ.get(credential_key(connection_id, owner, stored_profile), "")
         try:

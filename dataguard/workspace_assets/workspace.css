@@ -230,3 +230,19 @@ body:has(#signed-in:not([hidden])) .workspace { max-width: 1800px; padding: 26px
   .pulse-strip { width: 100%; }
   .activity-slot { font-size: 10px; }
 }
+
+#rule-editor { margin-top: 16px; }
+#rule-editor summary { color: var(--accent); }
+#rule-text { width: 100%; padding: 12px; border: 1px solid var(--edge); border-radius: 12px; color: var(--text); font: inherit; font-size: 16px; resize: vertical; }
+#rule-form .actions { gap: 12px; }
+#rule-form label[for="rule-file"] { cursor: pointer; color: var(--text); }
+#rule-form .rule-upload { position: absolute; width: 1px; min-height: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+#rule-form label:has(+ input:focus-visible) { outline: 2px solid var(--accent); }
+#rule-summary { padding: 16px 18px; border-radius: 14px; background: #e9f6ef; color: #15583a; overflow-wrap: anywhere; }
+#rule-summary h3 { margin: 8px 0; font-size: 21px; }
+#rule-summary p, #rule-target { margin: 3px 0; line-height: 1.45; font-size: 14px; }
+#rule-note:not(:empty) { padding: 0 16px 16px; line-height: 1.5; overflow-wrap: anywhere; }
+#rule-note.error, #rule-list [data-status="breach"], #rule-list [data-status="error"] { color: var(--attention); }
+#rule-list td { white-space: normal; overflow-wrap: anywhere; min-width: 115px; }
+#rule-list small { display: block; margin-top: 5px; color: var(--muted); line-height: 1.4; }
+#rule-list [data-status="pass"] { color: var(--accent); }

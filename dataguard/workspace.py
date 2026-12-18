@@ -408,7 +408,7 @@ class State:
                 FROM monitor_incidents WHERE user_id = ? AND (? IS NULL OR id > ?)
                 ORDER BY id """ + ("DESC" if after is None else "ASC") + " LIMIT 50",
                 (owner, after, after)).fetchall()
-            return [{**dict(row), "label": LABELS[row["code"]]} for row in (reversed(rows) if after is None else rows)]
+            return [{**dict(row), "label": LABELS[row["code"].split(":")[0]]} for row in (reversed(rows) if after is None else rows)]
 
     def monitor_incident_details(self, owner, event):
         with self.transaction() as db:
@@ -430,7 +430,7 @@ class State:
         return {
             "id": latest["incident_id"], "connection_id": latest["connection_id"], "table_name": latest["table_name"],
             "source_id": latest["source_id"], "source_label": latest["source_label"],
-            "code": latest["code"], "label": LABELS[latest["code"]], "status": latest["status"],
+            "code": latest["code"], "label": LABELS[latest["code"].split(":")[0]], "status": latest["status"],
             "timeline": timeline,
         }
 
@@ -700,6 +700,7 @@ class State:
 FILES = {
     "/": (STATIC / "index.html", "text/html; charset=utf-8"),
     "/workspace.mjs": (STATIC / "workspace.mjs", "text/javascript; charset=utf-8"),
+    "/custom_rules.mjs": (STATIC / "custom_rules.mjs", "text/javascript; charset=utf-8"),
     "/monitor_dashboard.mjs": (STATIC / "monitor_dashboard.mjs", "text/javascript; charset=utf-8"),
     "/agent_panel.mjs": (STATIC / "agent_panel.mjs", "text/javascript; charset=utf-8"),
     "/investigations.mjs": (STATIC / "investigations.mjs", "text/javascript; charset=utf-8"),
@@ -1074,6 +1075,8 @@ class WorkspaceRequest:
                 report = profile_table(profile, password, table, limit, **options)
                 report["monitoring"] = state.observe_mart(owner, profile["id"], table, report, register=register_monitor,
                                                            interval=interval, limit=limit, requires_secret=bool(password))
+                from .rule_api import remember_schema
+                remember_schema(state, owner, profile, table, report, password)
                 report["monitor_demo"] = profile.get("_monitor_demo")
                 lineage = state.dbt_report(owner, profile, table)
                 if lineage is not None:
@@ -1144,6 +1147,7 @@ class WorkspaceServer:
     agent_memory = None
     state_lock = None
     monitor_worker = None
+    rule_worker = None
     http = None
 
     def __init__(self):
@@ -1181,6 +1185,10 @@ class WorkspaceServer:
             if self.monitor_worker is not None:
                 self.monitor_worker.thread.join()
                 self.monitor_worker = None
+            if self.rule_worker is not None:
+                for thread in self.rule_worker.threads:
+                    thread.join()
+                self.rule_worker = None
             if self.jobs is not None:
                 self.jobs.close()
                 self.jobs = None
@@ -1257,9 +1265,11 @@ def create_server(port, state_path, *, public_origin=None, signup_code=None):
                                 lifespan="off", server_header=False, http="h11", timeout_keep_alive=5)
         server.http = uvicorn.Server(config)
         server.socket.listen(128)
-        server.monitor_worker = MonitorWorker(server.state, server.monitor_stop)
         server.jobs = AnalysisJobs(server.state, lambda *args, **kwargs: analyze_job(*args, state=server.state, **kwargs),
                                    workers=2)
+        server.monitor_worker = MonitorWorker(server.state, server.monitor_stop, server.jobs)
+        from .rule_worker import RuleWorker
+        server.rule_worker = RuleWorker(server.state, server.monitor_stop, server.jobs)
         try:
             server.agent_memory = AgentMemory(server.state)
         except ImportError:

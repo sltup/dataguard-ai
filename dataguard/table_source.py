@@ -32,6 +32,7 @@ COHORT_CLIENT_LIMIT = 5000
 BACKGROUND_COHORT_LIMIT = 100000
 INTERACTIVE_QUERY_SECONDS = 15
 BACKGROUND_QUERY_SECONDS = 45
+MAX_DISTRIBUTED_FIELDS = 2048
 INTERACTIVE_IMPALA_SCAN_BYTES = 256 * 1024 ** 2
 BACKGROUND_IMPALA_SCAN_BYTES = 4 * 1024 ** 3
 
@@ -250,7 +251,7 @@ def read_columns(cursor, engine, schema, table):
         query = f"DESCRIBE {identifier(schema, engine)}.{identifier(table, engine)}"
         execute(cursor, engine, query)
         columns = []
-        for name, data_type, *_ in cursor.fetchmany(MAX_COLUMNS + 1):
+        for name, data_type, *_ in cursor.fetchmany(MAX_DISTRIBUTED_FIELDS):
             if not name or not data_type or name.startswith("#"):
                 break
             columns.append((name, data_type))
@@ -262,7 +263,7 @@ def read_columns(cursor, engine, schema, table):
         FROM information_schema.columns
         WHERE table_schema = {parameter} AND table_name = {parameter}
         ORDER BY ordinal_position LIMIT {parameter}
-    """, (schema, table, MAX_COLUMNS + 1))
+    """, (schema, table, MAX_DISTRIBUTED_FIELDS if engine == "greenplum" else MAX_COLUMNS + 1))
     return [(name, data_type) for name, data_type in cursor.fetchall()]
 
 
@@ -338,6 +339,8 @@ def profile_table(profile, password, table, limit, *, role_advisor=None):
         "table": qualified_name,
         "base_currency": BASE_CURRENCY,
         "mart": {"name": qualified_name, "product_id": product_id, "status": status},
+        **({"rule_columns": [{"name": n, "type": t} for n, t in metadata if len(t) <= 128 and len(n) <= 256]}
+           if profile["engine"] in ("impala", "greenplum") else {}),
         "column_limit": MAX_COLUMNS,
         "columns_limited": len(metadata) > MAX_COLUMNS,
         "monthly_reporting": {

@@ -1,0 +1,260 @@
+import base64
+import io
+import os
+import shutil
+import unittest
+import zipfile
+from contextlib import nullcontext
+from unittest.mock import Mock, patch
+
+import test_live_monitoring as live
+from dataguard import custom_rules as rules
+
+
+COLUMNS = [("amount", "DECIMAL(18,2)"), ("day", "DATE"), ("code", "VARCHAR")]
+TEXT = "Доля пропусков в «amount» не более 5%"
+
+
+class RuleTest(unittest.TestCase):
+    def test_examples_distinguish_direction_and_never_approve_nonfinite_values(self):
+        spec = rules.interpret(TEXT, COLUMNS, "duckdb")
+        self.assertIn("6% — нарушение", spec["examples"])
+        self.assertIn("4% — допустимо", spec["examples"])
+        numeric = rules.interpret("Значение «amount» >= 0", [("amount", "DOUBLE")], "duckdb")
+        self.assertIn("NaN", numeric["policy"])
+        import duckdb
+        db = duckdb.connect()
+        self.addCleanup(db.close)
+        db.execute("CREATE TABLE mart AS SELECT 'NaN'::DOUBLE AS amount UNION ALL SELECT 'Infinity'::DOUBLE")
+        with patch.object(rules, "source_cursor", return_value=nullcontext(db)):
+            found = rules.evaluate({"engine": "duckdb", "schema": "main"}, "", "mart", numeric)
+        self.assertEqual(found["status"], "breach")
+        self.assertIn("2 из 2", found["detail"])
+
+    def test_strict_scope_and_interpretation(self):
+        for text in ("Пропусков должно быть немного", TEXT[:-1], TEXT + " кроме VIP", TEXT + "\n" + TEXT,
+                     TEXT + "; DELETE", "Количество строк > 1,5", "Количество строк > -1",
+                     "Значение «code» >= 10", "Значение «am\nount» <= 7", "Значение «amount» < 7%", "Доля NULL в «amount» > 101%",
+                     "Доля NULL в «AMOUNT» <= 2%", "Количество строк ≥ 1e4"):
+            with self.subTest(text=text):
+                self.assertEqual(rules.interpret(text, COLUMNS, "duckdb")["status"], "clarify")
+        for day, field in (("", ""), ("2026-02-29", "day"), ("2026-03-01", "code")):
+            self.assertEqual(rules.interpret(TEXT, COLUMNS, "impala", field, day)["status"], "clarify")
+        spec = rules.interpret(TEXT, COLUMNS, "duckdb")
+        self.assertEqual(spec["status"], "ready")
+        self.assertTrue(spec["boundary_ok"])
+        self.assertIn("NULL", spec["summary"])
+        self.assertFalse(rules.interpret("Значение «amount» > -2,5", COLUMNS, "duckdb")["boundary_ok"])
+
+    def test_whitespace_in_names_preserved_and_decimal_not_rounded(self):
+        spec = rules.interpret("Значение «loan  amount» >= 0,001", [("loan amount", "BIGINT")], "duckdb")
+        self.assertEqual(spec["status"], "clarify")
+        spec = rules.interpret("Значение «amount» >= 0,000000001", COLUMNS, "duckdb")
+        self.assertEqual(spec["limit"], "0.000000001")
+
+    def test_advisor_has_veto_only(self):
+        with patch.dict(os.environ, DATAGUARD_OLLAMA_MODEL="local"):
+            for answer in (None, {"kind": "unknown"}, {"kind": "rows"}, {"kind": "null_share", "sql": "x"}):
+                with patch.object(rules, "local_json", return_value=answer):
+                    self.assertEqual(rules.interpret(TEXT, COLUMNS, "duckdb", advise=True)["status"], "clarify")
+            with patch.object(rules, "local_json", return_value={"kind": "null_share"}) as model:
+                self.assertEqual(rules.interpret(TEXT, COLUMNS, "duckdb", advise=True)["status"], "ready")
+                self.assertEqual(rules.interpret(TEXT + " кроме VIP", COLUMNS, "duckdb", advise=True)["status"], "clarify")
+                model.assert_called_once()
+
+    def test_document_extraction_and_bounds(self):
+        self.assertEqual(rules.extract("txt", TEXT.encode()), TEXT)
+        def doc(body):
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+                z.writestr("word/document.xml", ('<w:document xmlns:w="http://schemas.openxmlformats.org/'
+                    'wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>' + body +
+                    '</w:t></w:r></w:p></w:body></w:document>'))
+            return out.getvalue()
+        self.assertEqual(rules.extract("docx", doc(TEXT)), TEXT)
+        for fmt, data in (("exe", b"aaa"), ("docx", b"not zip"), ("txt", b"\x00"), ("pdf", b"abc"),
+                          ("txt", b"a"*100000), ("docx", doc("a"*3000000)),
+                          ("docx", doc("abc</w:t><w:del/><w:t>")), ("docx", doc("abc</w:t><w:noBreakHyphen/><w:t>12"))):
+            with self.assertRaises(ValueError):
+                rules.extract(fmt, data)
+
+    @unittest.skipUnless(shutil.which("pdftotext"), "Poppler unavailable")
+    def test_pdf_text(self):
+        stream = b"BT /F1 14 Tf 40 700 Td (amount >= 10) Tj ET"
+        objects = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Count 1/Kids[3 0 R]>>",
+                   b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>",
+                   b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+                   b"<</Length %d>>\nstream\n%s\nendstream" % (len(stream), stream)]
+        data = b"%PDF-1.4\n"
+        xref = b"xref\n0 6\n0000000000 65535 f \n"
+        for i, obj in enumerate(objects, 1):
+            xref += b"%010d 00000 n \n" % len(data)
+            data += b"%d 0 obj\n%s\nendobj\n" % (i, obj)
+        data += xref + b"trailer\n<</Root 1 0 R/Size 6>>\nstartxref\n%d\n%%%%EOF" % len(data)
+        self.assertEqual(rules.extract("pdf", data), "amount >= 10")
+
+    def test_impala_refuses_unproven_pruning_before_data_read(self):
+        profile = {"engine": "impala", "schema": "risk"}
+        spec = rules.interpret(TEXT, COLUMNS, "impala", "day", "2026-12-01")
+        for plan in ("", "partitions=3/4", "partitions=1/1", "partitions=1/10\nSCAN HDFS [other]"):
+            with self.subTest(plan=plan), self.assertRaises(ValueError):
+                self.evaluate(profile, spec, plan)
+            self.assertEqual(self.cursor.execute.call_count, 1)
+        result = self.evaluate(profile, spec, "partitions=1/50000")
+        self.assertEqual(result["status"], "pass")
+        sql = self.cursor.execute.call_args.args[0]
+        self.assertIn("COUNT(", sql)
+        self.assertIn("WHERE " + chr(96) + "day" + chr(96) + " = DATE '2026-12-01'", sql)
+        self.assertNotIn("SELECT *", sql)
+        for call in self.cursor.execute.call_args_list:
+            self.assertEqual(call.kwargs["configuration"]["SCAN_BYTES_LIMIT"], str(256 * 1024**2))
+
+    def evaluate(self, profile, spec, plan, counts=(100, 95)):
+        self.cursor = Mock()
+        self.cursor.fetchmany.return_value = [("00:SCAN HDFS [risk.mart]",), (plan,)]
+        self.cursor.fetchone.return_value = counts
+        with patch.object(rules, "source_cursor", return_value=nullcontext(self.cursor)), \
+             patch.object(rules, "read_columns", return_value=COLUMNS):
+            return rules.evaluate(profile, "", "mart", spec)
+
+    def test_wide_schema_discovers_partition_without_widening_sample(self):
+        from dataguard.table_source import profile_table
+        connection = Mock()
+        cursor = connection.cursor.return_value
+        columns = [(f"c{i}", "bigint") for i in range(500)] + [("business_day", "date")]
+        cursor.fetchmany.side_effect = lambda limit: columns[:limit] if cursor.execute.call_count == 1 else []
+        with patch("dataguard.table_source.open_source", return_value=connection):
+            report = profile_table({"engine": "impala", "schema": "risk", "auth": "GSSAPI"}, "", "loans", 10)
+        self.assertIn({"name": "business_day", "type": "date"}, report.get("rule_columns", []))
+        self.assertEqual(len(report["columns"]), 64)
+        self.assertNotIn("business_day", cursor.execute.call_args.args[0])
+        self.assertLessEqual(cursor.fetchmany.call_args_list[0].args[0], 2048)
+
+    def test_natural_clauses_are_fully_consumed(self):
+        for clause, kind in (("В витрине должно быть не менее 20 строк", "rows"),
+                             ("В колонке «amount» допускается не более 5% пропусков", "null_share"),
+                             ("Сумма в «amount» не ниже 0", "clarify"),
+                             ("Значение «amount» не должно быть меньше 0", "value")):
+            result = rules.interpret(clause, COLUMNS, "duckdb")
+            self.assertEqual(result.get("kind", result["status"]), kind)
+            self.assertEqual(rules.interpret(clause + " только в рублях", COLUMNS, "duckdb")["status"], "clarify")
+
+    def test_exact_ratio_and_schema_drift(self):
+        spec = rules.interpret(TEXT, COLUMNS, "duckdb")
+        p = {"engine": "duckdb", "schema": "main"}
+        self.assertEqual(self.evaluate(p, spec, "", (10**18, 95*10**16-1))["status"], "breach")
+        self.assertEqual(self.evaluate(p, spec, "", (0, 0))["status"], "unknown")
+        with patch.object(rules, "source_cursor", return_value=nullcontext(Mock())), \
+             patch.object(rules, "read_columns", return_value=[("amount", "TEXT")]):
+            with self.assertRaises(ValueError):
+                rules.evaluate(p, "", "mart", spec)
+
+
+class ApiTest(unittest.TestCase):
+    setUp = live.LiveMonitoringTest.setUp
+    call = live.LiveMonitoringTest.call
+    signup = live.LiveMonitoringTest.signup
+
+    def prepare(self):
+        self.server.monitor_stop.set()
+        for thread in self.server.rule_worker.threads:
+            thread.join()
+        book = self.server.state.import_excel(1, "data.csv", b"amount;code\n-1;a\n2;b\n")
+        self.source = {"id": book["id"], "table": book["sheets"][0]["table"]}
+        self.assertEqual(self.call("profile", self.source, self.owner)[0], 200)
+
+    def preview(self, text="Количество строк > 2"):
+        status, _, draft = self.call("rules/preview", {**self.source, "text": text}, self.owner)
+        self.assertEqual((status, draft.get("status")), (200, "ready"), draft)
+        return dict(token=draft["token"], boundary_ok=draft["boundary_ok"], interval_seconds=60, confirmed=True)
+
+    def test_ownership_explicit_boundary_immutable_and_idempotent(self):
+        self.prepare()
+        file = {"format": "txt", "data": base64.b64encode(TEXT.encode()).decode()}
+        self.assertEqual(self.call("rules/document", file)[0], 401)
+        self.assertEqual(self.call("rules/document", file, self.owner)[2]["text"], TEXT)
+        self.assertEqual(self.call("rules/preview", {**self.source, "text": TEXT}, self.other)[0], 404)
+        self.assertNotIn("token", self.call("rules/preview", {**self.source, "text": "сколько-нибудь"}, self.owner)[2])
+        body = self.preview()
+        for diff in ({"confirmed": False}, {"boundary_ok": True}, {"interval_seconds": 1}, {"sql": "bad"}):
+            self.assertEqual(self.call("rules/confirm", {**body, **diff}, self.owner)[0], 400)
+        self.assertEqual(self.call("rules/confirm", body, self.other)[0], 404)
+        self.assertEqual(self.call("rules", cookie=self.owner)[2], [])
+        self.assertEqual(self.call("rules/confirm", body, self.owner)[0], 200)
+        self.assertEqual(self.call("rules/confirm", body, self.owner)[0], 409)
+        self.assertEqual(len(self.call("rules", cookie=self.owner)[2]), 1)
+        self.assertEqual(self.call("rules", cookie=self.other)[2], [])
+        self.assertEqual(self.call("rules/pause", {"token": body["token"]}, self.other)[0], 404)
+
+    def test_busy_source_blocks_ordinary_schedule_too(self):
+        self.prepare()
+        self.call("profile", {**self.source, "monitor": True, "interval_seconds": 60}, self.owner)
+        with self.server.state.transaction() as db:
+            db.execute("UPDATE mart_watch_settings SET next_at=0")
+        self.server.jobs.active_scopes.add(("source", self.source["id"]))
+        with patch("dataguard.monitoring.profile_table") as read:
+            self.server.monitor_worker.check_due()
+            read.assert_not_called()
+
+    def test_expiry_duplicate_and_isolated_source_slot(self):
+        self.prepare()
+        body = self.preview()
+        with self.server.state.transaction() as db:
+            db.execute("UPDATE custom_rules SET expires=0")
+        self.assertEqual(self.call("rules/confirm", body, self.owner)[0], 409)
+        for status in (200, 409):
+            self.assertEqual(self.call("rules/confirm", self.preview(), self.owner)[0], status)
+        self.server.jobs.active_scopes.add(("source", self.source["id"]))
+        with patch.object(rules, "evaluate") as read:
+            self.server.rule_worker.check_due()
+            read.assert_not_called()
+        self.server.jobs.active_scopes.clear()
+        self.server.rule_worker.check_due()
+        self.assertEqual(self.call("rules", cookie=self.owner)[2][0]["status"], "breach")
+
+    def test_independent_rules_numeric_and_null_read_the_entire_sheet(self):
+        self.prepare()
+        for text in ("Значение «amount» >= 0", TEXT):
+            self.assertEqual(self.call("rules/confirm", self.preview(text), self.owner)[0], 200)
+            self.server.rule_worker.check_due()
+        results = self.call("rules", cookie=self.owner)[2]
+        self.assertEqual([r["status"] for r in results], ["pass", "breach"])
+        self.assertIn("1 из 2", results[1]["detail"])
+
+    def test_real_duckdb_incidents_retries_and_stale_results(self):
+        self.prepare()
+        body = self.preview()
+        self.call("rules/confirm", body, self.owner)
+        run = self.server.rule_worker.check_due
+        run()
+        def latest():
+            return self.call("rules", cookie=self.owner)[2][0]
+        def due():
+            with self.server.state.transaction() as db:
+                db.execute("UPDATE custom_rules SET next_at=0")
+        self.assertEqual(latest()["status"], "breach")
+        event, = self.call("monitor/incidents", cookie=self.owner)[2]
+        detail = self.call("monitor/incidents/" + str(event["id"]), cookie=self.owner)[2]
+        self.assertIn("2", str(detail["timeline"][0]["summary"]))
+        for _ in range(2):
+            due()
+            with patch.object(rules, "evaluate", side_effect=TimeoutError("secret_value")):
+                run()
+        self.assertNotIn("secret_value", str(latest()))
+        self.assertEqual(latest()["failures"], 2)
+        events = self.call("monitor/incidents", cookie=self.owner)[2]
+        self.assertEqual([e["status"] for e in events], ["opened", "opened"])
+        due()
+        def pause(*args):
+            self.call("rules/pause", {"token": body["token"]}, self.owner)
+            return {"status": "pass", "detail": "ok"}
+        with patch.object(rules, "evaluate", side_effect=pause):
+            run()
+        self.assertEqual(latest()["status"], "paused")
+        self.assertEqual(self.call("monitor/incidents", cookie=self.owner)[2], events)
+        self.assertEqual(self.call("rules/resume", {"token": body["token"]}, self.owner)[0], 200)
+        with patch.object(rules, "evaluate", return_value={"status": "pass", "detail": "ok"}):
+            run()
+        self.assertEqual(latest()["failures"], 0)
+        self.assertEqual(len(self.call("monitor/incidents", cookie=self.owner)[2]), 4)
+        self.assertEqual(self.call("monitor/incidents", cookie=self.other)[2], [])
