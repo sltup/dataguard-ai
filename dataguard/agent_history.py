@@ -40,13 +40,20 @@ def remember(workspace, owner, query, result):
     source = facts[0] if facts and result["retrieval"] == "duckdb" else {}
     projects = {f["project"] for f in facts}
     project = next(iter(projects)) if len(projects) == 1 else query.get("project") or None
+    question = safe_question(query["question"])
+    if result["retrieval"] == "regulations":
+        project = None
+    if source.get("operation") == "regulations":
+        from .regulations import SCOPES
+        project = source["project"]
+        question = f'Проверка нормативов · {SCOPES[source["scope"]]} · {source["report_date"]}'
     with workspace.transaction() as db:
         db.execute("""
             INSERT INTO agent_turns (owner, created_at, project, project_key, question, route,
                                      decision, connection_id, source_label, table_name, operation)
             VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT id FROM connections WHERE id=? AND user_id=?), ?, ?, ?)
         """, (owner, int(time.time()), project, project.casefold() if project else None,
-              safe_question(query["question"]), result["retrieval"], result["decision"],
+              question, result["retrieval"], result["decision"],
               source.get("ref"), owner, source.get("title"), source.get("table"), source.get("operation")))
 
 
@@ -107,7 +114,7 @@ def recall(workspace, owner, query):
         rows = db.execute("""
             SELECT id, project, question, created_at, source_label, connection_id, table_name FROM agent_turns
             WHERE owner=? AND (?='' OR project_key=?) AND route!='history'
-              AND (?='questions' OR (operation IN ('sum', 'count') AND decision='select'))
+              AND (?='questions' OR (operation IN ('sum', 'count', 'regulations') AND decision='select'))
               AND (?='' OR (operation='sum' AND instr(fold(question), ?) > 0))
             ORDER BY id DESC LIMIT 8
         """, (owner, project, project, kind, needle, needle)).fetchall()

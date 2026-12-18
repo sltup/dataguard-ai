@@ -9,6 +9,9 @@ export function setupAgentPanel({ search, openSource, view = document }) {
   const results = el("agent-search-results");
   const contextLine = el("agent-context");
   const sheet = el("agent-sheet");
+  const regulation = el("agent-regulation");
+  const report = el("agent-report-date");
+  const checking = () => Boolean(regulation.value && regulation.value !== "library");
   const external = el("agent-external");
   function resetExternal() {
     external.checked = false;
@@ -40,7 +43,7 @@ export function setupAgentPanel({ search, openSource, view = document }) {
     panel.hidden = false;
     launcher.setAttribute("aria-expanded", "true");
     shortcut.setAttribute("aria-expanded", "true");
-    form.elements.question.focus({ preventScroll: true });
+    (checking() ? report : form.elements.question).focus({ preventScroll: true });
   }
 
   for (const trigger of [launcher, shortcut]) {
@@ -73,16 +76,32 @@ export function setupAgentPanel({ search, openSource, view = document }) {
 
   function sheetState() {
     const source = sources.get(sheet.value);
-    el("agent-sheet-field").hidden = Boolean(incident) || !sources.size;
-    el("agent-model").hidden = Boolean(source);
-    el("agent-examples").hidden = !source;
+    const library = regulation.value === "library";
+    const check = checking();
+    el("agent-regulation-field").hidden = Boolean(incident);
+    el("agent-report-field").hidden = !check;
+    el("agent-question-field").hidden = check;
+    form.elements.question.disabled = check;
+    sheet.required = report.required = check;
+    report.disabled = !check;
+    el("agent-project").hidden = Boolean(incident || regulation.value);
+    el("agent-regulation-help").hidden = !regulation.value;
+    el("agent-regulation-help").textContent = library
+      ? "Введи код, например Н6 или LCR, либо слова из публикации. Проверяй редакцию и применимость."
+      : !sources.size ? "Сначала загрузи отчёт Excel или CSV в «Мои подключения»."
+      : "Одна строка на дату. Значения в процентах, например 8 для 8%. Период с 01.01 по 18.12.2026.";
+    submit.textContent = check ? "Проверить нормативы" : "Найти ответ";
+    if (sheet.children.length) sheet.children[0].textContent = check ? "Выбери Excel или CSV" : "Проекты и ETL";
+    el("agent-sheet-field").hidden = Boolean(incident) || library || !sources.size;
+    el("agent-model").hidden = Boolean(source || regulation.value);
+    el("agent-examples").hidden = !source || Boolean(regulation.value);
     form.elements.project.readOnly = Boolean(source);
     if (source) form.elements.project.value = source.project;
-    el("agent-external-field").hidden = Boolean(source || incident);
-    el("agent-history-help").hidden = Boolean(source || incident);
-    el("agent-question-label").textContent = source ? "Вопрос по таблице"
+    el("agent-external-field").hidden = Boolean(source || incident || regulation.value);
+    el("agent-history-help").hidden = Boolean(source || incident || regulation.value);
+    el("agent-question-label").textContent = library ? "Код норматива или ключевые слова" : source ? "Вопрос по таблице"
       : incident ? "Вопрос об инциденте" : "Вопрос по проектам и ETL";
-    form.elements.question.placeholder = source ? "Сколько строк?"
+    form.elements.question.placeholder = library ? "Н6 или risk data aggregation" : source ? "Сколько строк?"
       : incident ? "Что подтвердило восстановление?" : "Где упала загрузка ипотечного портфеля?";
   }
 
@@ -115,6 +134,15 @@ export function setupAgentPanel({ search, openSource, view = document }) {
     sheetState();
   }
 
+  regulation.addEventListener("change", () => {
+    clearAnswer();
+    if (regulation.value === "library") {
+      sheet.value = "";
+      form.elements.project.value = "";
+    }
+    sheetState();
+  });
+  report.addEventListener("input", clearAnswer);
   sheet.addEventListener("change", () => {
     clearAnswer();
     if (!sheet.value) form.elements.project.value = "";
@@ -126,6 +154,7 @@ export function setupAgentPanel({ search, openSource, view = document }) {
     clearAnswer();
     incident = next;
     form.reset();
+    report.value = regulation.value = "";
     sheet.value = "";
     sheetState();
     contextLine.hidden = !incident;
@@ -151,6 +180,15 @@ export function setupAgentPanel({ search, openSource, view = document }) {
         const body = view.createElement("p");
         body.textContent = fact.summary;
         item.append(body);
+      }
+      if (["regulation", "publication"].includes(fact.kind) && /^https:\/\/www\.(cbr\.ru|bis\.org)\//.test(fact.url)) {
+        const link = view.createElement("a");
+        link.href = fact.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = fact.document ? fact.document + " · " + fact.clause + " ↗" : fact.clause + " ↗";
+        item.setAttribute("data-check", fact.status || "reference");
+        item.append(link);
       }
       if (fact.records?.length) {
         const details = view.createElement("details");
@@ -180,22 +218,28 @@ export function setupAgentPanel({ search, openSource, view = document }) {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!account || pending) return;
+    if (checking() && (!sources.has(sheet.value) || !report.value)) {
+      status.textContent = "Выбери загруженный отчёт и дату проверки.";
+      return;
+    }
     const request = new AbortController();
     pending = request;
     submit.disabled = true;
     const source = sources.get(sheet.value);
-    status.textContent = source ? "Проверяю данные листа…"
+    status.textContent = regulation.value === "library" ? "Ищу в публикациях…" : source ? "Проверяю данные листа…"
       : incident ? "Сверяюсь с историей инцидента…" : "Ищу в контексте твоих проектов…";
     results.replaceChildren();
     results.hidden = true;
     const { question, project, use_model } = form.elements;
-    const sendExternal = !source && !incident && external.checked;
+    const sendExternal = !regulation.value && !source && !incident && external.checked;
     resetExternal();
     try {
       const response = await search({
-        question: question.value,
-        ...(incident ? { incident_id: incident.id } : source || { project: project.value }),
-        use_model: !source && !sendExternal && use_model.checked,
+        question: checking() ? "Проверить нормативы · " + regulation.value + " · " + report.value : question.value,
+        ...(regulation.value ? { regulation: regulation.value } : {}),
+        ...(checking() ? { report_date: report.value } : {}),
+        ...(regulation.value === "library" ? {} : incident ? { incident_id: incident.id } : source || { project: project.value }),
+        use_model: !regulation.value && !source && !sendExternal && use_model.checked,
         ...(sendExternal ? { provider: "external" } : {}),
       }, request.signal);
       if (pending === request) showAnswer(response);

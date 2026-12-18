@@ -57,6 +57,33 @@ class AgentRagTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
+    def test_regulation_scope_is_explicit_private_and_date_specific(self):
+        book = self.upload(workbook([["date", "Н6", "Н3", "Клиент"], ["2026-11-30", 23, 50, "private-row"],
+                                     ["2026-12-01", 14, 88, "x"], ["2026-12-01", 15, 89, "y"]]))
+        body = dict(question="Проверить нормативы", connection_id=book["id"], table="Платежи",
+                    regulation="basic", report_date="2026-11-30", provider="external")
+        with patch("dataguard.agent_graph.external_selection", side_effect=AssertionError):
+            result = self.ask(**body)
+            library = self.ask(question="Н6", regulation="library", provider="external")
+        self.assertEqual(result["mode"], "regulations")
+        self.assertIn("2026-11-30", result["answer"])
+        self.assertNotIn("private-row", json.dumps(result))
+        self.assertEqual(result["evidence"][1]["code"], "Н6")
+        self.assertEqual(result["evidence"][1]["status"], "outside")
+        self.assertIn("221-И", json.dumps(library, ensure_ascii=False))
+        self.assertNotIn("Банк России", self.ask(question="Мои проекты")["answer"] or "")
+        history = self.ask(question="Что я считал?", project="Казначейство")
+        self.assertEqual(history["evidence"][0]["ref"], book["id"])
+        self.assertIn("2026-11-30", history["answer"])
+        for day in ("2026-12-01", "2026-12-02", "2025-11-30"):
+            self.assertEqual(self.ask(**{**body, "report_date": day})["decision"], "unknown")
+        path = "/api/agent/search"
+        for changes in ({"regulation": None}, {"regulation": "library"}, {"report_date": None},
+                        {"report_date": "2026-02-29"}, {"regulation": "bank"}, {"connection_id": None, "table": None}):
+            self.assertEqual(self.client.post(path, json={**body, **changes}).status_code, 400)
+        self.assertEqual(self.account("rival").post(path, json=body).status_code, 404)
+        self.assertEqual(self.client.post(path, json={**body, "project": "Чужой"}).status_code, 404)
+
     def test_live_sheet_totals_are_exact_by_currency_and_follow_republication(self):
         fixture = self.client.post("/api/monitor-demo", json={"scenario": "cashflow"}).json()
         scope = {"connection_id": fixture["id"], "table": fixture["table"]}

@@ -9,6 +9,7 @@ from .agent_memory import project_name
 from .agent_history import intent, locate_sheet, recall, safe_question
 from .agent_provider import external_selection
 from .agent_tables import read_sheet, sheet_plan
+from .regulations import check_sheet, lookup
 from .investigations import evidence_for, investigation_answer
 
 
@@ -28,6 +29,8 @@ class AgentState(TypedDict, total=False):
 
 def route(state):
     query = state["query"]
+    if query.get("regulation") == "library":
+        return "library"
     if query.get("incident_id") is not None:
         return "incident"
     if query.get("connection_id") is not None:
@@ -67,6 +70,11 @@ def build_graph(server, error_type):
     def history(state):
         return {"facts": recall(workspace, state["owner"], state["query"]), "retrieval": "history"}
 
+    def library(state):
+        facts = lookup(state["query"]["question"])
+        return {"facts": facts, "retrieval": "regulations",
+                "hint": None if facts else "Проверь код норматива или ключевые слова и наличие локального индекса PDF."}
+
     def sheet(state):
         query = state["query"]
         plan = sheet_plan(query["question"])
@@ -79,6 +87,10 @@ def build_graph(server, error_type):
                 or table not in {row["table"] for row in profile["sheets"]}
                 or query.get("project") and query["project"].casefold() != project_name(profile).casefold()):
             raise error_type(404, "Лист не найден.")
+        if query.get("regulation"):
+            facts, hint = check_sheet(profile, table, query["regulation"], query["report_date"])
+            return {"facts": facts, "retrieval": "duckdb", "hint": hint,
+                    "import_id": profile["_sandbox_key"] if facts else None}
         fact = read_sheet(profile, table, plan)
         if not fact:
             return {"facts": [], "retrieval": "duckdb",
@@ -88,6 +100,8 @@ def build_graph(server, error_type):
     def compose(state):
         query, facts = state["query"], state["facts"]
         branch = route(state)
+        if query.get("regulation"):
+            return {"mode": "regulations", "selected": list(range(len(facts)))}
         if branch == "sheet":
             return {"mode": "duckdb", "selected": [0] if facts else []}
         if branch == "history":
@@ -141,8 +155,8 @@ def build_graph(server, error_type):
                            "answer": answer, "evidence": evidence, "hint": state.get("hint")}}
 
     graph = StateGraph(AgentState)
-    graph.add_conditional_edges(START, route, ["projects", "incident", "sheet", "history"])
-    for retrieve in (projects, incident, sheet, history):
+    graph.add_conditional_edges(START, route, ["projects", "incident", "sheet", "history", "library"])
+    for retrieve in (projects, incident, sheet, history, library):
         graph.add_node(retrieve)
         graph.add_edge(retrieve.__name__, "compose")
     graph.add_node(compose)

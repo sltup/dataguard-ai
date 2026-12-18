@@ -223,3 +223,41 @@ test("incident context replaces an in-flight project search and stays attached o
   assert.equal(el("agent-search-status").textContent, "");
   assert.equal(project.value, "");
 });
+
+test("regulatory mode binds scope and date to the selected import and clears stale checks", async () => {
+  const { view, el, submit } = workspace();
+  const requests = [];
+  const agent = setupAgentPanel({ view, search: async (body) => {
+    requests.push(body);
+    return { answer: "Проверка", evidence: ["https://www.cbr.ru/doc", "https://www.cbr.ru.evil.org/"].map(
+      url => ({ kind: "regulation", project: "ЦБ", title: "Н6", summary: "23%", clause: "3.2", url })) };
+  } });
+  agent.setAccount("owner");
+  agent.setSources([{ id: 8, engine: "duckdb", project: "Банк", label: "Книга", sheets: [{ table: "Данные" }] }]);
+  const scope = el("agent-regulation");
+  scope.value = "basic";
+  scope.dispatchEvent(new Event("change"));
+  assert.equal(el("agent-report-field").hidden, false);
+  submit();
+  await setImmediate();
+  assert.equal(requests.length, 0);
+  el("agent-sheet").value = el("agent-sheet").children[1].value;
+  el("agent-sheet").dispatchEvent(new Event("change"));
+  el("agent-report-date").value = "2026-11-30";
+  submit();
+  await setImmediate();
+  assert.equal(requests[0].regulation, "basic");
+  assert.equal(requests[0].report_date, "2026-11-30");
+  assert.equal(requests[0].connection_id, 8);
+  const hits = el("agent-search-results");
+  assert.equal(hits.children[0].children.at(-1).href, "https://www.cbr.ru/doc");
+  assert.equal(hits.children[1].children.at(-1).href, undefined);
+  scope.value = "library";
+  scope.dispatchEvent(new Event("change"));
+  assert.equal(hits.children.length, 0);
+  submit();
+  await setImmediate();
+  assert.equal(requests[1].connection_id, undefined);
+  agent.setAccount(null);
+  assert.equal(scope.value, "");
+});

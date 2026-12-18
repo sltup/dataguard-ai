@@ -1,5 +1,6 @@
 """FastAPI boundary shared by the workspace and the in-process ASGI client."""
 
+from datetime import date
 from threading import BoundedSemaphore
 from typing import Literal
 
@@ -26,12 +27,23 @@ class AgentQuery(BaseModel):
     connection_id: int | None = Field(default=None, gt=0, lt=2**63)
     table: str | None = Field(default=None, min_length=1, max_length=120)
 
+    regulation: Literal["library", "basic", "universal", "systemic", "group", "systemic_group", "basel"] | None = None
+    report_date: str | None = Field(default=None, pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+
     @model_validator(mode="after")
     def check_scope(self):
         if (self.connection_id is None) != (self.table is None):
             raise ValueError("A sheet requires both a connection and table.")
         if self.incident_id is not None and (self.connection_id is not None or self.project):
             raise ValueError("An incident has its own scope.")
+        if self.regulation == "library" and (self.connection_id or self.incident_id or self.project):
+            raise ValueError("The library is public.")
+        if self.regulation and self.regulation != "library":
+            if not self.connection_id or not self.report_date:
+                raise ValueError("Select a sheet and a reporting date.")
+            date.fromisoformat(self.report_date)
+        elif self.report_date is not None:
+            raise ValueError("Select a regulatory scope.")
         if self.provider == "external" and self.use_model:
             raise ValueError("Select exactly one provider.")
         if any("\0" in text for text in (self.question, self.project or "", self.table or "")):

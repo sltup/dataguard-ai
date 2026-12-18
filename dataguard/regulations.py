@@ -1,0 +1,201 @@
+"""Deterministic screening of reported ratios in percentage points, independent of any LLM."""
+
+import re
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal, localcontext
+
+from .agent_memory import project_name
+from .excel_source import open_sandbox, quoted
+from .regulatory_index import DOCUMENTS, search_pages
+
+START = date(2026, 1, 1)
+SNAPSHOT = date(2026, 12, 18)
+SCOPES = {
+    "basic": "Базовая лицензия",
+    "universal": "Универсальная лицензия",
+    "systemic": "СЗКО вне группы",
+    "group": "Банковская группа",
+    "systemic_group": "Группа с головной СЗКО",
+    "basel": "Basel · международные ориентиры",
+}
+
+
+@dataclass(frozen=True)
+class Rule:
+    code: str
+    title: str
+    bound: str
+    source: str
+    clause: str
+    page: int
+
+    def card(self):
+        doc = DOCUMENTS[self.source]
+        return dict(kind="regulation", code=self.code, title=self.code + " · " + self.title,
+                    project="Ориентир Basel" if self.source == "basel" else "Банк России",
+                    document=doc.title, clause=self.clause, page=self.page, url=doc.url + f"#page={self.page}",
+                    snapshot=SNAPSHOT.isoformat(), operator=self.bound[0], limit_pct=self.bound[1:])
+
+
+UNIVERSAL = (
+    Rule("Н1.0", "Достаточность капитала", "≥8", "cbr", "2.2", 12),
+    Rule("Н1.1", "Базовый капитал", "≥4.5", "cbr", "2.2", 12),
+    Rule("Н1.2", "Основной капитал", "≥6", "cbr", "2.2", 12),
+    Rule("Н1.4", "Финансовый рычаг", "≥3", "cbr", "2.2", 12),
+    Rule("Н2", "Мгновенная ликвидность", "≥15", "cbr", "4.2", 42),
+    Rule("Н3", "Текущая ликвидность", "≥50", "cbr", "4.3", 43),
+    Rule("Н4", "Долгосрочная ликвидность", "≤120", "cbr", "4.5", 44),
+    Rule("Н6", "Риск на заёмщика или группу", "≤25", "cbr", "5.10", 49),
+    Rule("Н7", "Крупные кредитные риски", "≤800", "cbr", "6.3", 50),
+    Rule("Н25", "Риск на связанных с банком лиц", "≤20", "cbr", "7.4", 50),
+    Rule("Н12", "Вложения в доли и акции", "≤25", "cbr", "8.3", 51),
+)
+BASIC = (
+    Rule("Н1.0", "Достаточность капитала", "≥8", "basic", "2.2", 24),
+    Rule("Н1.2", "Основной капитал", "≥6", "basic", "2.2", 24),
+    Rule("Н3", "Текущая ликвидность", "≥50", "basic", "3.1", 39),
+    Rule("Н6", "Риск на заёмщика или группу", "≤20", "basic", "3.2", 40),
+    Rule("Н25", "Риск на связанных с банком лиц", "≤20", "basic", "3.3", 40),
+)
+GROUP = (
+    Rule("Н20.0", "Достаточность капитала группы", "≥8", "group", "3.8", 47),
+    Rule("Н20.1", "Базовый капитал группы", "≥4.5", "group", "3.8", 47),
+    Rule("Н20.2", "Основной капитал группы", "≥6", "group", "3.8", 47),
+    Rule("Н20.4", "Финансовый рычаг группы", "≥3", "group", "3.11", 48),
+    Rule("Н21", "Риск на заёмщика или группу", "≤25", "group", "3.12.1", 48),
+    Rule("Н22", "Крупные кредитные риски", "≤800", "group", "3.13", 49),
+)
+SINGLE_LIQUIDITY = (
+    Rule("Н27", "Краткосрочная ликвидность", "≥100", "nkl", "1.5", 10),
+    Rule("Н29", "Чистое стабильное фондирование", "≥100", "nsfr", "1.5", 50),
+)
+GROUP_LIQUIDITY = (
+    Rule("Н26", "Краткосрочная ликвидность группы", "≥100", "nkl", "1.5", 10),
+    Rule("Н28", "Чистое стабильное фондирование группы", "≥100", "nsfr", "1.5", 50),
+)
+BASEL = (
+    Rule("CET1", "Базовый капитал к RWA", "≥4.5", "basel", "RBC20.1", 139),
+    Rule("TIER1", "Капитал первого уровня к RWA", "≥6", "basel", "RBC20.1", 139),
+    Rule("TOTAL_CAPITAL", "Совокупный капитал к RWA", "≥8", "basel", "RBC20.1", 139),
+    Rule("LEVERAGE", "Финансовый рычаг", "≥3", "basel", "LEV20.7", 789),
+    Rule("LCR", "Покрытие ликвидности вне стресса", "≥100", "basel", "LCR20.5", 823),
+    Rule("NSFR", "Чистое стабильное фондирование", "≥100", "basel", "NSF20.2", 912),
+    Rule("LEX", "Обычные экспозиции к Tier 1", "≤25", "basel", "LEX20.1", 943),
+    Rule("LEX_GSIB", "Только G-SIB к другой G-SIB", "≤15", "basel", "LEX20.1", 943),
+)
+RULES = {"basic": BASIC, "universal": UNIVERSAL, "group": GROUP, "systemic": UNIVERSAL + SINGLE_LIQUIDITY,
+         "systemic_group": GROUP + GROUP_LIQUIDITY, "basel": BASEL}
+PRIORITY = {"outside": 0, "review": 1, "invalid": 2, "within": 3, "missing": 4}
+
+
+def canonical(value):
+    return re.sub(r"^[HN](?=\d)", "Н", value.strip().upper())
+
+
+def lookup(question):
+    codes = {canonical(x) for x in re.findall(r"\b(?:[НHN]\d+(?:\.\d+)?|[A-Z][A-Z_0-9]*)\b", question, re.I)}
+    documents = set(re.findall(r"\b\d+[-‑–][ИПУ]\b", question.upper().replace("‑", "-").replace("–", "-")))
+    clauses = set(re.findall(r"\b[A-Z]{3}\d+\.\d+\b", question.upper()))
+    sources = {"basic": "базов", "cbr": "универсальн"}
+    cards = []
+    for rule in UNIVERSAL + BASIC + GROUP + SINGLE_LIQUIDITY + GROUP_LIQUIDITY + BASEL:
+        if rule.code not in codes and rule.clause not in clauses:
+            continue
+        if documents and DOCUMENTS[rule.source].title.split()[0] not in documents:
+            continue
+        if rule.source in sources and "лиценз" in question.casefold() and sources[rule.source] not in question.casefold():
+            continue
+        label = {"basic": "Базовая лицензия", "cbr": "Универсальная лицензия", "group": "Группа с банком во главе",
+                 "basel": SCOPES["basel"], "nkl": "СЗКО", "nsfr": "СЗКО"}[rule.source]
+        cards.append(dict(**rule.card(), summary=f"{label} · {rule.code} {rule.bound}%. Базовый порог без надбавок и исключений."))
+    if cards or any(re.fullmatch(r"Н\d+(\.\d+)?", code) for code in codes):
+        return cards
+    if documents:
+        matches = [doc for doc in DOCUMENTS.values() if doc.title.split()[0] in documents]
+    elif question.casefold().strip() in {"базель", "basel", "basel framework"}:
+        matches = [DOCUMENTS["basel"]]
+    elif re.fullmatch(r"bcbs\s*239", question.strip(), re.I):
+        matches = [DOCUMENTS["bcbs239"]]
+    else:
+        return search_pages(question)
+    return [dict(kind="publication", project="Архив публикаций", title=doc.title, page=doc.first,
+                 clause=f"PDF, с. {doc.first}", url=doc.url + f"#page={doc.first}",
+                 summary=f"{doc.title} · страницы {doc.first}–{doc.last}. Проверь редакцию на отчётную дату.")
+            for doc in matches]
+
+
+def number(value):
+    text = str(value).strip().replace(",", ".")
+    if len(text) > 40 or not re.fullmatch(r"[+-]?[0-9]+(?:\.[0-9]+)?", text):
+        raise ValueError("Invalid percentage")
+    return Decimal(text)
+
+
+def compare(rule, fields):
+    card = rule.card()
+    candidates = [v for k, v in fields.items() if re.sub(r"_\d+$", "", canonical(k)) == rule.code]
+    summary = f"Порог {rule.bound}%"
+    if not candidates or len(candidates) == 1 and candidates[0] in (None, ""):
+        return dict(**card, status="missing", summary=summary + " · нет значения")
+    try:
+        if len(candidates) != 1 or not any(canonical(k) == rule.code for k in fields):
+            raise ValueError("Ambiguous input")
+        value = number(candidates[0])
+    except ValueError:
+        return dict(**card, status="invalid", summary=summary + " · проверь число и дубли столбца")
+    with localcontext() as context:
+        context.prec = 48
+        margin = value - Decimal(card["limit_pct"])
+        if card["operator"] == "≤":
+            margin = -margin
+    if not margin:
+        margin = Decimal(0)
+    status = "within" if margin >= 0 else "outside"
+    if rule.code == "LCR" and margin < 0:
+        status = "review"
+    label = {"outside": "Отклонение", "within": "В пределах порога", "review": "Уточни условия стресса"}[status]
+    return dict(**card, status=status, value_pct=str(value), margin_pp=str(margin),
+                summary=f"{label} · факт {value:f}% · порог {rule.bound}% · запас {margin:+f} п.п.")
+
+
+def assess(scope, day, fields):
+    if scope not in RULES or not START <= date.fromisoformat(day) <= SNAPSHOT:
+        raise ValueError("Unsupported scope or date")
+    return sorted((compare(rule, fields) for rule in RULES[scope]), key=lambda f: PRIORITY[f["status"]])
+
+
+def check_sheet(profile, table, scope, day):
+    import duckdb
+
+    if not START <= date.fromisoformat(day) <= SNAPSHOT:
+        return [], "Набор правил ограничен датами 01.01–18.12.2026."
+    try:
+        with closing(open_sandbox(profile["_sandbox_path"], read_only=True)) as db:
+            cols = [row[0] for row in db.execute("SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema='main' AND table_name=?", [table]).fetchall()]
+            dates = [c for c in cols if re.fullmatch(r"(?:date|report_date|отчетная дата|отчётная дата|дата)(?:_\d+)?", c, re.I)]
+            if len(dates) != 1:
+                return [], "Нужен один столбец отчётной даты, например date."
+            codes = {rule.code for rule in RULES[scope]}
+            metrics = [c for c in cols if re.sub(r"_\d+$", "", canonical(c)) in codes]
+            if not metrics:
+                return [], "В этой таблице нет показателей выбранного периметра."
+            fields = ", ".join(quoted(c) for c in metrics)
+            rows = db.execute(f"SELECT {fields} FROM {quoted(table)} WHERE CAST({quoted(dates[0])} AS VARCHAR)=? LIMIT 2",
+                              [day]).fetchall()
+    except duckdb.Error:
+        return [], "Не удалось прочитать отчёт."
+    if len(rows) != 1:
+        return [], "Нужна ровно одна строка на выбранную дату в формате ГГГГ-ММ-ДД."
+    checks = assess(scope, day, dict(zip(metrics, rows[0], strict=True)))
+    states = [f["status"] for f in checks]
+    gaps = states.count("missing") + states.count("invalid")
+    summary = (f"{SCOPES[scope]} · {day}\nЗа порогом — {states.count('outside')} · уточнить — {states.count('review')} · "
+               f"в пределах — {states.count('within')} · без оценки — {gaps}.\n"
+               "Сверка готовых коэффициентов без надбавок и исключений. Не заключение о соответствии.")
+    source = dict(kind="sheet", ref=profile["id"], table=table, project=project_name(profile),
+                  title=f'{profile["label"]} · {table}', operation="regulations", scope=scope,
+                  report_date=day, summary=summary)
+    return [source, *checks], None
