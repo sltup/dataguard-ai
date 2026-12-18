@@ -155,6 +155,48 @@ class ApiTest(unittest.TestCase):
     call = live.LiveMonitoringTest.call
     signup = live.LiveMonitoringTest.signup
 
+    def test_metadata_only_path_never_samples_or_schedules(self):
+        for engine in ("impala", "greenplum"):
+            with self.subTest(engine=engine):
+                status, _, entry = self.call("connections", {
+                    "label": engine, "engine": engine, "host": "warehouse.example", "schema": "risk",
+                    "username": "reader", "database": "bank",
+                }, self.owner)
+                self.assertEqual(status, 201)
+                source = {"id": entry["id"], "table": "loan_balances"}
+                driver = Mock()
+                cursor = driver.cursor.return_value
+                cursor.fetchmany.return_value = cursor.fetchall.return_value = COLUMNS
+                with patch("dataguard.table_source.open_source", return_value=driver) as connect:
+                    self.assertEqual(self.call("rules/schema", source, self.other)[0], 404)
+                    self.assertEqual(self.call("rules/schema", {**source, "monitor": True}, self.owner)[0], 400)
+                    with self.server.jobs.monitor_slot(1, entry, entry["id"]):
+                        self.assertEqual(self.call("rules/schema", source, self.owner)[0], 409)
+                    connect.assert_not_called()
+                    status, _, info = self.call("rules/schema", {**source, "password": "transient-demo"}, self.owner)
+                    self.assertEqual(status, 200, info)
+                    self.assertEqual([c["name"] for c in info["columns"]], ["amount", "day", "code"])
+                    cursor.execute.assert_called_once()
+                    query = cursor.execute.call_args.args[0]
+                    self.assertIn("DESCRIBE" if engine == "impala" else "information_schema.columns", query)
+                    self.assertNotIn("transient-demo", str(info))
+                status, _, draft = self.call("rules/preview", {**source, "text": TEXT,
+                                             "day_column": "day", "day": "2026-12-01"}, self.owner)
+                self.assertEqual((status, draft["status"]), (200, "ready"))
+                self.assertTrue(draft["credential_env"])
+                self.assertEqual(self.call("rules", cookie=self.owner)[2], [])
+                self.assertEqual(self.call("monitors", cookie=self.owner)[2], [])
+
+    def test_metadata_only_path_rejects_empty_or_local_sources(self):
+        self.prepare()
+        self.assertEqual(self.call("rules/schema", self.source, self.owner)[0], 400)
+        _, _, entry = self.call("connections", {"label": "impala", "engine": "impala", "host": "test.example",
+                                               "schema": "risk", "username": "reader"}, self.owner)
+        with patch("dataguard.table_source.open_source") as connect:
+            connect.return_value.cursor.return_value.fetchmany.return_value = []
+            self.assertEqual(self.call("rules/schema", {"id": entry["id"], "table": "missing"}, self.owner)[0], 404)
+        self.assertEqual(self.server.jobs.active_scopes, set())
+
     def prepare(self):
         self.server.monitor_stop.set()
         for thread in self.server.rule_worker.threads:

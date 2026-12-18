@@ -246,3 +246,6 @@ body:has(#signed-in:not([hidden])) .workspace { max-width: 1800px; padding: 26px
 #rule-list td { white-space: normal; overflow-wrap: anywhere; min-width: 115px; }
 #rule-list small { display: block; margin-top: 5px; color: var(--muted); line-height: 1.4; }
 #rule-list [data-status="pass"] { color: var(--accent); }
+#rule-fields { margin: 0 16px 10px; border-radius: 12px; background: var(--panel-2); overflow-wrap: anywhere; }
+#rule-fields summary { font-size: 14px; padding: 10px 12px; }
+#rule-field-list { max-height: 14rem; margin: 0; padding: 0 12px 12px; overflow: auto; font: 14px/1.6 var(--mono); }

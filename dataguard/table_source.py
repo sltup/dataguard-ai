@@ -246,6 +246,10 @@ def list_tables(profile, password):
     return {"tables": [row[0] for row in rows[:TABLE_LIMIT]], "limited": len(rows) > TABLE_LIMIT}
 
 
+def rule_columns(metadata):
+    return [{"name": n, "type": t} for n, t in metadata if len(t) <= 128 and len(n) <= 256]
+
+
 def read_columns(cursor, engine, schema, table):
     if engine == "impala":
         query = f"DESCRIBE {identifier(schema, engine)}.{identifier(table, engine)}"
@@ -339,7 +343,7 @@ def profile_table(profile, password, table, limit, *, role_advisor=None):
         "table": qualified_name,
         "base_currency": BASE_CURRENCY,
         "mart": {"name": qualified_name, "product_id": product_id, "status": status},
-        **({"rule_columns": [{"name": n, "type": t} for n, t in metadata if len(t) <= 128 and len(n) <= 256]}
+        **({"rule_columns": rule_columns(metadata)}
            if profile["engine"] in ("impala", "greenplum") else {}),
         "column_limit": MAX_COLUMNS,
         "columns_limited": len(metadata) > MAX_COLUMNS,

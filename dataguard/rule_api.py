@@ -12,6 +12,7 @@ from fastapi import Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from .custom_rules import extract, interpret
+from .table_source import MAX_DISTRIBUTED_FIELDS, read_columns, rule_columns, source_cursor
 from .monitoring import MAX_INTERVAL, MIN_INTERVAL, credential_key
 
 
@@ -56,9 +57,16 @@ class Document(Body):
     data: str = Field(max_length=1398104)
 
 
-class Preview(Body):
+class Source(Body):
     id: int = Field(gt=0, lt=2**63)
     table: str = Field(min_length=1, max_length=256)
+
+
+class SchemaRequest(Source):
+    password: str = Field(default="", max_length=2048, repr=False)
+
+
+class Preview(Source):
     text: str = Field(min_length=1, max_length=700)
     day_column: str = Field(default="", max_length=256)
     day: str = Field(default="", max_length=10)
@@ -78,6 +86,26 @@ class Confirmation(Token):
 def install_rule_routes(app, server, owner, error):
     state = server.state
     setup_rules(state)
+
+    @app.post("/api/rules/schema")
+    def schema(request: Request, body: SchemaRequest):
+        user = owner(request)
+        profile = state.connection(user, body.id)
+        engine = profile["engine"]
+        if engine not in ("impala", "greenplum") or not body.table.strip() or "\0" in body.table:
+            raise error(400, "Выбери витрину Impala или Greenplum.")
+        with server.jobs.monitor_slot(user, profile, body.id) as acquired:
+            if not acquired:
+                raise error(409, "Аккаунт или координатор занят расчётом. Повтори позже.")
+            with source_cursor(profile, body.password) as cursor:
+                metadata = read_columns(cursor, engine, profile["schema"], body.table)
+        columns = rule_columns(metadata)
+        if not columns:
+            raise error(404, "Нет доступных полей. Проверь витрину и права чтения схемы.")
+        report = {"columns": columns, "limited": len(metadata) >= MAX_DISTRIBUTED_FIELDS
+                  or len(columns) != len(metadata)}
+        remember_schema(state, user, profile, body.table, report, body.password)
+        return report
 
     @app.post("/api/rules/document")
     def document(request: Request, body: Document):

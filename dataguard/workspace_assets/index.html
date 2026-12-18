@@ -171,6 +171,7 @@
                 <label class="checkbox"><input type="checkbox" name="use_model"> Уточнять роли через локального агента</label>
                 <div class="monthly-actions">
                   <button class="primary" type="submit" id="analyze">Профилировать витрину</button>
+                  <button class="secondary" type="button" id="schema-rule" hidden>Правило без выборки</button>
                   <button class="secondary" type="button" id="inspect-dbt" hidden>Проверить сборку dbt</button>
                 </div>
               </form>
@@ -428,6 +429,7 @@
             </form>
           </section>
 
+          <div id="rule-dock"></div>
           <section id="report" hidden aria-labelledby="report-title">
             <div class="report-heading">
               <div><h2 id="report-title" tabindex="-1"></h2><p id="sample-explanation" class="hint"></p></div>
@@ -460,6 +462,10 @@
             </article>
             <details id="rule-editor" class="card table-panel setup-panel">
               <summary>Добавить своё правило</summary>
+              <details id="rule-fields" hidden>
+                <summary id="rule-field-count"></summary>
+                <pre id="rule-field-list" tabindex="0"></pre>
+              </details>
               <form id="rule-form" class="workspace-form">
                 <label>Одно условие для этой витрины
                   <textarea id="rule-text" rows="3" maxlength="16000" required placeholder="Доля пропусков в «amount» не более 5%"></textarea>

@@ -1,4 +1,4 @@
-import { setupRules } from "./custom_rules.mjs";
+import { openSchema, setupRules } from "./custom_rules.mjs";
 import { setupInvestigations } from "./investigations.mjs";
 import { condition, historyStrip, renderOverview, tip } from "./monitor_dashboard.mjs";
 import { setupAgentPanel } from "./agent_panel.mjs";
@@ -135,6 +135,8 @@ function controlState() {
   el("background-cohort").disabled = el("compare-monthly").disabled;
   el("start-portfolio-risk").disabled = busy || !activeMart;
   el("import-dbt").disabled = busy || !dbtEngines.has(selectedProfile()?.engine);
+  el("schema-rule").hidden = !["impala", "greenplum"].includes(selectedProfile()?.engine);
+  el("schema-rule").disabled = busy || !tableName.value.trim();
   el("inspect-dbt").disabled = busy || !tableName.value.trim();
   const file = ["sqlite", "duckdb"].includes(selectedProfile()?.engine);
   el("source-password-label").hidden = file;
@@ -1381,7 +1383,10 @@ add.addEventListener("submit", (event) => {
 });
 
 selection.addEventListener("change", resetSelection);
-tableName.addEventListener("input", controlState);
+tableName.addEventListener("input", () => {
+  if (el("rule-dock").childElementCount) rules.reset();
+  controlState();
+});
 el("inspect-dbt").addEventListener("click", () => perform(async () => {
   const result = await api("dbt/lineage", { id: Number(selection.value), table: tableName.value });
   renderDbtLineage(result);
@@ -1457,6 +1462,16 @@ el("show-tables").addEventListener("click", () => perform(async () => {
   info.hidden = false;
   message("");
 }, "Ищу источники витрин…"));
+
+el("schema-rule").addEventListener("click", () => perform(async () => {
+  const selected = { id: Number(selection.value), table: tableName.value };
+  activeMart = null;
+  rules.reset();
+  el("report").hidden = true;
+  renderDbtLineage(null);
+  await openSchema(api, rules, selected, selectedProfile().engine, sourcePassword.value);
+  message("Схема получена. Данные будут проверены после подтверждения правила.");
+}, "Читаю только имена и типы полей…"));
 
 analysis.addEventListener("submit", (event) => {
   event.preventDefault();

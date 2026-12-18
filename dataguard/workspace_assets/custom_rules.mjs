@@ -11,9 +11,15 @@ export function reading(item) {
   return [labels[item.status] || "Нет результата", item.detail].filter(Boolean).join(" · ");
 }
 
+export async function openSchema(api, editor, source, engine, password) {
+  const {columns, limited} = await api("rules/schema", {...source, password});
+  editor.open(source, engine, columns, {limited});
+}
+
 export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, message }) {
   const el = id => document.getElementById("rule-" + id);
   const editor = el("editor"), form = el("form"), verify = el("confirm"), note = el("note");
+  const home = editor.nextElementSibling;
   let source = null, revision = 0, draft = null, rendered = "", session = 0;
 
   function status(text = "", error = false) {
@@ -36,12 +42,17 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
     source = null;
     form.reset();
     editor.open = false;
+    editor.hidden = true;
+    el("fields").hidden = true;
+    el("fields").open = false;
+    el("field-list").textContent = el("field-count").textContent = "";
+    if (editor.parentElement === el("dock")) home.before(editor);
     el("extraction").hidden = true;
     el("column").replaceChildren();
     for (const key of ["examples", "target", "meaning", "policy", "example", "boundary"]) el(key).textContent = "";
   }
 
-  function open(mart, engine, columns) {
+  function open(mart, engine, columns, schema = null) {
     reset();
     editor.hidden = !mart || !["duckdb", "postgres", "greenplum", "impala"].includes(engine);
     if (editor.hidden) return;
@@ -51,6 +62,16 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
     el("text").placeholder = example;
     el("examples").textContent = ["Количество строк не менее 100", example, field && "Значение «" + field + "» >= 0"]
       .filter(Boolean).join("   ·   ");
+    if (schema) {
+      el("dock").append(editor);
+      editor.open = true;
+      el("fields").hidden = false;
+      el("field-count").textContent = mart.table + " · доступно полей " + columns.length
+        + (schema.limited ? " · показана часть схемы" : "") + " · без чтения строк";
+      el("field-list").textContent = columns.map(c => c.name + "   " + c.type).join("\n");
+      el("text").focus({preventScroll: true});
+      editor.scrollIntoView({block: "start"});
+    }
     const distributed = ["impala", "greenplum"].includes(engine);
     el("slice").hidden = !distributed;
     el("column").required = el("date").required = distributed;
