@@ -1,4 +1,5 @@
 import { setupInvestigations } from "./investigations.mjs";
+import { condition, historyStrip, renderOverview, tip } from "./monitor_dashboard.mjs";
 import { setupAgentPanel } from "./agent_panel.mjs";
 
 const el = (id) => document.getElementById(id);
@@ -162,6 +163,7 @@ async function perform(task, pending = "Загружаю…") {
 
 function showAccount(username) {
   signedIn = Boolean(username);
+  highlightSection();
   el("signed-out").hidden = Boolean(username);
   el("signed-in").hidden = !username;
   el("account").hidden = !username;
@@ -178,6 +180,9 @@ function showAccount(username) {
     clearTimeout(monitorListPoll);
     monitorListRevision += 1;
     renderedMonitors = "";
+    el("monitor-tip").hidden = el("monitor-charts").hidden = true;
+    el("monitor-coverage").replaceChildren();
+    el("monitor-activity").replaceChildren();
     el("monitor-list").replaceChildren();
     el("monitor-list-table").hidden = true;
     el("monitor-list-note").textContent = "Загружаю расписания…";
@@ -216,6 +221,16 @@ function showAccount(username) {
   }
 }
 
+function highlightSection() {
+  const current = location.hash || (signedIn ? "#monitoring" : "#connections");
+  for (const item of document.querySelectorAll("nav a[href^='#']")) {
+    item.classList.toggle("active", item.hash === current);
+    if (item.hash === current) item.setAttribute("aria-current", "location");
+    else item.removeAttribute("aria-current");
+  }
+}
+window.addEventListener("hashchange", highlightSection);
+window.addEventListener("scroll", () => { el("monitor-tip").hidden = true; }, true);
 function monitorTime(value) {
   return value ? new Date(value).toLocaleString("ru", { dateStyle: "short", timeStyle: "medium" }) : "—";
 }
@@ -237,32 +252,63 @@ function showMonitorSettings(item) {
   el("monitor-toggle").textContent = item.enabled ? "Приостановить" : "Возобновить";
 }
 
+function sourceLink(id, table, label) {
+  const link = document.createElement("a");
+  link.href = "#analysis";
+  link.className = "source-link";
+  link.textContent = table;
+  link.addEventListener("click", event => {
+    event.preventDefault();
+    if (busy) return;
+    if (!connections.some(p => p.id === id)) {
+      message("Источник недоступен. Возможно, подключение удалено.", true);
+      el("banner").scrollIntoView({ block: "center" });
+      return;
+    }
+    selection.value = String(id);
+    resetSelection();
+    tableName.value = table;
+    if (["duckdb", "sqlite"].includes(selectedProfile()?.engine)) analysis.requestSubmit();
+    else {
+      analysis.scrollIntoView({ block: "center" });
+      sourcePassword.focus({ preventScroll: true });
+    }
+  });
+  return tip(link, "Открыть источник · " + (label || connections.find(p => p.id === id)?.label || "Подключение") + " / " + table);
+}
+
 function renderMonitorList(items) {
   const rows = el("monitor-list");
   rows.replaceChildren();
   for (const item of items) {
-    const row = appendRow("monitor-list", [item.table, monitorStatuses[item.status], `${number.format(item.interval_seconds)} с`,
-      monitorTime(item.last_observed_at), monitorTime(item.next_at)]);
-    const source = document.createElement("small");
-    source.textContent = item.label;
-    row.cells[0].append(source);
-    const detail = item.status === "needs_secret" ? item.credential_env : item.issues.join(", ");
-    if (detail) {
-      const note = document.createElement("small");
-      note.textContent = detail;
-      row.cells[1].append(note);
-    }
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "secondary";
-    button.textContent = "Настроить";
-    button.setAttribute("aria-label", `Настроить мониторинг витрины ${item.table}`);
-    button.disabled = busy;
-    button.addEventListener("click", () => {
+    const row = rows.insertRow();
+    const source = row.insertCell();
+    source.append(sourceLink(item.id, item.table, item.label));
+    const note = document.createElement("small");
+    note.textContent = item.label;
+    source.append(note);
+    const state = condition(item);
+    const badge = document.createElement("span");
+    badge.className = "watch-state " + state;
+    badge.textContent = { healthy: "Без сигналов", attention: "Есть сигналы", blocked: "Нужен доступ", paused: "На паузе" }[state];
+    const detail = state === "blocked" ? item.credential_env : item.issues.join(", ");
+    row.insertCell().append(tip(badge, [monitorStatuses[item.status], detail,
+      "Последнее чтение · " + monitorTime(item.last_observed_at)].filter(Boolean).join("\n")));
+    row.insertCell().append(historyStrip(item));
+    const interval = document.createElement("button");
+    interval.type = "button";
+    interval.className = "source-link";
+    const seconds = item.interval_seconds;
+    interval.textContent = seconds % 3600 === 0 ? seconds / 3600 + " ч" : seconds % 60 === 0 ? seconds / 60 + " мин" : seconds + " с";
+    interval.disabled = busy;
+    interval.addEventListener("click", () => {
       showMonitorSettings(item);
       monitorSettings.elements.interval_seconds.focus();
     });
-    row.insertCell().append(button);
+    row.insertCell().append(tip(interval, "Изменить интервал или приостановить мониторинг · " + item.table));
+    const next = row.insertCell();
+    next.textContent = item.next_at ? new Date(item.next_at).toLocaleTimeString("ru") : "—";
+    if (item.next_at) tip(next, "Следующая проверка · " + monitorTime(item.next_at));
   }
   el("monitor-list-table").hidden = !items.length;
   if (editableMonitor && !items.some((item) => item.id === editableMonitor.id && item.table === editableMonitor.table)) {
@@ -275,14 +321,16 @@ async function refreshMonitorList() {
   clearTimeout(monitorListPoll);
   const revision = ++monitorListRevision;
   try {
-    const items = await api("monitors");
+    const overview = await api("monitor/overview");
+    const items = overview.monitors;
     if (revision !== monitorListRevision) return;
-    const rendered = JSON.stringify(items);
+    const rendered = JSON.stringify(overview);
     if (rendered !== renderedMonitors) {
+      renderOverview(overview);
       renderMonitorList(items);
       renderedMonitors = rendered;
     }
-    el("monitor-list-note").textContent = items.length ? "" : "Расписаний пока нет. Подключи мониторинг из профиля витрины.";
+    el("monitor-list-note").textContent = items.length ? "Наведи на отметку для деталей. Нажми на интервал, чтобы его изменить." : "Подключи мониторинг из профиля витрины.";
   } catch {
     if (revision !== monitorListRevision) return;
     el("monitor-list-note").textContent = "Не удалось обновить расписания. Повторяю запрос.";
@@ -326,23 +374,30 @@ function addIncident(event, live) {
     row.insertCell().textContent = cell;
   }
   row.cells[2].className = event.status === "opened" ? "attention" : "positive";
-  const open = document.createElement("button");
-  open.type = "button";
-  open.className = "secondary";
-  open.textContent = "Открыть";
-  open.setAttribute("aria-label", "Открыть карточку · " + event.table_name + " · " + status);
-  open.addEventListener("click", () => { void openIncidentDetails(event.incident_id); });
-  row.insertCell().append(open);
+  if (event.source_id) row.cells[0].replaceChildren(sourceLink(event.source_id, event.table_name, event.source_label));
+  const subtitle = document.createElement("small");
+  subtitle.textContent = event.source_label || "Архив";
+  row.cells[0].append(subtitle);
+  const open = document.createElement("a");
+  open.className = "source-link";
+  open.href = "#incident-details";
+  open.textContent = event.label;
+  open.addEventListener("click", e => {
+    e.preventDefault();
+    void openIncidentDetails(event.incident_id);
+  });
+  row.cells[1].replaceChildren(tip(open, "Открыть карточку №" + event.incident_id + " · " + event.label));
   if (rows.rows.length > 50) rows.deleteRow(-1);
   el("monitor-incidents-table").hidden = false;
   if (live) {
+    void refreshMonitorList();
     el("monitor-live-note").textContent = `${status} · ${event.table_name} · ${event.label}`;
     const toast = el("incident-toast");
     toast.dataset.status = event.status;
     toast.dataset.incidentId = event.incident_id;
     toast.hidden = false;
     el("incident-toast-text").textContent = el("monitor-live-note").textContent;
-    if (activeMart?.id === event.connection_id && !el("demo-stage-panel").hidden) {
+    if (activeMart?.id === event.source_id && !el("demo-stage-panel").hidden) {
       el("demo-stage-note").textContent = event.status === "opened"
         ? "Инцидент получен. Опубликуй исправленную книгу." : "Мониторинг подтвердил исправление.";
     }
@@ -387,7 +442,10 @@ async function openIncidentDetails(id, focus = true) {
     const detail = await api("monitor/incidents/" + id);
     if (revision !== incidentDetailRevision) return;
     title.textContent = detail.label;
-    el("incident-detail-summary").textContent = detail.table_name + " · Инцидент " + detail.id;
+    const summary = el("incident-detail-summary");
+    summary.replaceChildren(detail.source_id ? sourceLink(detail.source_id, detail.table_name, detail.source_label)
+      : detail.table_name);
+    summary.append(" · " + (detail.source_label || "Архив") + " · Инцидент " + detail.id);
     status.textContent = detail.status === "opened" ? "Открыт" : "Устранён · подтверждено повторной проверкой";
     timeline.replaceChildren();
     for (const event of detail.timeline) {
@@ -408,7 +466,7 @@ async function openIncidentDetails(id, focus = true) {
     const askAgent = el("ask-incident-agent");
     askAgent.onclick = () => agentPanel.openIncident(detail, askAgent);
     el("incident-detail-actions").hidden = false;
-    el("incident-recover-link").hidden = detail.status !== "opened" || activeMart?.id !== detail.connection_id
+    el("incident-recover-link").hidden = detail.status !== "opened" || activeMart?.id !== detail.source_id
       || el("demo-stage-panel").hidden;
   } catch (error) {
     if (revision === incidentDetailRevision) status.textContent = error.message || "Карточка недоступна.";
@@ -427,10 +485,12 @@ async function startIncidentFeed(continuing = false) {
       el("monitor-incidents-table").hidden = true;
       latestIncident = 0;
     }
+    el("monitor-live-note").textContent = history.length || latestIncident ? "" : "Событий пока нет. Новые инциденты появятся здесь автоматически.";
     for (const event of history) addIncident(event, continuing);
     monitorFeed = new EventSource("/api/monitor/events?after=" + latestIncident);
-    monitorFeed.onopen = () => { el("monitor-feed-status").textContent = "Лента подключена"; };
+    monitorFeed.onopen = () => { if (revision === monitorRevision) el("monitor-feed-status").textContent = "Лента подключена"; };
     monitorFeed.addEventListener("incident", (message) => {
+      if (revision !== monitorRevision) return;
       const event = JSON.parse(message.data);
       if (event.id > latestIncident) addIncident(event, true);
     });
@@ -1351,7 +1411,8 @@ el("remove-connection").addEventListener("click", () => {
   perform(async () => {
     await api("connections/delete", { id: Number(selection.value) });
     await refreshConnections();
-    await refreshMonitorList();
+    closeIncidentDetails();
+    await Promise.all([refreshMonitorList(), startIncidentFeed()]);
     if (sandbox) await refreshExcelLog();
     message(sandbox ? "Импорт удалён из песочницы." : "Подключение удалено.");
   });

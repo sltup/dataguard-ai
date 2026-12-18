@@ -1,7 +1,6 @@
 """DataGuard workspace for user-owned connections and mart reports."""
 
 import argparse
-import asyncio
 import errno
 import hashlib
 import hmac
@@ -9,24 +8,25 @@ import json
 import os
 import re
 import secrets
-import shutil
+import socket
 import sqlite3
 import time
 from contextlib import closing, contextmanager
-from datetime import date, datetime, timezone
-from http.cookies import CookieError, SimpleCookie
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from threading import BoundedSemaphore, Event
 from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import UUID, uuid4
 
+import uvicorn
+from starlette.responses import JSONResponse, Response, StreamingResponse
+
 from .analysis_jobs import AnalysisJobError, AnalysisJobs
 from .agent_memory import AgentMemory
-from .dbt_lineage import HISTORY_LIMIT, MAX_ARTIFACT_BYTES, build_history, import_artifacts, mart_lineage
-from .excel_source import CSV_MIME, EXCEL_IMPORT_VERSION, EXCEL_MIME, MAX_UPLOAD_BYTES, import_csv, import_workbook
+from .dbt_lineage import HISTORY_LIMIT, build_history, import_artifacts, mart_lineage
+from .excel_source import CSV_MIME, EXCEL_IMPORT_VERSION, EXCEL_MIME, import_csv, import_workbook
 from .investigations import (
-    MAX_LINEAGE_BYTES, InvestigationStore, canonical, demo_incident, evidence_for, investigation_answer, utc_stamp,
+    InvestigationStore, canonical, demo_incident, evidence_for, investigation_answer, utc_stamp,
 )
 from .monitoring import (
     LABELS, MAX_INTERVAL, MIN_INTERVAL, MonitorWorker, credential_key, describe_observation, migrate_incidents,
@@ -203,6 +203,13 @@ class State:
                     FOREIGN KEY (connection_id, table_name)
                         REFERENCES mart_monitors(connection_id, table_name) ON DELETE CASCADE
                 );
+                CREATE TABLE IF NOT EXISTS monitor_points (
+                    id INTEGER PRIMARY KEY, connection_id INTEGER NOT NULL, table_name TEXT NOT NULL,
+                    observed_at TEXT NOT NULL, row_count INTEGER, issues INTEGER NOT NULL,
+                    FOREIGN KEY (connection_id, table_name)
+                        REFERENCES mart_monitors(connection_id, table_name) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS monitor_points_source ON monitor_points(connection_id, table_name, id);
                 CREATE INDEX IF NOT EXISTS monitor_due ON mart_watch_settings(next_at);
                 CREATE TABLE IF NOT EXISTS monitor_incidents (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -213,6 +220,7 @@ class State:
                     code TEXT NOT NULL,
                     status TEXT NOT NULL
                 );
+                CREATE INDEX IF NOT EXISTS monitor_incident_hours ON monitor_incidents(user_id, observed_at);
                 CREATE INDEX IF NOT EXISTS monitor_incidents_owner ON monitor_incidents(user_id, id);
                 CREATE TABLE IF NOT EXISTS workspace_audit (
                     id INTEGER PRIMARY KEY,
@@ -328,6 +336,7 @@ class State:
             if schedule and schedule[3]:
                 conditions = observation_conditions(snapshot, before)
                 snapshot["active_issues"] = transition(db, owner, connection_id, table, observed, before, conditions, snapshot)
+                self.record_point(db, connection_id, table, observed, row_count, snapshot["active_issues"])
                 db.execute("UPDATE mart_monitors SET snapshot = ? WHERE connection_id = ? AND table_name = ?",
                            (json.dumps(snapshot, ensure_ascii=False), connection_id, table))
             return {
@@ -354,14 +363,48 @@ class State:
                 observed = datetime.now(timezone.utc).isoformat()
                 before["active_issues"] = transition(db, owner, connection_id, table, observed, before,
                                                      {"source_unavailable": True}, before)
+                self.record_point(db, connection_id, table, observed, None, before["active_issues"])
                 db.execute("UPDATE mart_monitors SET snapshot = ? WHERE connection_id = ? AND table_name = ?",
                            (json.dumps(before, ensure_ascii=False), connection_id, table))
+
+    @staticmethod
+    def record_point(db, connection_id, table, observed, rows, issues):
+        db.execute("""INSERT INTO monitor_points (connection_id, table_name, observed_at, row_count, issues)
+                      VALUES (?,?,?,?,?)""", (connection_id, table, observed, rows, len(issues)))
+        db.execute("""DELETE FROM monitor_points WHERE connection_id=? AND table_name=? AND id <= (
+                      SELECT id FROM monitor_points WHERE connection_id=? AND table_name=?
+                      ORDER BY id DESC LIMIT 1 OFFSET 36)""", (connection_id, table, connection_id, table))
+
+    def monitor_overview(self, owner):
+        end = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+        start = end - timedelta(hours=24)
+        hours = [{"at": (start + timedelta(hours=i)).isoformat(), "opened": 0, "resolved": 0} for i in range(24)]
+        with self.transaction() as db:
+            db.execute("BEGIN")
+            monitors = {(row["connection_id"], row["table_name"]): dict(self.monitor_item(owner, row), history=[])
+                        for row in self.monitor_rows(db, owner)}
+            for row in db.execute("""
+                SELECT p.connection_id, p.table_name, p.observed_at, p.row_count, p.issues
+                FROM connections c JOIN monitor_points p ON p.connection_id=c.id
+                WHERE c.user_id=? ORDER BY p.id
+            """, (owner,)):
+                item = monitors.get((row[0], row[1]))
+                if item:
+                    item["history"].append({"at": row[2], "rows": row[3], "issues": row[4]})
+            for stamp, status, count in db.execute("""
+                SELECT substr(observed_at,1,13), status, count(*) FROM monitor_incidents
+                WHERE user_id=? AND observed_at>=? AND observed_at<? GROUP BY 1,2
+            """, (owner, start.isoformat(), end.isoformat())):
+                index = int((datetime.fromisoformat(stamp).replace(tzinfo=timezone.utc) - start).total_seconds() // 3600)
+                if 0 <= index < 24:
+                    hours[index][status] = count
+        return {"monitors": list(monitors.values()), "hours": hours}
 
     def monitor_incidents(self, owner, after=None):
         with self.transaction() as db:
             db.row_factory = sqlite3.Row
             rows = db.execute("""
-                SELECT id, incident_id, connection_id, table_name, observed_at, code, status
+                SELECT id, incident_id, connection_id, source_id, source_label, table_name, observed_at, code, status
                 FROM monitor_incidents WHERE user_id = ? AND (? IS NULL OR id > ?)
                 ORDER BY id """ + ("DESC" if after is None else "ASC") + " LIMIT 50",
                 (owner, after, after)).fetchall()
@@ -371,7 +414,7 @@ class State:
         with self.transaction() as db:
             db.row_factory = sqlite3.Row
             rows = db.execute("""
-                SELECT id, incident_id, connection_id, table_name, observed_at, code, status, evidence
+                SELECT id, incident_id, connection_id, source_id, source_label, table_name, observed_at, code, status, evidence
                 FROM monitor_incidents
                 WHERE user_id = ? AND incident_id = (SELECT incident_id FROM monitor_incidents WHERE user_id = ? AND id = ?)
                 ORDER BY id
@@ -386,6 +429,7 @@ class State:
                              "evidence": evidence, "summary": describe_observation(evidence)})
         return {
             "id": latest["incident_id"], "connection_id": latest["connection_id"], "table_name": latest["table_name"],
+            "source_id": latest["source_id"], "source_label": latest["source_label"],
             "code": latest["code"], "label": LABELS[latest["code"]], "status": latest["status"],
             "timeline": timeline,
         }
@@ -656,6 +700,7 @@ class State:
 FILES = {
     "/": (STATIC / "index.html", "text/html; charset=utf-8"),
     "/workspace.mjs": (STATIC / "workspace.mjs", "text/javascript; charset=utf-8"),
+    "/monitor_dashboard.mjs": (STATIC / "monitor_dashboard.mjs", "text/javascript; charset=utf-8"),
     "/agent_panel.mjs": (STATIC / "agent_panel.mjs", "text/javascript; charset=utf-8"),
     "/investigations.mjs": (STATIC / "investigations.mjs", "text/javascript; charset=utf-8"),
     "/workspace.css": (STATIC / "workspace.css", "text/css; charset=utf-8"),
@@ -668,109 +713,51 @@ FILES = {
 }
 
 
-class WorkspaceHandler(BaseHTTPRequestHandler):
-    def log_message(self, *_):
-        # Skip standard request logging. Reports and credentials stay outside logs.
-        pass
+class WorkspaceRequest:
+    """Blocking workspace operations. FastAPI dispatches these in the worker pool."""
 
-    def respond(self, status, content, content_type, cookie=None, *, file_size=None, filename=None):
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(content) if file_size is None else file_size))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy",
-                         "default-src 'self'; style-src 'self' https://fonts.googleapis.com; "
-                         "font-src 'self' https://fonts.gstatic.com; form-action 'self'; frame-ancestors 'none'")
+    def __init__(self, server, request, content):
+        self.server = server
+        self.request = request
+        self.headers = request.headers
+        self.content = content
+
+    def token(self):
+        return self.request.cookies.get(SESSION_COOKIE)
+
+    def json(self, status, data, cookie=None):
+        response = JSONResponse(data, status_code=status)
         if cookie is not None:
             value, age = cookie
             attributes = f"Path=/; HttpOnly; SameSite=Strict; Max-Age={age}"
             if self.server.public_origin:
                 attributes += "; Secure"
-            self.send_header("Set-Cookie", f"{SESSION_COOKIE}={value}; {attributes}")
-        if filename is not None:
-            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
-        self.end_headers()
-        if file_size is None:
-            self.wfile.write(content)
-        else:
-            shutil.copyfileobj(content, self.wfile, length=64 * 1024)
+            response.raw_headers.append((b"Set-Cookie", f"{SESSION_COOKIE}={value}; {attributes}".encode("ascii")))
+        return response
 
-    def json(self, status, data, cookie=None):
-        self.respond(status, json.dumps(data, ensure_ascii=False, allow_nan=False).encode(), "application/json", cookie)
-
-    def token(self):
-        jar = SimpleCookie()
-        try:
-            jar.load(self.headers.get("Cookie", ""))
-        except CookieError:
-            return None
-        token = jar.get(SESSION_COOKIE)
-        return token.value if token else None
-
-    def monitor_stream(self, query):
-        state = self.server.state
-        token = self.token()
-        user = state.user(token)
-        if not user:
+    def dispatch(self):
+        path = self.request.url.path
+        if path == "/api/v1/lineage":
+            return self.accept_lineage()
+        if path == "/api/excel":
+            return self.excel_upload()
+        if path == "/api/dbt/import":
+            return self.dbt_upload()
+        if path == "/api/investigations/events" and not self.server.state.user(self.token()):
             raise RequestError(401, "Войди в рабочее пространство.")
-        values = parse_qs(query, max_num_fields=4)
-        cursor = self.headers.get("Last-Event-ID") or values.get("after", ["0"])[0]
-        if not re.fullmatch(r"[0-9]{1,18}", cursor):
-            raise RequestError(400, "Недопустимый номер события.")
-        if not self.server.stream_slots.acquire(blocking=False):
-            raise RequestError(503, "Достигнут лимит открытых трансляций.")
-        try:
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Accel-Buffering", "no")
-            self.end_headers()
-            self.wfile.write(b"retry: 500\n: connected\n\n")
-            self.wfile.flush()
-            after = int(cursor)
-            expires = time.monotonic() + 18
-            heartbeat = time.monotonic() + 4
-            while time.monotonic() < expires and not self.server.monitor_stop.is_set():
-                if not state.user(token):
-                    return
-                for event in state.monitor_incidents(user[0], after):
-                    after = event["id"]
-                    self.wfile.write(f"id: {after}\nevent: incident\ndata: {canonical(event)}\n\n".encode())
-                    self.wfile.flush()
-                if time.monotonic() >= heartbeat:
-                    self.wfile.write(b": alive\n\n")
-                    self.wfile.flush()
-                    heartbeat = time.monotonic() + 4
-                self.server.monitor_stop.wait(0.35)
-        except (BrokenPipeError, ConnectionResetError, TimeoutError):
-            return
-        finally:
-            self.server.stream_slots.release()
+        return self.route(path, self.body() if self.content is not None else None)
 
     def accept_lineage(self):
         state = self.server.state
         token = self.server.lineage_token
-        headers = self.headers.get_all("Authorization", [])
+        headers = self.headers.getlist("authorization")
         if not token or len(headers) != 1 or not hmac.compare_digest(headers[0].encode("utf-8"), token):
             raise RequestError(401, "Требуется ключ приёмника OpenLineage.")
         with state.transaction() as db:
             owner = db.execute("SELECT id FROM users WHERE username=?", (self.server.lineage_owner,)).fetchone()
         if owner is None:
             raise RequestError(503, "Аккаунт приёмника OpenLineage не настроен.")
-        return self.json(200, {"accepted": bool(state.investigations.ingest(owner[0], [self.lineage_body()]))})
-
-    def lineage_body(self):
-        timeout = self.connection.gettimeout()
-        try:
-            self.connection.settimeout(10)
-            return self.body(MAX_LINEAGE_BYTES)
-        except TimeoutError as error:
-            raise RequestError(408, "Не удалось получить событие OpenLineage целиком.") from error
-        finally:
-            self.connection.settimeout(timeout)
+        return self.json(200, {"accepted": bool(state.investigations.ingest(owner[0], [self.body()]))})
 
     def portfolio_passport(self, owner, body):
         state = self.server.state
@@ -812,7 +799,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
         store = state.investigations
         base = "/api/investigations/"
         if path == base + "bank-ml" and body is None:
-            return self.respond(200, (STATIC / "bank-ml.json").read_bytes(), "application/json")
+            return Response((STATIC / "bank-ml.json").read_bytes(), media_type="application/json")
         if path == base + "reconciliations/jobs" and body is not None:
             request_key = UUID(text_field(body, "request_id", 36)).hex
             request, profiles, passwords = comparison_inputs(state, owner, body)
@@ -880,17 +867,9 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                                        "report": current["report"]})
         raise RequestError(404, "Действие расследования не найдено.")
 
-    def body(self, maximum=16000):
-        if self.headers.get_content_type() != "application/json":
-            raise RequestError(415, "Ожидается запрос JSON.")
+    def body(self):
         try:
-            length = int(self.headers.get("Content-Length", "0"))
-        except ValueError as error:
-            raise RequestError(400, "Некорректный запрос.") from error
-        if not 1 <= length <= maximum:
-            raise RequestError(413, "Некорректный размер запроса.")
-        try:
-            payload = json.loads(self.rfile.read(length))
+            payload = json.loads(self.content)
         except (ValueError, RecursionError) as error:
             raise RequestError(400, "Не удалось прочитать запрос.") from error
         if not isinstance(payload, dict):
@@ -902,14 +881,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
         user = state.user(self.token())
         if not user:
             raise RequestError(401, "Войди в рабочее пространство.")
-        timeout = self.connection.gettimeout()
-        try:
-            self.connection.settimeout(10)
-            body = self.body(MAX_ARTIFACT_BYTES)
-        except TimeoutError as error:
-            raise RequestError(408, "Не удалось получить артефакты dbt целиком.") from error
-        finally:
-            self.connection.settimeout(timeout)
+        body = self.body()
         owner = user[0]
         profile = state.connection(owner, body.get("id"))
         snapshot = import_artifacts(body.get("manifest"), body.get("run_results"), profile["engine"])
@@ -923,7 +895,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
         user = state.user(self.token())
         if not user:
             raise RequestError(401, "Войди в рабочее пространство.")
-        suffix = {EXCEL_MIME: ".xlsx", CSV_MIME: ".csv"}.get(self.headers.get_content_type())
+        suffix = {EXCEL_MIME: ".xlsx", CSV_MIME: ".csv"}.get(self.headers.get("content-type", "").split(";")[0].strip().lower())
         if not suffix:
             raise RequestError(415, "Ожидается файл .xlsx или .csv.")
         filename = unquote(self.headers.get("X-DataGuard-Filename", ""), errors="strict").strip()
@@ -931,22 +903,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                 or any(character in filename for character in "/\\")
                 or any(ord(character) < 32 for character in filename)):
             raise ValueError("Укажи имя файла с подходящим расширением .xlsx или .csv.")
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-        except ValueError as error:
-            raise RequestError(400, "Некорректный размер файла.") from error
-        if not 1 <= length <= MAX_UPLOAD_BYTES:
-            raise RequestError(413, "Размер файла должен быть не больше 8 МБ.")
-        timeout = self.connection.gettimeout()
-        try:
-            self.connection.settimeout(10)
-            content = self.rfile.read(length)
-        except TimeoutError as error:
-            raise RequestError(408, "Не удалось получить файл целиком.") from error
-        finally:
-            self.connection.settimeout(timeout)
-        if len(content) != length:
-            raise RequestError(400, "Не удалось получить файл целиком.")
+        content = self.content
         project = unquote(self.headers.get("X-DataGuard-Project", ""), errors="strict").strip() or "Личное"
         if len(project) > 128 or any(ord(char) < 32 for char in project):
             raise ValueError("Укажи название проекта длиной до 128 символов.")
@@ -959,12 +916,19 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
         if artifact is None:
             raise RequestError(404, "Выгрузка Parquet недоступна для этого расчёта.")
         try:
-            with artifact.open("rb") as stream:
-                size = os.fstat(stream.fileno()).st_size
-                if size != metadata["size_bytes"]:
-                    raise RequestError(404, "Выгрузка Parquet недоступна для этого расчёта.")
-                return self.respond(200, stream, PARQUET_MIME, file_size=size,
-                                    filename=f"dataguard-cohort-{job_id}.parquet")
+            stream = artifact.open("rb")
+            size = os.fstat(stream.fileno()).st_size
+            if size != metadata["size_bytes"]:
+                stream.close()
+                raise RequestError(404, "Выгрузка Parquet недоступна для этого расчёта.")
+
+            def chunks():
+                with stream:
+                    yield from iter(lambda: stream.read(65536), b"")
+
+            return StreamingResponse(chunks(), media_type=PARQUET_MIME, headers={
+                "Content-Length": str(size), "Content-Disposition": f'attachment; filename="dataguard-cohort-{job_id}.parquet"',
+            })
         except FileNotFoundError as error:
             raise RequestError(404, "Выгрузка Parquet недоступна для этого расчёта.") from error
 
@@ -1010,7 +974,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                 raise ValueError("Укажи интервал или состояние мониторинга.")
             return self.json(200, state.edit_monitor(owner, profile["id"], table, interval=interval, enabled=enabled))
         if path == "/api/monitor/incidents" and body is None:
-            query = parse_qs(urlsplit(self.path).query, max_num_fields=4)
+            query = parse_qs(self.request.url.query, max_num_fields=4)
             after = query.get("after", [None])[0]
             if after is not None and not re.fullmatch(r"[0-9]{1,18}", after):
                 raise RequestError(400, "Недопустимый номер события.")
@@ -1047,11 +1011,6 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                 raise RequestError(409, "Сначала настрой интервал и подключи мониторинг.")
             publish_demo(profile["_sandbox_path"], scenario, faulty=stage == "fault")
             return self.json(200, {"stage": stage})
-        if path == "/api/agent/search" and body is not None:
-            from .agent_api import query_agent
-
-            status, data = asyncio.run(query_agent(self.server, body, token, SESSION_COOKIE))
-            return self.json(status, data)
         if path.startswith("/api/investigations/"):
             return self.investigation_route(owner, path, body)
         if path == "/api/connections" and body is None:
@@ -1179,98 +1138,45 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                                                        target=target, history_days=history_days, **optional_columns))
         raise RequestError(404, "Страница не найдена.")
 
-    def handle_request(self, post):
-        try:
-            hosts = self.headers.get_all("Host", [])
-            if [host.lower() for host in hosts] != [self.server.expected_host]:
-                raise RequestError(403, "Открой DataGuard по адресу рабочего пространства.")
-            url = urlsplit(self.path)
-            path = url.path
-            if not post and path == "/api/monitor/events":
-                return self.monitor_stream(url.query)
-            if post and path == "/api/v1/lineage":
-                return self.accept_lineage()
-            if post and self.headers.get_all("Origin") != [self.server.origin]:
-                raise RequestError(403, "Запрос отклонён. Повтори действие на странице DataGuard.")
-            if not post and path == "/healthz":
-                return self.json(200, {"status": "ok"})
-            if post and path == "/api/excel":
-                return self.excel_upload()
-            if post and path == "/api/dbt/import":
-                return self.dbt_upload()
-            if post and path == "/api/investigations/events":
-                if not self.server.state.user(self.token()):
-                    raise RequestError(401, "Войди в рабочее пространство.")
-                return self.route(path, self.lineage_body())
-            if path.startswith("/api/"):
-                return self.route(path, self.body() if post else None)
-            if not post and path in FILES:
-                file, content_type = FILES[path]
-                return self.respond(200, file.read_bytes(), content_type)
-            raise RequestError(404, "Страница не найдена.")
-        except (RequestError, AnalysisJobError) as error:
-            self.json(error.status, {"error": str(error)})
-        except ValueError as error:
-            self.json(400, {"error": str(error)})
-        except ImportError:
-            self.json(503, {"error": "Драйвер источника не установлен. См. инструкции в README."})
-        except SourceError as error:
-            self.json(502, {"error": str(error)})
-        except (BrokenPipeError, ConnectionResetError):
-            return
-        except Exception:
-            self.json(500, {"error": "Сервер не смог обработать запрос."})
 
-    def do_GET(self):
-        self.handle_request(False)
-
-    def do_POST(self):
-        self.handle_request(True)
-
-
-class WorkspaceServer(ThreadingHTTPServer):
-    daemon_threads = False
+class WorkspaceServer:
     jobs = None
     agent_memory = None
     state_lock = None
     monitor_worker = None
+    http = None
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self):
         self.request_slots = BoundedSemaphore(24)
         self.stream_slots = BoundedSemaphore(8)
         self.monitor_stop = Event()
-        super().__init__(*args, **kwargs)
+        self.stopped = Event()
+        self.stopped.set()
+        self.socket = socket.socket()
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 
-    def get_request(self):
-        request, address = super().get_request()
-        request.settimeout(20)
-        return request, address
+    def __enter__(self):
+        return self
 
-    def process_request(self, request, client_address):
-        if not self.request_slots.acquire(blocking=False):
-            try:
-                request.settimeout(0.5)
-                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
-            except OSError:
-                pass
-            finally:
-                self.shutdown_request(request)
-            return
+    def __exit__(self, *exc):
+        self.server_close()
+
+    def serve_forever(self, poll_interval=None):
+        self.stopped.clear()
         try:
-            super().process_request(request, client_address)
-        except Exception:
-            self.request_slots.release()
-            raise
-
-    def process_request_thread(self, request, client_address):
-        try:
-            super().process_request_thread(request, client_address)
+            self.http.run(sockets=[self.socket])
         finally:
-            self.request_slots.release()
+            self.stopped.set()
+
+    def shutdown(self):
+        self.monitor_stop.set()
+        if self.http:
+            self.http.should_exit = True
+        self.stopped.wait()
 
     def server_close(self):
-        self.monitor_stop.set()
-        super().server_close()
+        self.shutdown()
+        self.socket.close()
         try:
             if self.monitor_worker is not None:
                 self.monitor_worker.thread.join()
@@ -1327,13 +1233,14 @@ def normalize_public_origin(origin):
 
 def create_server(port, state_path, *, public_origin=None, signup_code=None):
     public = normalize_public_origin(public_origin)
-    server = WorkspaceServer(("127.0.0.1", port), WorkspaceHandler, bind_and_activate=False)
+    server = WorkspaceServer()
     try:
         path = Path(state_path).resolve()
         path.parent.mkdir(parents=True, exist_ok=True)
         server.state_lock = path.with_suffix(path.suffix + ".lock").open("a+b")
         lock_state_file(server.state_lock)
-        server.server_bind()
+        server.socket.bind(("127.0.0.1", port))
+        server.server_port = server.socket.getsockname()[1]
         server.public_origin = public
         server.origin = public or f"http://127.0.0.1:{server.server_port}"
         server.expected_host = urlsplit(server.origin).netloc
@@ -1342,11 +1249,14 @@ def create_server(port, state_path, *, public_origin=None, signup_code=None):
         server.lineage_owner = os.environ.get("DATAGUARD_LINEAGE_OWNER", "").strip().casefold()
         lineage_key = os.environ.get("DATAGUARD_LINEAGE_TOKEN")
         server.lineage_token = f"Bearer {lineage_key}".encode() if lineage_key else None
-        server.server_activate()
-        from .agent_api import create_agent_app
+        from .workspace_api import create_workspace_app
 
         server.state = State(path)
-        server.agent_app = create_agent_app(server, RequestError, SESSION_COOKIE)
+        server.app = server.agent_app = create_workspace_app(server, WorkspaceRequest, FILES, RequestError, SESSION_COOKIE)
+        config = uvicorn.Config(server.app, access_log=False, log_config=None, proxy_headers=False, ws="none",
+                                lifespan="off", server_header=False, http="h11", timeout_keep_alive=5)
+        server.http = uvicorn.Server(config)
+        server.socket.listen(128)
         server.monitor_worker = MonitorWorker(server.state, server.monitor_stop)
         server.jobs = AnalysisJobs(server.state, lambda *args, **kwargs: analyze_job(*args, state=server.state, **kwargs),
                                    workers=2)

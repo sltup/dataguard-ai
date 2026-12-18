@@ -36,6 +36,10 @@ def migrate_incidents(db):
                 (SELECT opening FROM history WHERE history.id = monitor_incidents.id), id
             )
         """)
+    # Keep the display name for audit. Never infer a live link for an older event from a reusable rowid.
+    if "source_id" not in columns:
+        db.execute("ALTER TABLE monitor_incidents ADD COLUMN source_id INTEGER REFERENCES connections(id) ON DELETE SET NULL")
+        db.execute("ALTER TABLE monitor_incidents ADD COLUMN source_label TEXT")
     if "evidence" not in columns:
         db.execute("ALTER TABLE monitor_incidents ADD COLUMN evidence TEXT")
     db.execute("CREATE INDEX IF NOT EXISTS monitor_incident_timeline ON monitor_incidents(user_id, incident_id, id)")
@@ -146,10 +150,12 @@ def transition(db, owner, connection_id, table, at, before, conditions, snapshot
         evidence = observation_evidence(code, detected, snapshot, before)
         event = db.execute("""
             INSERT INTO monitor_incidents
-                (user_id, connection_id, table_name, observed_at, code, status, incident_id, evidence)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (user_id, connection_id, table_name, observed_at, code, status, incident_id, evidence,
+                 source_id, source_label)
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, id, json_extract(profile, '$.label')
+            FROM connections WHERE id=? AND user_id=?
         """, (owner, connection_id, table, at, code, "opened" if detected else "resolved",
-              incident_id, json.dumps(evidence, ensure_ascii=False)))
+              incident_id, json.dumps(evidence, ensure_ascii=False), connection_id, owner))
         if incident_id is None:
             db.execute("UPDATE monitor_incidents SET incident_id = id WHERE id = ?", (event.lastrowid,))
     return sorted(active)

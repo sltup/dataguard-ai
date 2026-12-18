@@ -10,6 +10,7 @@
   <script type="module" src="/workspace.mjs"></script>
 </head>
 <body>
+  <div id="monitor-tip" role="tooltip" hidden></div>
   <div class="shell">
     <aside class="sidebar">
       <a class="brand" href="/">
@@ -17,7 +18,7 @@
         <span>DataGuard<span class="brand-ai"> AI</span></span>
       </a>
       <nav aria-label="Навигация">
-        <a class="nav-link active" href="/" aria-current="page">Мои подключения</a>
+        <a class="nav-link" href="#connections">Мои подключения</a>
         <a class="nav-link" id="jobs-link" href="#analysis-jobs" hidden>Фоновые расчёты</a>
         <a class="nav-link" id="monitors-link" href="#monitoring" hidden>Мониторинг</a>
         <a class="nav-link" id="incidents-link" href="#live-incidents" hidden>Инциденты</a>
@@ -57,31 +58,34 @@
         </section>
 
         <div id="signed-in" hidden>
-          <div class="intro">
-            <div>
-              <h1>Мои подключения</h1>
-              <p class="subtitle">Выбери витрину, чтобы посмотреть её профиль, признаки продукта и доступные проверки.</p>
+          <section id="monitoring" aria-labelledby="monitoring-title">
+            <div class="monitor-heading">
+              <h1 id="monitoring-title">Мониторинг витрин</h1>
+              <a href="#live-incidents" id="monitor-feed-status">Подключаю ленту</a>
             </div>
-          </div>
-
-          <details class="card panel-demo">
-            <summary>Пройти сквозной сценарий</summary>
-            <form id="monitor-demo-form" class="workspace-form">
-              <label>Сценарий<select name="scenario">
-                <option value="cashflow">Пропавший платёж в отчёте ДДС</option>
-                <option value="journal">Повтор проводки при закрытии дня</option>
-              </select></label>
-              <button type="submit" class="primary">Открыть учебную книгу</button>
-            </form>
-          </details>
-
-          <section id="monitoring" class="card table-panel" aria-labelledby="monitoring-title">
-            <div class="panel-header">
-              <div><h2 id="monitoring-title">Мониторинг витрин</h2><p id="monitor-list-note">Загружаю расписания…</p></div>
+            <div id="monitor-charts" hidden>
+              <article class="card">
+                <h2>Состояние витрин</h2>
+                <div id="monitor-coverage"></div>
+              </article>
+              <article class="card">
+                <div class="activity-head">
+                  <h2>Инциденты за сутки</h2>
+                  <div class="activity-totals">
+                    <span>Открыто <b id="monitor-opened">0</b></span>
+                    <span>Устранено <b id="monitor-resolved">0</b></span>
+                  </div>
+                </div>
+                <div id="monitor-activity"></div>
+              </article>
+            </div>
+            <div class="card table-panel watch-card">
+            <div class="panel-header"><div><h2>Витрины</h2><p id="monitor-list-note">Загружаю расписания…</p></div>
+              <a class="source-link" href="#connections">К подключениям ↗</a>
             </div>
             <div id="monitor-list-table" class="table-wrap" hidden>
               <table>
-                <thead><tr><th>Витрина</th><th>Статус</th><th>Интервал</th><th>Последнее наблюдение</th><th>Следующая проверка</th><th>Расписание</th></tr></thead>
+                <thead><tr><th>Источник</th><th>Состояние</th><th>Последние проверки</th><th>Интервал</th><th>Следующая</th></tr></thead>
                 <tbody id="monitor-list"></tbody>
               </table>
             </div>
@@ -95,16 +99,17 @@
               </div>
               <p id="monitor-edit-status" class="hint" role="status"></p>
             </form>
+            </div>
           </section>
 
           <section id="live-incidents" class="card table-panel" aria-labelledby="incidents-title">
             <div class="panel-header">
-              <div><h2 id="incidents-title">Инциденты</h2><p id="monitor-feed-status">Подключаю ленту</p></div>
+              <h2 id="incidents-title">Лента инцидентов</h2>
             </div>
             <p id="monitor-live-note" class="hint incident-message" role="status" aria-live="polite"></p>
             <div id="monitor-incidents-table" class="table-wrap" hidden>
               <table>
-                <thead><tr><th>Витрина</th><th>Сигнал</th><th>Статус</th><th>Когда</th><th>Карточка</th></tr></thead>
+                <thead><tr><th>Источник</th><th>Инцидент</th><th>Событие</th><th>Когда</th></tr></thead>
                 <tbody id="monitor-incidents-rows"></tbody>
               </table>
             </div>
@@ -122,6 +127,24 @@
               <a class="secondary" id="incident-recover-link" href="#demo-stage-panel" hidden>К учебному исправлению</a>
             </div>
           </section>
+
+          <div class="intro" id="connections">
+            <div>
+              <h1>Мои подключения</h1>
+              <p class="subtitle">Выбери витрину, чтобы посмотреть её профиль, признаки продукта и доступные проверки.</p>
+            </div>
+          </div>
+
+          <details class="card panel-demo">
+            <summary>Пройти сквозной сценарий</summary>
+            <form id="monitor-demo-form" class="workspace-form">
+              <label>Сценарий<select name="scenario">
+                <option value="cashflow">Пропавший платёж в отчёте ДДС</option>
+                <option value="journal">Повтор проводки при закрытии дня</option>
+              </select></label>
+              <button type="submit" class="primary">Открыть учебную книгу</button>
+            </form>
+          </details>
 
           <div class="connection-grid">
             <section class="card connection-panel">

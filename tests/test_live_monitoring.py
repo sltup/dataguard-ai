@@ -40,6 +40,69 @@ class LiveMonitoringTest(unittest.TestCase):
         self.assertEqual(status, 201)
         return headers["Set-Cookie"].split(";", 1)[0]
 
+    def test_workspace_is_one_fastapi_application_including_stream_files_and_jobs(self):
+        from fastapi import FastAPI
+        import asyncio
+        import httpx
+
+        app = self.server.app
+        self.assertIsInstance(app, FastAPI)
+        self.assertIs(app, self.server.agent_app)
+        paths = {route.path for route in app.routes}
+        for path in ("/", "/workspace.mjs", "/healthz", "/api/signup", "/api/monitor/events",
+                     "/api/monitor/overview", "/api/agent/search", "/api/jobs", "/api/v1/lineage",
+                     "/api/excel", "/api/dbt/import", "/api/investigations/runs"):
+            self.assertIn(path, paths)
+        async def verify():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=self.server.origin) as client:
+                self.assertEqual((await client.get("/api/monitor/overview")).status_code, 401)
+                self.assertEqual((await client.get("/healthz", headers={"Host": "invalid"})).status_code, 403)
+                self.assertEqual((await client.post("/api/login", json={})).status_code, 403)
+                client.headers["origin"] = self.server.origin
+                self.assertEqual((await client.post("/api/agent/search", json={"question": "x"*17000})).status_code, 413)
+                response = await client.get("/api/monitor/overview", headers={"cookie": self.owner})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                self.assertEqual(response.json()["monitors"], [])
+        asyncio.run(verify())
+
+    def test_overview_retains_real_checks_and_separates_incident_transitions_from_current_state(self):
+        _, _, book = self.call("monitor-demo", {"scenario": "cashflow"}, self.owner)
+        source = {"id": book["id"], "table": book["table"]}
+        self.assertEqual(self.call("profile", {**source, "monitor": True, "interval_seconds": 7200}, self.owner)[0], 200)
+        for stage in ("fault", "recover"):
+            self.call("monitor-demo/stage", {"id": book["id"], "stage": stage}, self.owner)
+            self.call("profile", source, self.owner)
+        status, _, overview = self.call("monitor/overview", cookie=self.owner)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(overview["hours"]), 24)
+        self.assertEqual(sum(h["opened"] for h in overview["hours"]), 1)
+        self.assertEqual(sum(h["resolved"] for h in overview["hours"]), 1)
+        watch, = overview["monitors"]
+        self.assertEqual(watch["issues"], [])
+        self.assertEqual([p["issues"] for p in watch["history"]], [0, 1, 0])
+        self.assertEqual(watch["history"][0]["rows"], 2)
+        self.assertNotIn("_sandbox", json.dumps(overview))
+        self.assertEqual(self.call("monitor/overview", cookie=self.other)[2]["monitors"], [])
+        self.assertFalse(any(h["opened"] for h in self.call("monitor/overview", cookie=self.other)[2]["hours"]))
+        opened = self.call("monitor/incidents", cookie=self.owner)[2][0]
+        self.assertEqual(opened["source_id"], book["id"])
+        self.assertIn(book["label"], opened["source_label"])
+        with self.server.state.transaction() as db:
+            for n in range(40):
+                self.server.state.record_point(db, book["id"], book["table"], "2026-12-01T10:00:00+00:00", n, [])
+        points = self.call("monitor/overview", cookie=self.owner)[2]["monitors"][0]["history"]
+        self.assertEqual([p["rows"] for p in points], list(range(4, 40)))
+        self.call("connections/delete", {"id": book["id"]}, self.owner)
+        self.call("monitor-demo", {"scenario": "journal"}, self.owner)
+        archived = self.call("monitor/incidents", cookie=self.owner)[2][0]
+        self.assertIsNone(archived["source_id"])
+        detail = self.call(f"monitor/incidents/{opened['id']}", cookie=self.owner)[2]
+        self.assertIsNone(detail["source_id"])
+        self.assertEqual(detail["source_label"], opened["source_label"])
+        self.assertEqual(archived["source_label"], opened["source_label"])
+        self.assertEqual(self.call("monitor/overview", cookie=self.owner)[2]["monitors"], [])
+
     def test_schedule_detects_a_fault_and_sends_recovery_over_the_same_stream(self):
         status, _, fixture = self.call("monitor-demo", {"scenario": "cashflow"}, self.owner)
         self.assertEqual(status, 201)

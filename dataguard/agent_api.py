@@ -1,10 +1,9 @@
-"""FastAPI boundary shared by the workspace and the in-process ASGI client."""
+"""FastAPI routes and graph state for the workspace agent."""
 
 from datetime import date
 from threading import BoundedSemaphore
 from typing import Literal
 
-import httpx
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -53,7 +52,7 @@ class AgentQuery(BaseModel):
 
 def create_agent_app(server, error_type, cookie_name):
     setup_history(server.state)
-    app = FastAPI(title="DataGuard Agent", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="DataGuard AI", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.graph = build_graph(server, error_type)
     slots = BoundedSemaphore(4)
 
@@ -87,12 +86,3 @@ def create_agent_app(server, error_type, cookie_name):
             slots.release()
 
     return app
-
-
-async def query_agent(server, body, token, cookie_name):
-    """Reuse the running workspace's index and session store without a second listener."""
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.agent_app),
-                                 base_url=server.origin, trust_env=False) as client:
-        client.cookies.set(cookie_name, token)
-        response = await client.post("/api/agent/search", headers={"Origin": server.origin}, json=body)
-        return response.status_code, response.json()
