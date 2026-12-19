@@ -18,8 +18,10 @@ from .investigations import MAX_LINEAGE_BYTES, canonical
 from .table_source import SourceError
 from .rule_api import install_rule_routes
 from .one_c_api import install_one_c_demo
+from .one_c_file_api import MAX_PACKAGE, install_file_routes
 
-LIMITS = {"/api/rules/document": 1_400_000, "/api/excel": MAX_UPLOAD_BYTES, "/api/dbt/import": MAX_ARTIFACT_BYTES,
+LIMITS = {"/api/one-c/import": MAX_PACKAGE,
+          "/api/rules/document": 1_400_000, "/api/excel": MAX_UPLOAD_BYTES, "/api/dbt/import": MAX_ARTIFACT_BYTES,
           "/api/v1/lineage": MAX_LINEAGE_BYTES, "/api/investigations/events": MAX_LINEAGE_BYTES}
 SECURITY = {"cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY",
             "referrer-policy": "no-referrer", "content-security-policy":
@@ -135,6 +137,7 @@ def create_workspace_app(server, handler, files, request_error, cookie):
 
     install_rule_routes(app, server, owner, request_error)
     install_one_c_demo(app, server.state, owner, request_error)
+    install_file_routes(app, server.state, owner, request_error)
 
     @app.get("/api/monitor/overview")
     def overview(request: Request):

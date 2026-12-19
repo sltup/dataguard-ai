@@ -277,3 +277,20 @@ body:has(#signed-in:not([hidden])) .workspace { max-width: 1800px; padding: 26px
 #onec-access-status { overflow-wrap: anywhere; }
 #onec-access-status:empty { display: none; }
 #onec-clients button { white-space: normal; overflow-wrap: anywhere; }
+
+#oc-panel details summary { color: var(--accent); padding: 14px 0; font-size: 14px; }
+#oc-panel .workspace-form { padding: 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); align-items: end; }
+#oc-upload { margin: 18px 0 8px; }
+#oc-upload input { width: 100%; min-width: 0; font-size: 12px; }
+#oc-panel button { white-space: normal; overflow-wrap: anywhere; }
+#oc-panel button[aria-pressed=true] { border-color: var(--accent); background: #e7f6ec; color: #15583a; }
+#oc-panel #oc-meta { font-size: 14px; overflow-wrap: anywhere; color: var(--muted); }
+#oc-result { margin: 12px 0; padding: 16px 18px; border-radius: 14px; background: #e7f6ec; color: #15583a; font-size: 14px; }
+#oc-result[data-status=mismatch] { background: #fff1e8; color: #853b16; }
+#oc-conclusion { margin: 6px 0; font-size: clamp(17px, 2vw, 22px); }
+#oc-evidence { white-space: pre-line; line-height: 1.65; }
+#oc-days { font-size: 14px; }
+#oc-days:not(:empty) { margin-top: 12px; }
+#oc-note { color: #853b16; }
+#oc-members { margin-bottom: 12px; }
+#oc-note:empty { display: none; }

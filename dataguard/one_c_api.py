@@ -1,4 +1,4 @@
-"""Owned synthetic workspaces. No access to real bank or 1C connections."""
+"""Shared 1C access controls and synthetic workspaces."""
 
 import json
 from typing import Literal
@@ -25,6 +25,32 @@ class Membership(Client):
 
 class Check(Client):
     case: str = Field(max_length=32)
+
+
+def notify(db, accounts):
+    db.executemany("""INSERT INTO one_c_demo_signals VALUES(?,1)
+                      ON CONFLICT(user_id) DO UPDATE SET revision=revision+1""",
+                   [(account,) for account in set(accounts)])
+
+
+def change_access(db, state, error, user, body, *, demo):
+    table = "one_c_demo_members" if demo else "one_c_members"
+    name = body.username.casefold()
+    target = db.execute("SELECT id FROM users WHERE username=?", (name,)).fetchone()
+    if not target:
+        raise error(404, "Проверь логин сотрудника в DataGuard.")
+    if target[0] == user:
+        raise error(400, "Владелец уже имеет доступ к клиенту.")
+    if body.action == "add":
+        change = db.execute(f"""INSERT INTO {table} VALUES(?,?,?)
+                             ON CONFLICT(client_id, user_id) DO NOTHING""",
+                            (body.client_id, target[0], uuid4().hex))
+    else:
+        change = db.execute(f"DELETE FROM {table} WHERE client_id=? AND user_id=?",
+                            (body.client_id, target[0]))
+    if change.rowcount:
+        state.audit(db, user, "one_c_access" if demo else "one_c_file_access", body.action, f"{body.client_id}/{name}")
+        notify(db, (user, target[0]))
 
 
 def snapshot(client_id, client, report, previous=None):
@@ -85,11 +111,6 @@ def install_one_c_demo(app, state, owner, error):
             """, (item["id"],))]
         return item
 
-    def notify(db, accounts):
-        db.executemany("""INSERT INTO one_c_demo_signals VALUES(?,1)
-                          ON CONFLICT(user_id) DO UPDATE SET revision=revision+1""",
-                       [(account,) for account in set(accounts)])
-
     def save(db, item):
         db.execute("INSERT INTO one_c_demo_snapshots VALUES(?,?,?)",
                    (item["id"], item["revision"], json.dumps(item, ensure_ascii=False)))
@@ -125,22 +146,7 @@ def install_one_c_demo(app, state, owner, error):
             if not db.execute("SELECT 1 FROM one_c_demo_clients WHERE id=? AND user_id=?",
                               (body.client_id, user)).fetchone():
                 raise error(404, "Учебный клиент не найден.")
-            name = body.username.casefold()
-            target = db.execute("SELECT id FROM users WHERE username=?", (name,)).fetchone()
-            if not target:
-                raise error(404, "Проверь логин сотрудника в DataGuard.")
-            if target[0] == user:
-                raise error(400, "Владелец уже имеет доступ к клиенту.")
-            if body.action == "add":
-                change = db.execute("""INSERT INTO one_c_demo_members VALUES(?,?,?)
-                                     ON CONFLICT(client_id, user_id) DO NOTHING""",
-                                    (body.client_id, target[0], uuid4().hex))
-            else:
-                change = db.execute("DELETE FROM one_c_demo_members WHERE client_id=? AND user_id=?",
-                                    (body.client_id, target[0]))
-            if change.rowcount:
-                state.audit(db, user, "one_c_access", body.action, f"{body.client_id}/{name}")
-                notify(db, (user, target[0]))
+            change_access(db, state, error, user, body, demo=True)
             return present(db, user, latest(db, user, body.client_id)[0])
 
     @app.post("/api/one-c/demo/check")

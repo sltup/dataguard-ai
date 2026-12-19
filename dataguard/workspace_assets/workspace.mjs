@@ -1,3 +1,4 @@
+import { setupOneCFiles } from "./one_c_files.mjs";
 import { setupOneC } from "./one_c_demo.mjs";
 import { openSchema, setupRules } from "./custom_rules.mjs";
 import { setupInvestigations } from "./investigations.mjs";
@@ -16,6 +17,7 @@ const retryForm = el("job-retry");
 const monitorSettings = el("monitor-settings");
 const selection = el("pick-connection");
 const oneC = setupOneC(api);
+const oneCFiles = setupOneCFiles(api);
 const rules = setupRules({ api, sourceLink, monitorTime, refreshMonitorList, message });
 const investigations = setupInvestigations({ api, perform, message, submitAnalysis });
 const agentPanel = setupAgentPanel({
@@ -181,6 +183,7 @@ function showAccount(username) {
   el("account-name").textContent = username || "";
   if (!username) {
     oneC.clear();
+    oneCFiles.clear();
     rules.clear();
     monitorRevision += 1;
     clearTimeout(monitorReconnect);
@@ -499,7 +502,10 @@ async function startIncidentFeed(continuing = false) {
     monitorFeed = new EventSource("/api/monitor/events?after=" + latestIncident);
     monitorFeed.onopen = () => { if (revision === monitorRevision) el("monitor-feed-status").textContent = "Лента подключена"; };
     monitorFeed.addEventListener("one-c-changed", event => {
-      if (revision === monitorRevision) oneC.changed(Number(event.data));
+      if (revision === monitorRevision) {
+        oneC.changed(Number(event.data));
+        oneCFiles.changed(Number(event.data));
+      }
     });
     monitorFeed.addEventListener("incident", (message) => {
       if (revision !== monitorRevision) return;
@@ -509,6 +515,7 @@ async function startIncidentFeed(continuing = false) {
     monitorFeed.onerror = () => {
       if (revision !== monitorRevision) return;
       oneC.disconnected();
+      oneCFiles.disconnected();
       el("monitor-feed-status").textContent = "Восстанавливаю соединение";
       if (monitorFeed.readyState === EventSource.CLOSED) {
         monitorReconnect = setTimeout(() => startIncidentFeed(true), 2000);

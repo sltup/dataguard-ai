@@ -1,3 +1,4 @@
+import base64
 import csv
 import http.client
 import json
@@ -93,6 +94,17 @@ class ReconciliationTest(unittest.TestCase):
             case = root / "north" / "lost"
             self.assertEqual((case / "bank.txt").read_bytes(), demo.bank_file("north", "lost"))
             self.assertIn("102", (case / "one_c.csv").read_text())
+            self.assertNotIn(";102;", (case / "dwh.csv").read_text())
+            for client, scenario in demo.cases():
+                if scenario != "incomplete":
+                    from dataguard.one_c_files import reconcile
+                    files = root / client / scenario
+                    account, report = reconcile(client, *((files / f).read_bytes()
+                                       for f in ("bank.txt", "one_c.csv", "dwh.csv")))
+                    self.assertEqual(account, demo.BANK[client][0])
+                    expected = demo.replay(client, scenario)
+                    for key in ("status", "sources", "break_at", "delta"):
+                        self.assertEqual(report[key], expected[key])
             self.assertTrue((root / "dwh.sql").is_file())
             self.assertEqual(json.loads((case / "result.json").read_text()), demo.replay("north", "lost"))
             with self.assertRaises(FileExistsError):
@@ -244,3 +256,113 @@ class OneCWorkspaceTest(unittest.TestCase):
         self.assertEqual(fixed["report"]["sources"]["dwh"]["count"], 4)
         self.assertEqual(fixed["incident"]["status"], "resolved")
         self.assertEqual(post("clean")[1], fixed)
+
+
+class FileWorkspaceTest(unittest.TestCase):
+    setUp = live.LiveMonitoringTest.setUp
+    call = live.LiveMonitoringTest.call
+    signup = live.LiveMonitoringTest.signup
+    account = "00000000000000000001"
+
+    def create(self):
+        body = {"label": "Север", "code": "north", "account": self.account}
+        status, _, info = self.call("one-c/clients", body, self.owner)
+        self.assertEqual(status, 200, info)
+        self.assertNotIn(self.account, json.dumps(info))
+        self.assertEqual(self.call("one-c/clients", body, self.owner)[0], 409)
+        self.key = info["id"]
+
+    def grant(self, action, cookie=None):
+        return self.call("one-c/members", {"client_id": self.key, "username": "other_analyst",
+                                           "action": action}, cookie or self.owner)[0]
+
+    def listing(self, cookie=None):
+        return self.call("one-c/clients", None, cookie or self.owner)[2]
+
+    def bundle(self, revision=0, clean=False, next_day=False):
+        rows = demo.one_c_file("north", "clean").decode().splitlines()[1:]
+        mart = ["client;account;date;number;direction;amount;currency;row_count"]
+        for i, line in enumerate(rows):
+            if clean or i != 1:
+                parts = line.split(";")
+                mart.append(";".join(parts[:3] + parts[4:8] + ["3" if clean else "2"]))
+        payload = {"client_id": self.key, "revision": revision}
+        for key, raw in (("bank", demo.bank_file("north", "clean")), ("one_c", demo.one_c_file("north", "clean")),
+                         ("dwh", "\n".join(mart).encode())):
+            if next_day:
+                raw = raw.replace(b"30.11.2026", b"01.12.2026").replace(b"2026-11-30", b"2026-12-01")
+            payload[key] = base64.b64encode(raw).decode()
+        return payload
+
+    def send(self, body, cookie=None):
+        status, _, data = self.call("one-c/import", body, cookie or self.owner)
+        return status, data
+
+    def test_scoped_three_way_import_and_only_owner_manages_access(self):
+        self.create()
+        self.assertEqual(self.call("one-c/clients")[0], 401)
+        self.assertEqual(self.listing(self.other)["clients"], [])
+        self.assertEqual(self.send(self.bundle(), self.other)[0], 404)
+        self.assertEqual(self.grant("add"), 200)
+        self.assertEqual(self.grant("remove", self.other), 404)
+        member = self.listing(self.other)
+        self.assertNotIn("members", member["clients"][0])
+        status, item = self.send(self.bundle(), self.other)
+        self.assertEqual(status, 200, item)
+        self.assertEqual(item["role"], "member")
+        self.assertEqual(item["report"]["delta"], 12000000)
+        self.assertEqual(item["report"]["break_at"], "one_c_dwh")
+        self.assertEqual(item["incident"]["status"], "opened")
+        self.assertGreater(self.listing(self.other)["revision"], member["revision"])
+        self.assertEqual(self.listing()["clients"][0]["report"], item["report"])
+        self.assertNotIn(self.account, json.dumps(item))
+        self.assertEqual(self.send(self.bundle(1))[1]["revision"], 1)
+        self.assertEqual(self.send(self.bundle(0, True))[0], 409)
+        self.assertEqual(self.grant("remove"), 200)
+        self.assertEqual(self.listing(self.other)["clients"], [])
+        self.assertEqual(self.send(self.bundle(1), self.other)[0], 404)
+
+    def test_bad_or_missing_source_does_not_replace_a_day_or_close_incident(self):
+        self.create()
+        initial = self.send(self.bundle())[1]
+        before = self.listing()
+        full = self.bundle(1, True)
+        for key in ("bank", "one_c", "dwh"):
+            self.assertEqual(self.send({k: v for k, v in full.items() if k != key})[0], 400)
+            self.assertEqual(self.send({**full, key: "!!!!"})[0], 400)
+            self.assertEqual(self.send({**full, key: self.bundle(1, True, True)[key]})[0], 400)
+        for old, new in ((b"north", b"other"), (b";3", b";9"), (b"RUB", b"EUR")):
+            raw = base64.b64decode(full["dwh"]).replace(old, new)
+            self.assertEqual(self.send({**full, "dwh": base64.b64encode(raw).decode()})[0], 400)
+        other = dict(full)
+        for k in ("bank", "one_c", "dwh"):
+            other[k] = base64.b64encode(base64.b64decode(full[k]).replace(self.account.encode(), b"9"*20)).decode()
+        self.assertEqual(self.send(other)[0], 400)
+        self.assertEqual(self.listing(), before)
+        second = self.send(self.bundle(1, True, True))[1]
+        self.assertEqual(second["report"]["date"], "2026-12-01")
+        self.assertEqual(second["open_days"], ["2026-11-30"])
+        path = f"one-c/clients/{self.key}/days/2026-11-30"
+        self.assertEqual(self.call(path, None, self.other)[0], 404)
+        previous = self.call(path, None, self.owner)[2]
+        self.assertEqual(previous["report"], initial["report"])
+        self.assertEqual(previous["revision"], 2)
+        self.assertEqual(previous["report_revision"], 1)
+        fixed = self.send(self.bundle(2, True))[1]
+        self.assertEqual(fixed["incident"], {**initial["incident"], "status": "resolved"})
+        self.assertEqual(fixed["open_days"], [])
+        self.assertEqual(fixed["revision"], 3)
+
+    def test_regrant_during_parse_invalidates_the_write(self):
+        self.create()
+        self.grant("add")
+        from dataguard.one_c_files import reconcile
+
+        def revoke(*args):
+            for action in ("remove", "add"):
+                self.assertEqual(self.grant(action), 200)
+            return reconcile(*args)
+
+        with patch("dataguard.one_c_files.reconcile", side_effect=revoke):
+            self.assertEqual(self.send(self.bundle(), self.other)[0], 409)
+        self.assertIsNone(self.listing()["clients"][0]["report"])

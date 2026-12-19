@@ -153,6 +153,48 @@
             </form>
           </details>
 
+          <details class="card panel-demo" id="oc-panel">
+            <summary>Сверить файлы банка, 1С и DWH</summary>
+            <div class="onec-body">
+              <p class="hint">Файловый пилот · один рублёвый счёт за день · используй обезличенные данные</p>
+              <div id="oc-clients" class="actions" role="group" aria-label="Клиенты интегратора"></div>
+              <details id="oc-new">
+                <summary>Добавить клиента</summary>
+                <form id="oc-create" class="workspace-form">
+                  <label>Название клиента<input id="oc-label" maxlength="80" required placeholder="Север"></label>
+                  <label>Код клиента в CSV<input id="oc-code" required maxlength="48" placeholder="north"></label>
+                  <label>Счёт из выписки<input id="oc-account" inputmode="numeric" pattern="[0-9]{20}" required autocomplete="off" placeholder="20 цифр"></label>
+                  <button class="secondary">Создать</button>
+                </form>
+              </details>
+              <p id="oc-note" role="status"></p>
+              <div id="oc-detail" hidden>
+                <div id="oc-meta"></div>
+                <div id="oc-result" aria-live="polite" hidden>
+                  <div id="oc-state"></div>
+                  <h3 id="oc-conclusion"></h3>
+                  <div id="oc-evidence"></div>
+                </div>
+                <div id="oc-days" class="actions"></div>
+                <form id="oc-upload" class="workspace-form">
+                  <label>Банк · TXT 1.03<input id="oc-bank" type="file" accept=".txt" required></label>
+                  <label>Документы 1С · CSV<input id="oc-one_c" type="file" accept=".csv" required></label>
+                  <label>Витрина DWH · CSV<input id="oc-dwh" type="file" accept=".csv" required></label>
+                  <button class="primary">Сверить три файла</button>
+                </form>
+                <p class="hint">До 1 МиБ на файл. CSV в UTF-8 с разделителем «;».</p>
+                <details id="oc-access" hidden>
+                  <summary>Доступ сотрудников</summary>
+                  <div id="oc-members" class="actions"></div>
+                  <form id="oc-grant" class="workspace-form">
+                    <label>Логин сотрудника<input id="oc-username" required maxlength="32" autocomplete="off"></label>
+                    <button class="secondary">Дать доступ</button>
+                  </form>
+                </details>
+              </div>
+            </div>
+          </details>
+
           <details class="card panel-demo" id="onec">
             <summary>Сверка 1С с банком и DWH · демо</summary>
             <div class="onec-body">

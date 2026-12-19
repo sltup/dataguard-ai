@@ -64,3 +64,56 @@ test("live revocation clears a shared card even if the previous check replies la
   assert.match(el("onec-note").textContent, /отозван/);
   assert.equal(el("onec-help").textContent, "");
 });
+
+
+import { setupOneCFiles, encodePackage } from "../dataguard/workspace_assets/one_c_files.mjs";
+
+test("three bounded file inputs preserve binary bytes without sending file names", async () => {
+  const blob = new Blob([new Uint8Array([0, 192, 255])]);
+  const files = [blob, blob, blob];
+  assert.deepEqual(await encodePackage(files), {bank:"AMD/", one_c:"AMD/", dwh:"AMD/"});
+  for (const bad of [null, new Blob(), new Blob([new Uint8Array(1048577)])]) {
+    await assert.rejects(encodePackage([blob, blob, bad]), /1 МиБ/);
+  }
+});
+
+test("revoked file access discards a late day report and resets the upload", async t => {
+  class Element extends EventTarget {
+    children = [];
+    dataset = {};
+    reset() { this.cleared = true; }
+    replaceChildren(...items) { this.children = items; this.textContent = ""; }
+    setAttribute() {}
+  }
+  const elements = new Map();
+  const el = key => {
+    if (!elements.has(key)) elements.set(key, new Element());
+    return elements.get(key);
+  };
+  globalThis.document = {getElementById: el, createElement: () => new Element()};
+  t.after(() => { delete globalThis.document; });
+  let revision = 1, complete;
+  const shared = {id:"shared", label:"Север", code:"north", owner:"team1", role:"member",
+    suffix:"0001", revision:1, open_days:["2026-11-30"], report:null};
+  const panel = setupOneCFiles(async path => {
+    if (path === "one-c/clients") return {revision, clients:revision === 1 ? [shared] : []};
+    assert.equal(path, "one-c/clients/shared/days/2026-11-30");
+    return new Promise(resolve => { complete = resolve; });
+  });
+  el("oc-panel").open = true;
+  el("oc-panel").dispatchEvent(new Event("toggle"));
+  await setImmediate();
+  assert.equal(el("oc-access").hidden, true);
+  assert.equal(el("oc-detail").hidden, false);
+  el("oc-upload").cleared = false;
+  el("oc-days").children.at(-1).onclick();
+  panel.changed(++revision);
+  assert.equal(el("oc-detail").hidden, true);
+  assert.equal(el("oc-upload").cleared, true);
+  await setImmediate();
+  complete(shared);
+  await setImmediate();
+  assert.equal(el("oc-detail").hidden, true);
+  assert.equal(el("oc-clients").children.length, 0);
+  assert.match(el("oc-note").textContent, /отозван/);
+});

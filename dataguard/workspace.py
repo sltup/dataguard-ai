@@ -702,6 +702,7 @@ class State:
 FILES = {
     "/": (STATIC / "index.html", "text/html; charset=utf-8"),
     "/workspace.mjs": (STATIC / "workspace.mjs", "text/javascript; charset=utf-8"),
+    "/one_c_files.mjs": (STATIC / "one_c_files.mjs", "text/javascript; charset=utf-8"),
     "/one_c_demo.mjs": (STATIC / "one_c_demo.mjs", "text/javascript; charset=utf-8"),
     "/custom_rules.mjs": (STATIC / "custom_rules.mjs", "text/javascript; charset=utf-8"),
     "/monitor_dashboard.mjs": (STATIC / "monitor_dashboard.mjs", "text/javascript; charset=utf-8"),

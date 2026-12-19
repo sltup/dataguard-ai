@@ -1,0 +1,194 @@
+"""Client-scoped manual imports. Only derived reports and file fingerprints survive the request."""
+
+import base64
+import hashlib
+import json
+import sqlite3
+from uuid import uuid4
+
+from fastapi import Request
+from pydantic import Field
+
+from . import one_c_files
+from .one_c_api import Client, Membership, Start, change_access, notify
+
+MAX_FILE = 1 << 20
+ENCODED = 4 * ((MAX_FILE + 2) // 3)
+MAX_PACKAGE = ENCODED * 3 + 1024
+
+
+class NewClient(Start):
+    label: str = Field(min_length=1, max_length=80)
+    code: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,47}$")
+    account: str = Field(pattern=r"^[0-9]{20}$")
+
+
+class Package(Client):
+    revision: int = Field(ge=0)
+    bank: str = Field(min_length=1, max_length=ENCODED)
+    one_c: str = Field(min_length=1, max_length=ENCODED)
+    dwh: str = Field(min_length=1, max_length=ENCODED)
+
+
+def decode(value):
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except ValueError:
+        raise ValueError("Не удалось прочитать файл.") from None
+    if not 0 < len(raw) <= MAX_FILE:
+        raise ValueError("Нужны три непустых файла до 1 МиБ каждый.")
+    return raw
+
+
+def account_tag(key, account):
+    return hashlib.sha256((key + account).encode()).hexdigest()
+
+
+def accessible(db, user, key=None):
+    db.row_factory = sqlite3.Row
+    return db.execute("""
+        SELECT c.*, u.username, m.grant_id FROM one_c_clients c
+        JOIN users u ON u.id=c.user_id
+        LEFT JOIN one_c_members m ON m.client_id=c.id AND m.user_id=?
+        WHERE (c.user_id=? OR m.grant_id IS NOT NULL) AND (? IS NULL OR c.id=?)
+        ORDER BY c.label, u.username, c.code
+    """, (user, user, key, key)).fetchall()
+
+
+def present(db, user, row):
+    key = row["id"]
+    item = {field: row[field] for field in ("id", "code", "label", "revision", "suffix")}
+    item.update(owner=row["username"], role="owner" if row["user_id"] == user else "member")
+    if item["role"] == "owner":
+        item["members"] = [r[0] for r in db.execute("""
+            SELECT username FROM users u JOIN one_c_members m ON m.user_id=u.id
+            WHERE m.client_id=? ORDER BY username""", (key,))]
+    latest = db.execute("SELECT payload FROM one_c_reports WHERE client_id=? AND revision=?",
+                        (key, row["revision"])).fetchone()
+    item.update(json.loads(latest[0]) if latest else {"report": None, "incident": None})
+    item["open_days"] = [r[0] for r in db.execute("""
+        SELECT day FROM one_c_reports WHERE client_id=? AND current=1 AND unresolved=1 ORDER BY day DESC
+    """, (key,))]
+    return item
+
+
+def install_file_routes(app, state, owner, error):
+    with state.transaction() as db:
+        db.executescript("""
+            CREATE TABLE IF NOT EXISTS one_c_clients (
+                id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                label TEXT NOT NULL, code TEXT NOT NULL, account_tag TEXT NOT NULL, suffix TEXT NOT NULL,
+                revision INTEGER NOT NULL DEFAULT 0, UNIQUE(user_id, code)
+            );
+            CREATE TABLE IF NOT EXISTS one_c_members (
+                client_id TEXT NOT NULL REFERENCES one_c_clients(id) ON DELETE CASCADE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                grant_id TEXT NOT NULL, PRIMARY KEY(client_id, user_id)
+            );
+            CREATE INDEX IF NOT EXISTS one_c_file_member ON one_c_members(user_id, client_id);
+            CREATE TABLE IF NOT EXISTS one_c_reports (
+                client_id TEXT NOT NULL REFERENCES one_c_clients(id) ON DELETE CASCADE,
+                revision INTEGER NOT NULL, day TEXT NOT NULL, current INTEGER NOT NULL,
+                unresolved INTEGER NOT NULL, manifest TEXT NOT NULL, payload TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY(client_id, revision)
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS one_c_current ON one_c_reports(client_id,day) WHERE current=1;
+        """)
+
+    @app.get("/api/one-c/clients")
+    def clients(request: Request):
+        user = owner(request)
+        with state.transaction() as db:
+            db.execute("BEGIN")
+            signal = db.execute("SELECT revision FROM one_c_demo_signals WHERE user_id=?", (user,)).fetchone()
+            return {"revision": signal[0] if signal else 0,
+                    "clients": [present(db, user, row) for row in accessible(db, user)]}
+
+    @app.get("/api/one-c/clients/{key}/days/{day}")
+    def on_day(request: Request, key: str, day: str):
+        user = owner(request)
+        with state.transaction() as db:
+            db.execute("BEGIN")
+            rows = accessible(db, user, key)
+            if not rows:
+                raise error(404, "Клиент не найден.")
+            prior = db.execute("""
+                SELECT payload FROM one_c_reports WHERE client_id=? AND day=? AND current=1
+            """, (key, day)).fetchone()
+            if not prior:
+                raise error(404, "Сверка за этот день не найдена.")
+            return {**present(db, user, rows[0]), **json.loads(prior["payload"])}
+
+    @app.post("/api/one-c/clients")
+    def create(request: Request, body: NewClient):
+        user, key = owner(request), uuid4().hex
+        if not body.label.strip() or not body.label.isprintable():
+            raise error(400, "Укажи название клиента.")
+        with state.transaction() as db:
+            added = db.execute("""
+                INSERT INTO one_c_clients(id,user_id,label,code,account_tag,suffix) VALUES(?,?,?,?,?,?)
+                ON CONFLICT(user_id,code) DO NOTHING
+            """, (key, user, body.label.strip(), body.code, account_tag(key, body.account), body.account[-4:]))
+            if not added.rowcount:
+                raise error(409, "У тебя уже есть клиент с таким кодом.")
+            state.audit(db, user, "one_c_client", "created", key)
+            notify(db, [user])
+            return present(db, user, accessible(db, user, key)[0])
+
+    @app.post("/api/one-c/members")
+    def members(request: Request, body: Membership):
+        user = owner(request)
+        with state.transaction() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = accessible(db, user, body.client_id)
+            if not rows or rows[0]["user_id"] != user:
+                raise error(404, "Клиент не найден.")
+            change_access(db, state, error, user, body, demo=False)
+            return present(db, user, rows[0])
+
+    @app.post("/api/one-c/import")
+    def process(request: Request, body: Package):
+        user, key = owner(request), body.client_id
+        with state.transaction() as db:
+            rows = accessible(db, user, key)
+        if not rows:
+            raise error(404, "Клиент не найден.")
+        client = rows[0]
+        if client["revision"] != body.revision:
+            raise error(409, "Клиент уже обновлён. Проверь актуальную версию.")
+        files = [decode(value) for value in (body.bank, body.one_c, body.dwh)]
+        account, report = one_c_files.reconcile(client["code"], *files)
+        if account_tag(key, account) != client["account_tag"]:
+            raise error(400, "Счёт в выписке не принадлежит выбранному клиенту.")
+        manifest = json.dumps([hashlib.sha256(raw).hexdigest() for raw in files])
+        day = report["date"]
+        report["difference_count"] = len(report["differences"])
+        report["differences"] = report["differences"][:20]
+        for diff in report["differences"]:
+            diff["number"] = "…" + diff["number"][-4:]
+        with state.transaction() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if owner(request) != user or accessible(db, user, key) != rows:
+                raise error(409, "Доступ или данные изменились. Открой клиента заново.")
+            prior = db.execute("""
+                SELECT payload,manifest FROM one_c_reports WHERE client_id=? AND day=? AND current=1
+            """, (key, day)).fetchone()
+            if prior and prior["manifest"] == manifest:
+                return {**present(db, user, client), **json.loads(prior["payload"]), "repeated": True}
+            incident = json.loads(prior["payload"])["incident"] if prior else None
+            mismatch = report["status"] == "mismatch"
+            if mismatch and (not incident or incident["status"] == "resolved"):
+                incident = {"id": uuid4().hex, "status": "opened"}
+            elif not mismatch and incident:
+                incident["status"] = "resolved"
+            revision = body.revision + 1
+            payload = json.dumps({"report": report, "incident": incident, "report_revision": revision}, ensure_ascii=False)
+            db.execute("UPDATE one_c_reports SET current=0 WHERE client_id=? AND day=? AND current=1", (key, day))
+            db.execute("""INSERT INTO one_c_reports(client_id,revision,day,current,unresolved,manifest,payload)
+                          VALUES(?,?,?,1,?,?,?)""", (key, revision, day, mismatch, manifest, payload))
+            db.execute("UPDATE one_c_clients SET revision=? WHERE id=?", (revision, key))
+            members = db.execute("SELECT user_id FROM one_c_members WHERE client_id=?", (key,))
+            notify(db, [client["user_id"], *(r[0] for r in members)])
+            state.audit(db, user, "one_c_import", report["status"], f"{key}/{revision}")
+            return present(db, user, accessible(db, user, key)[0])
