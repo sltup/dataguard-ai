@@ -1,0 +1,4 @@
+client;account;date;document;number;direction;amount;currency;posted;row_count
+north;00000000000000000001;2026-11-30;Поступление-001;101;in;300000.00;RUB;1;3
+north;00000000000000000001;2026-11-30;Списание-002;102;out;120000.00;RUB;1;3
+north;00000000000000000001;2026-11-30;Списание-003;103;out;30000.00;RUB;1;3

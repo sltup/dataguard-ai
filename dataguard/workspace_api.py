@@ -17,6 +17,7 @@ from .excel_source import MAX_UPLOAD_BYTES
 from .investigations import MAX_LINEAGE_BYTES, canonical
 from .table_source import SourceError
 from .rule_api import install_rule_routes
+from .one_c_api import install_one_c_demo
 
 LIMITS = {"/api/rules/document": 1_400_000, "/api/excel": MAX_UPLOAD_BYTES, "/api/dbt/import": MAX_ARTIFACT_BYTES,
           "/api/v1/lineage": MAX_LINEAGE_BYTES, "/api/investigations/events": MAX_LINEAGE_BYTES}
@@ -133,6 +134,7 @@ def create_workspace_app(server, handler, files, request_error, cookie):
         return user[0]
 
     install_rule_routes(app, server, owner, request_error)
+    install_one_c_demo(app, server.state, owner, request_error)
 
     @app.get("/api/monitor/overview")
     def overview(request: Request):

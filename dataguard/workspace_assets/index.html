@@ -153,6 +153,31 @@
             </form>
           </details>
 
+          <details class="card panel-demo" id="onec">
+            <summary>Сверка 1С с банком и DWH · демо</summary>
+            <div class="onec-body">
+              <p class="hint">Учебные данные · имитация 1С:Бухгалтерии и банковской выписки · витрина DuckDB</p>
+              <p id="onec-note" role="status"></p>
+              <div id="onec-view" hidden>
+                <div class="onec-tools">
+                  <div class="actions" id="onec-clients" role="group" aria-label="Учебные клиенты"></div>
+                  <label id="onec-switch">Сценарий<select id="onec-case"></select></label>
+                </div>
+                <div id="onec-result" aria-live="polite">
+                  <div id="onec-meta"></div>
+                  <h3 id="onec-conclusion"></h3>
+                  <div id="onec-state"></div>
+                </div>
+                <div class="table-wrap" id="onec-totals">
+                  <table><thead><tr><th>Источник</th><th>Операции</th><th>Приход</th><th>Расход</th><th>На конец дня</th></tr></thead>
+                  <tbody id="onec-rows"></tbody></table>
+                </div>
+                <ul id="onec-diff"></ul>
+                <p id="onec-help" class="hint"></p>
+              </div>
+            </div>
+          </details>
+
           <div class="connection-grid">
             <section class="card connection-panel">
               <div class="panel-header"><div><h2>Проверить витрину</h2><p id="connection-recap">Добавь подключение для начала.</p></div></div>

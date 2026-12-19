@@ -1,3 +1,4 @@
+import { setupOneC } from "./one_c_demo.mjs";
 import { openSchema, setupRules } from "./custom_rules.mjs";
 import { setupInvestigations } from "./investigations.mjs";
 import { condition, historyStrip, renderOverview, tip } from "./monitor_dashboard.mjs";
@@ -14,6 +15,7 @@ const riskForm = el("portfolio-risk-form");
 const retryForm = el("job-retry");
 const monitorSettings = el("monitor-settings");
 const selection = el("pick-connection");
+const oneC = setupOneC(api);
 const rules = setupRules({ api, sourceLink, monitorTime, refreshMonitorList, message });
 const investigations = setupInvestigations({ api, perform, message, submitAnalysis });
 const agentPanel = setupAgentPanel({
@@ -178,6 +180,7 @@ function showAccount(username) {
   agentPanel.setAccount(username);
   el("account-name").textContent = username || "";
   if (!username) {
+    oneC.clear();
     rules.clear();
     monitorRevision += 1;
     clearTimeout(monitorReconnect);

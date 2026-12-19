@@ -1,0 +1,8 @@
+client;case;status;break_at;bank;one_c;dwh;differences
+north;lost;mismatch;one_c_dwh;115000000;115000000;127000000;1
+north;offset;mismatch;one_c_dwh;112000000;112000000;112000000;2
+north;unposted;mismatch;bank_one_c;115000000;127000000;127000000;1
+north;incomplete;incomplete;;;;;0
+north;clean;matched;;115000000;115000000;115000000;0
+north;offset_fixed;matched;;112000000;112000000;112000000;0
+vector;clean;matched;;7500000;7500000;7500000;0
