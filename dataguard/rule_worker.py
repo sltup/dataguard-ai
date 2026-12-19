@@ -37,8 +37,16 @@ class RuleWorker:
             profile = json.loads(task["profile"])
             with self.jobs.monitor_slot(task["user_id"], profile, task["connection_id"]) as acquired:
                 if acquired:
-                    self.check(task, profile)
+                    key = self.group(task)
+                    group = [t for t in tasks if self.group(t) == key][:custom_rules.MAX_BATCH]
+                    self.check(group, profile)
                     return
+
+    @staticmethod
+    def group(task):
+        spec = json.loads(task["spec"])
+        return (task["user_id"], task["connection_id"], task["table_name"], task["secret_key"],
+                spec["engine"], spec["day_column"], spec["day"])
 
     @staticmethod
     def current(db, task):
@@ -46,22 +54,36 @@ class RuleWorker:
             WHERE token=? AND r.enabled=1 AND r.next_at=? AND c.user_id=? AND c.profile=?""",
             (task["token"], task["next_at"], task["user_id"], task["profile"])).fetchone()
 
-    def check(self, task, profile):
+    def check(self, group, profile):
         with self.state.transaction() as db:
-            if not self.current(db, task):
-                return
-        user, token = task["user_id"], task["token"]
-        spec = json.loads(task["spec"])
+            group = [task for task in group if self.current(db, task)]
+        if not group:
+            return
+        first = group[0]
+        specs = [json.loads(task["spec"]) for task in group]
         try:
-            password = os.getenv(task["secret_key"]) if task["secret_key"] else ""
-            if password is None or (task["secret_key"] and not password):
+            key = first["secret_key"]
+            password = os.getenv(key) if key else ""
+            if key and not password:
                 raise SourceInputError("Нет секрета для фонового чтения.")
-            source = self.state.source_profile(user, profile)
-            result = custom_rules.evaluate(source, password, task["table_name"], spec)
+            source = self.state.source_profile(first["user_id"], profile)
+            args = (source, password, first["table_name"])
+            results = ([custom_rules.evaluate(*args, specs[0])] if len(specs) == 1
+                       else custom_rules.evaluate_batch(*args, specs))
         except (SourceInputError, SourceError) as exc:
-            result = {"status": "error", "detail": str(exc)}
+            results = [{"status": "error", "detail": str(exc)}] * len(group)
         except Exception:
-            result = {"status": "error", "detail": "Не удалось выполнить проверку. Проверь источник и схему."}
+            results = [{"status": "error", "detail": "Не удалось выполнить проверку. Проверь источник и схему."}] * len(group)
+        finished = time.time()
+        with self.state.transaction() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for task, spec, result in zip(group, specs, results, strict=True):
+                if self.current(db, task):
+                    self.save(db, task, spec, result, finished)
+
+    @staticmethod
+    def save(db, task, spec, result, finished):
+        user, token = task["user_id"], task["token"]
         failed = result["status"] == "error"
         failures = task["failures"] + 1 if failed else 0
         delay = task["interval_seconds"]
@@ -71,14 +93,10 @@ class RuleWorker:
         conditions = {"rule_unavailable:" + token: unknown}
         if not unknown:
             conditions["rule_breach:" + token] = result["status"] == "breach"
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.fromtimestamp(finished, timezone.utc).isoformat()
         evidence = {"rule": spec["summary"], "scope": spec["scope"], "detail": result["detail"]}
-        with self.state.transaction() as db:
-            db.execute("BEGIN IMMEDIATE")
-            if not self.current(db, task):
-                return
-            issues = transition(db, user, task["connection_id"], task["table_name"], now,
-                                {"active_issues": json.loads(task["issues"])}, conditions, evidence)
-            db.execute("""UPDATE custom_rules SET next_at=?, failures=?, checked_at=?, status=?, detail=?, issues=?
-                       WHERE token=?""", (time.time()+delay, failures, now, result["status"], result["detail"],
-                                          json.dumps(issues), token))
+        issues = transition(db, user, task["connection_id"], task["table_name"], now,
+                            {"active_issues": json.loads(task["issues"])}, conditions, evidence)
+        db.execute("""UPDATE custom_rules SET next_at=?, failures=?, checked_at=?, status=?, detail=?, issues=?
+                   WHERE token=?""", (finished + delay, failures, now, result["status"], result["detail"],
+                                      json.dumps(issues), token))

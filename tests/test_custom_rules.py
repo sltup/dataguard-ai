@@ -139,6 +139,44 @@ class RuleTest(unittest.TestCase):
             self.assertEqual(result.get("kind", result["status"]), kind)
             self.assertEqual(rules.interpret(clause + " только в рублях", COLUMNS, "duckdb")["status"], "clarify")
 
+    def test_one_impala_plan_and_scan_for_three_checks_with_reused_counts(self):
+        profile = {"engine": "impala", "schema": "risk"}
+        specs = [rules.interpret(text, COLUMNS, "impala", "day", "2026-12-01")
+                 for text in (TEXT, TEXT.replace("5%", "4%"), "Количество строк > 20")]
+        cursor = Mock()
+        cursor.fetchmany.return_value = [("00:SCAN HDFS [risk.loans]",), ("  partitions=1/80 files=2",)]
+        cursor.fetchone.return_value = (100, 95)
+        with patch.object(rules, "source_cursor", return_value=nullcontext(cursor)), \
+             patch.object(rules, "read_columns", return_value=COLUMNS) as metadata:
+            results = rules.evaluate_batch(profile, "", "loans", specs)
+            self.assertEqual([x["status"] for x in results], ["pass", "breach", "pass"])
+            metadata.assert_called_once()
+            self.assertEqual(cursor.execute.call_count, 2)
+            query = cursor.execute.call_args.args[0]
+            self.assertEqual(query.count("COUNT("), 2)
+            self.assertEqual(query.count(" WHERE "), 1)
+            cursor.reset_mock()
+            with self.assertRaises(ValueError):
+                rules.evaluate_batch(profile, "", "loans", [specs[0], dict(specs[1], day="2026-12-02")])
+            cursor.execute.assert_not_called()
+
+    def test_bad_field_does_not_invalidate_other_checks_or_fall_back_to_rescans(self):
+        specs = [rules.interpret(text, COLUMNS, "duckdb") for text in (TEXT, "Количество строк > 1")]
+        cursor = Mock()
+        cursor.fetchone.return_value = (3,)
+        with patch.object(rules, "source_cursor", return_value=nullcontext(cursor)), \
+             patch.object(rules, "read_columns", return_value=[("amount", "TEXT")]):
+            results = rules.evaluate_batch({"engine": "duckdb", "schema": "main"}, "", "loans", specs)
+            self.assertEqual([x["status"] for x in results], ["error", "pass"])
+            cursor.execute.assert_called_once()
+            self.assertNotIn("amount", cursor.execute.call_args.args[0])
+
+    def test_impossible_counters_never_resolve_an_incident(self):
+        spec = rules.interpret(TEXT, COLUMNS, "duckdb")
+        for counts in ((3, 4), (3, -1), (-1, 0), (0, None), (3,)):
+            with self.subTest(counts=counts), self.assertRaises(ValueError):
+                self.evaluate({"engine": "duckdb", "schema": "main"}, spec, "", counts)
+
     def test_exact_ratio_and_schema_drift(self):
         spec = rules.interpret(TEXT, COLUMNS, "duckdb")
         p = {"engine": "duckdb", "schema": "main"}
@@ -262,6 +300,41 @@ class ApiTest(unittest.TestCase):
         results = self.call("rules", cookie=self.owner)[2]
         self.assertEqual([r["status"] for r in results], ["pass", "breach"])
         self.assertIn("1 из 2", results[1]["detail"])
+
+    def test_due_rules_share_one_read_and_keep_independent_state(self):
+        self.prepare()
+        for text in (TEXT, "Количество строк > 2", "Значение «amount» >= 0", "Количество строк > 99"):
+            body = self.preview(text)
+            self.assertEqual(self.call("rules/confirm", body, self.owner)[0], 200)
+        with self.server.state.transaction() as db:
+            db.execute("UPDATE custom_rules SET next_at=9999999999 WHERE token=?", (body["token"],))
+        with patch.object(rules, "execute", wraps=rules.execute) as execute:
+            self.server.rule_worker.check_due()
+            execute.assert_called_once()
+        listing = self.call("rules", cookie=self.owner)[2]
+        self.assertEqual([r["status"] for r in listing], ["pending", "breach", "breach", "pass"])
+        self.assertEqual(len({r["next_at"] for r in listing[1:]}), 1)
+        events = self.call("monitor/incidents", cookie=self.owner)[2]
+        self.assertEqual(len({e["incident_id"] for e in events}), 2)
+
+    def test_pause_one_rule_mid_batch_and_never_rescan_after_failure(self):
+        self.prepare()
+        for text in (TEXT, "Количество строк > 2", "Значение «amount» >= 0"):
+            body = self.preview(text)
+            self.call("rules/confirm", body, self.owner)
+        def fail(*args):
+            self.assertEqual(self.call("rules/pause", {"token": body["token"]}, self.owner)[0], 200)
+            raise TimeoutError("driver secret")
+        with patch.object(rules, "evaluate_batch", side_effect=fail) as batch, patch.object(rules, "evaluate") as single:
+            self.server.rule_worker.check_due()
+            batch.assert_called_once()
+            single.assert_not_called()
+        items = self.call("rules", cookie=self.owner)[2]
+        self.assertEqual([x["status"] for x in items], ["error", "error", "paused"])
+        self.assertEqual([x["failures"] for x in items], [1, 1, 0])
+        events = self.call("monitor/incidents", cookie=self.owner)[2]
+        self.assertEqual(len(events), 2)
+        self.assertNotIn("driver secret", str(items))
 
     def test_real_duckdb_incidents_retries_and_stale_results(self):
         self.prepare()

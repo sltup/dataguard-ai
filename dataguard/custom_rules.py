@@ -131,50 +131,86 @@ def check_plan(cursor, sql):
         raise SourceInputError("Impala не подтвердила отбор одной партиции из нескольких. Чтение отменено.")
 
 
+MAX_BATCH = 8
+
+
+def aggregate(engine, metadata, spec):
+    if (any(metadata.get(k) != v for k, v in spec["types"].items())
+            or (spec["field"] and spec["field"] not in spec["types"])
+            or not re.fullmatch(r"-?[0-9]{1,18}(?:\.[0-9]{1,9})?", spec["limit"])):
+        raise SourceInputError("Изменилась схема. Проверь типы и создай новое правило.")
+    kind = spec["kind"]
+    if kind == "rows":
+        return "COUNT(*)"
+    field = identifier(spec["field"], engine)
+    if kind == "null_share":
+        return f"COUNT({field})"
+    invalid = f"{field} IS NULL"
+    if spec["types"][spec["field"]].lower() in ("float", "real", "double", "double precision"):
+        cast = "STRING" if engine == "impala" else "VARCHAR"
+        invalid += f" OR LOWER(CAST({field} AS {cast})) IN ('nan','-nan','inf','-inf','infinity','-infinity')"
+    return f"COUNT(CASE WHEN {invalid} OR {field} {INVERSE[spec['op']]} {spec['limit']} THEN 1 END)"
+
+
 def evaluate(profile, password, table, spec):
+    result, = evaluate_batch(profile, password, table, [spec])
+    if result["status"] == "error":
+        raise SourceInputError(result["detail"])
+    return result
+
+
+def evaluate_batch(profile, password, table, specs):
+    """Reuse exact counters within one bounded read of one confirmed slice."""
     engine = profile["engine"]
-    if spec["engine"] != engine or engine not in ("duckdb", "postgres", "greenplum", "impala"):
-        raise SourceInputError("Источник изменился. Подтверди новое правило.")
+    if not 1 <= len(specs) <= MAX_BATCH or engine not in ("duckdb", "postgres", "greenplum", "impala"):
+        raise SourceInputError("Некорректная группа проверок.")
+    day_column, day = specs[0]["day_column"], specs[0]["day"]
+    if any((s["engine"], s["day_column"], s["day"]) != (engine, day_column, day) for s in specs):
+        raise SourceInputError("Для группы проверок нужен один источник и срез.")
     with source_cursor(profile, password) as cursor:
-        columns = read_columns(cursor, engine, profile["schema"], table)
-        # Revalidate stored values before constructing identifiers or typed literals.
-        if (any(dict(columns).get(k) != v for k, v in spec["types"].items())
-                or (spec["field"] and spec["field"] not in spec["types"])
-                or not re.fullmatch(r"-?[0-9]{1,18}(?:\.[0-9]{1,9})?", spec["limit"])):
-            raise SourceInputError("Изменилась схема. Проверь типы и создай новое правило.")
+        metadata = dict(read_columns(cursor, engine, profile["schema"], table))
         relation = identifier(profile["schema"], engine) + "." + identifier(table, engine)
         where = ""
-        if spec["day_column"] or engine in ("impala", "greenplum"):
-            if spec["types"].get(spec["day_column"], "").lower() != "date":
+        if day_column or engine in ("impala", "greenplum"):
+            if metadata.get(day_column, "").lower() != "date":
                 raise SourceInputError("Не задана колонка DATE.")
-            day = date.fromisoformat(spec["day"]).isoformat()
-            where = f""" WHERE {identifier(spec["day_column"], engine)} = DATE '{day}'"""
-        kind, op, limit = spec["kind"], spec["op"], spec["limit"]
-        counts = "COUNT(*)"
-        if kind != "rows":
-            field = identifier(spec["field"], engine)
-            if kind == "value":
-                invalid = f"{field} IS NULL"
-                if spec["types"][spec["field"]].lower() in ("float", "real", "double", "double precision"):
-                    cast = "STRING" if engine == "impala" else "VARCHAR"
-                    invalid += f" OR LOWER(CAST({field} AS {cast})) IN ('nan','-nan','inf','-inf','infinity','-infinity')"
-                counts += f", COUNT(CASE WHEN {invalid} OR {field} {INVERSE[op]} {limit} THEN 1 END)"
+            day = date.fromisoformat(day).isoformat()
+            where = f" WHERE {identifier(day_column, engine)} = DATE '{day}'"
+        counters = {"COUNT(*)": 0}
+        results = [None] * len(specs)
+        valid = {}
+        for i, spec in enumerate(specs):
+            try:
+                expr = aggregate(engine, metadata, spec)
+            except SourceInputError as exc:
+                results[i] = {"status": "error", "detail": str(exc)}
             else:
-                counts += f", COUNT({field})"
-        sql = f"SELECT {counts} FROM {relation}{where}"
+                valid[i] = counters.setdefault(expr, len(counters))
+        if not valid:
+            return results
+        sql = f"SELECT {', '.join(counters)} FROM {relation}{where}"
         if engine == "impala":
             check_plan(cursor, sql)
         execute(cursor, engine, sql)
-        result = cursor.fetchone()
-    total = result[0]
+        values = cursor.fetchone()
+        if (not values or len(values) != len(counters)
+                or any(type(n) is not int or n < 0 or n > values[0] for n in values)):
+            raise SourceInputError("Источник вернул неполные или противоречивые счётчики.")
+    for index, position in valid.items():
+        results[index] = assess(specs[index], values[0], values[position])
+    return results
+
+
+def assess(spec, total, count):
+    kind, op, limit = spec["kind"], spec["op"], spec["limit"]
     if kind != "rows" and not total:
         return {"status": "unknown", "detail": "Нет строк для оценки условия."}
     if kind == "value":
-        passed = result[1] == 0
-        detail = f"Нарушений {result[1]} из {total} строк."
+        passed = count == 0
+        detail = f"Нарушений {count} из {total} строк."
     else:
-        actual = total if kind == "rows" else Fraction(100 * (total - result[1]), total)
+        actual = total if kind == "rows" else Fraction(100 * (total - count), total)
         target = Fraction(limit)
         passed = accepts(actual, op, target)
-        detail = f"Строк {total}." if kind == "rows" else f"NULL зафиксирован в {total - result[1]} из {total} строк."
+        detail = f"Строк {total}." if kind == "rows" else f"NULL зафиксирован в {total - count} из {total} строк."
     return {"status": "pass" if passed else "breach", "detail": detail}
