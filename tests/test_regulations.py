@@ -104,3 +104,160 @@ class RegulationsTest(unittest.TestCase):
                     build(path)
             self.assertEqual(search_pages("риск концентрации", path), hits)
             self.assertEqual(search_pages("риск", Path(root) / "absent"), [])
+
+
+    def test_basel_navigation_handles_references_continuations_and_missing_clauses(self):
+        from dataguard.basel import passages, search_basel
+        pages = [(138, "   RBC20\n\nMinimum risk-based capital\n\nVersion effective as of 01\nJanuary 2023\n"),
+                 (139, "20.1\n\nCapital ratio refers to RBC20.2.\n\n20.2\n\nRisk-\nweighted assets\n19/12/2026 139 / 1430"),
+                 (140, "continue here.\n\n20.3\n\nConsolidated risk.\n"),
+                 (179, "CRE20\n\nIndividual exposures\n\nVersion effective as of 30 November 2026"),
+                 (180, "20.1\n\nCredit risk for individual exposures.\n")]
+        parsed = {row[0]:row[1:] for row in passages(pages)}
+        self.assertEqual(parsed["RBC20.2"][:3], (139, 140, "2023-01-01"))
+        self.assertIn("continue here", parsed["RBC20.2"][-1])
+        self.assertNotIn("1430", parsed["RBC20.2"][-1])
+        self.assertNotIn("Credit", parsed["RBC20.3"][-1])
+        self.assertEqual(parsed["CRE20.1"][2], "2026-11-30")
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "index.sqlite3"
+            with patch("dataguard.regulatory_index.download", return_value=b"%PDF-fixture"), \
+                    patch("dataguard.regulatory_index.extract", side_effect=lambda doc, _: pages if doc == DOCUMENTS["basel"] else [(1, "other")]):
+                build(path)
+            facts = search_basel("Что означает rbc20.2?", path)
+            self.assertEqual(len(facts), 1)
+            self.assertIn("RBC20.2", facts[0]["clause"])
+            self.assertTrue(facts[0]["url"].endswith("#page=139"))
+            self.assertEqual(facts[0]["end_page"], 140)
+            self.assertEqual(facts[0]["effective"], "2023-01-01")
+            self.assertEqual(search_basel("RBC20.9999", path), [])
+            self.assertEqual(search_basel("RBC20.2", Path(root) / "absent"), [])
+            self.assertEqual(search_basel("individual exposures", path)[0]["page"], 180)
+            with patch("dataguard.regulations.search_basel", side_effect=lambda q: search_basel(q, path)):
+                self.assertIn("RBC20.2", lookup("Что означает RBC20.2?")[0]["clause"])
+                self.assertEqual(lookup("RBC20.9999"), [])
+                self.assertEqual(len(lookup("RBC20.1")), 3)
+
+
+    def test_bis_only_accepts_official_paths_and_keeps_source_dates_separate(self):
+        from dataguard.basel import chapter_links, web_passages, attach_web, search_basel
+        link = "/committees/bcbs/basel-framework/standard/rbc/20/inforce/2023-01-01/published/2020-11-26"
+        html = f'<a href="{link}">RBC20</a><a href="https://invalid.test{link}">wrong</a>'
+        url = "https://www.bis.org" + link
+        self.assertEqual(chapter_links(html), {"RBC20": (url, "2023-01-01")})
+        self.assertFalse(chapter_links(f'<a href="{link}?q=1">query</a>'))
+        block = ('<div id="20.2" class="framework-paragraph mb-5"><h5>20.2</h5>'
+                 '<div class="paragraph-body"><p>Eligible <b>capital</b>.</p></div></div><p>Unrelated</p>')
+        self.assertEqual(list(web_passages("RBC20", block)), [("RBC20.2", "Eligible capital .")])
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "index.sqlite3"
+            pages = [(138, "RBC20\n\nMinimum risk\n\nVersion effective as of 01 January 2023"),
+                     (139, "20.2\n\nRegulatory adjustments.")]
+            with patch("dataguard.regulatory_index.download", return_value=b"%PDF-fixture"), \
+                    patch("dataguard.regulatory_index.extract", return_value=pages):
+                build(path)
+            attach_web(path, html, {"RBC20": block})
+            hits = search_basel("RBC20.2", path)
+            self.assertEqual([x["source"] for x in hits], ["pdf", "bis"])
+            self.assertEqual(hits[1]["url"], url + "#20.2")
+            self.assertNotIn("Unrelated", hits[1]["summary"])
+            with self.assertRaises(ValueError):
+                attach_web(path, html, {"RBC20": "unavailable"})
+            self.assertEqual(search_basel("RBC20.2", path), hits)
+            with self.assertRaises(ValueError):
+                attach_web(path, html, {"RBC20": block.replace("20.2", "20.3")})
+            self.assertEqual(search_basel("RBC20.2", path), hits)
+
+
+    def test_bis_update_comparison_is_local_and_never_promotes_a_new_edition(self):
+        from dataguard.basel_updates import compare_catalog, update_facts
+        from dataguard.basel import search_basel
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "index.sqlite3"
+            pages = [(138, "RBC20\n\nMinimum risk\n\nVersion effective as of 01 January 2023"),
+                     (139, "20.1\n\nCapital ratios.")]
+            with patch("dataguard.regulatory_index.download", return_value=b"%PDF-fixture"), \
+                    patch("dataguard.regulatory_index.extract", return_value=pages):
+                build(path)
+            before = search_basel("RBC20.1", path)
+            html = '<a href="/committees/bcbs/basel-framework/standard/rbc/20/inforce/2023-01-01/published/2020-11-26">RBC20</a>'
+            self.assertEqual(compare_catalog(path, html)["changes"], [])
+            change = compare_catalog(path, html.replace("2023-01-01", "2028-01-01"))
+            self.assertEqual(change["changes"][0]["chapter"], "RBC20")
+            self.assertIn("2028-01-01", update_facts(path)[0]["summary"])
+            self.assertEqual(search_basel("RBC20.1", path), before)
+            with self.assertRaises(ValueError):
+                compare_catalog(path, "<html>error</html>")
+            self.assertIn("2028-01-01", update_facts(path)[0]["summary"])
+            with patch("dataguard.regulations.update_facts", return_value=[{"test":1}]):
+                self.assertEqual(lookup("Изменения BIS"), [{"test":1}])
+                self.assertEqual(lookup("Что обновилось на BIS?"), [{"test":1}])
+            with patch("dataguard.regulations.search_basel", side_effect=lambda q: search_basel(q, path)):
+                self.assertEqual(lookup("Текст RBC20.1 из PDF"), before)
+
+
+    def test_rag_benchmark_has_closed_answers_and_only_pinned_public_context(self):
+        from dataguard.basel_benchmark import CASES, prepare, score, PINNED, gemini
+        self.assertGreaterEqual(len(CASES), 6)
+        with patch("dataguard.basel_benchmark.search_basel", return_value=[
+            dict(source="pdf", sha256="wrong", summary="private", reference="secret")]):
+            with self.assertRaises(ValueError):
+                prepare()
+        def public(ref):
+            return [dict(source="pdf", sha256=PINNED, reference=ref, summary="public item " + ref),
+                    dict(source="bis", sha256="other", summary="do not send web copy")]
+        with patch("dataguard.basel_benchmark.search_basel", side_effect=public):
+            tasks = prepare()
+        self.assertTrue(all("public item" in item["prompt"] and "web copy" not in item["prompt"] for item in tasks))
+        result = score(tasks, [item["gold"] for item in tasks])
+        self.assertEqual(result["correct"], len(tasks))
+        self.assertEqual(result["invalid"], 0)
+        self.assertEqual(score(tasks, ["A or B"] * len(tasks))["invalid"], len(tasks))
+        with patch("dataguard.basel_benchmark.httpx.post") as post:
+            post.return_value.status_code = 429
+            with self.assertRaises(RuntimeError):
+                gemini("gemini-3.1-flash-lite", "public", "dummy")
+            self.assertEqual(post.call_count, 1)
+            self.assertNotIn("dummy", post.call_args.args[0])
+            self.assertEqual(post.call_args.kwargs["headers"]["x-goog-api-key"], "dummy")
+            with self.assertRaises(ValueError):
+                gemini("invalid", "public", "dummy")
+            self.assertEqual(post.call_count, 1)
+
+
+    def test_russian_topic_links_only_when_basel_is_explicit_and_never_guesses_codes(self):
+        with patch("dataguard.regulations.search_basel", side_effect=lambda q: [{"ref":q}]):
+            for text, ref in [("Как считается чистое стабильное фондирование по Базелю?", "NSF20.2"),
+                              ("Какой лимит по Базелю для одного контрагента?", "LEX20.1"),
+                              ("Финансовый рычаг Basel", "LEV20.7"),
+                              ("Basel минимальные требования к капиталу", "RBC20.1")]:
+                self.assertEqual(lookup(text), [{"ref":ref}])
+            self.assertEqual(lookup("Н6 по 220-И")[0]["limit_pct"], "25")
+            self.assertEqual(lookup("BIS LEX20.999 лимит на контрагента"), [{"ref":"BIS LEX20.999 лимит на контрагента"}])
+        with patch("dataguard.regulations.search_pages", return_value=[]):
+            self.assertEqual(lookup("Basel норма для магазина конфет"), [])
+
+
+    def test_gemini_key_input_allows_dotted_tokens_and_rejects_header_injection(self):
+        from dataguard.basel_benchmark import valid_key
+        from dataguard.basel_benchmark import GEMINI
+        self.assertNotIn("gemini-2.5-flash-lite", GEMINI)
+        self.assertIn("gemini-3.5-flash-lite", GEMINI)
+        self.assertTrue(valid_key("AQ.test-example_key"))
+        self.assertFalse(valid_key("example\nX-Header: test"))
+        self.assertFalse(valid_key(""))
+
+
+    def test_kimi_never_queries_balance_or_retries_quota_errors(self):
+        from dataguard.basel_benchmark import kimi
+        with patch("dataguard.basel_benchmark.httpx.get", side_effect=AssertionError), \
+                patch("dataguard.basel_benchmark.httpx.post") as post:
+            post.return_value.status_code = 429
+            with self.assertRaises(RuntimeError):
+                kimi("public", "dummy")
+            self.assertEqual(post.call_count, 1)
+            self.assertEqual(post.call_args.args[0], "https://api.moonshot.ai/v1/chat/completions")
+            self.assertFalse(post.call_args.kwargs["follow_redirects"])
+            post.return_value.status_code = 200
+            post.return_value.json.return_value = {"choices": [{"message": {"content": "U", "reasoning_content": "hidden"}}]}
+            self.assertEqual(kimi("public", "dummy"), "U")

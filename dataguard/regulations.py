@@ -9,6 +9,8 @@ from decimal import Decimal, localcontext
 from .agent_memory import project_name
 from .excel_source import open_sandbox, quoted
 from .regulatory_index import DOCUMENTS, search_pages
+from .basel import REFERENCE, search_basel
+from .basel_updates import update_facts
 
 START = date(2026, 1, 1)
 SNAPSHOT = date(2026, 12, 18)
@@ -94,7 +96,23 @@ def canonical(value):
     return re.sub(r"^[HN](?=\d)", "Н", value.strip().upper())
 
 
+BASEL_TOPICS = (
+    (r"стабильн\w* фондирован", "NSF20.2"),
+    (r"(?:одн\w+ |связанн\w+ )?контрагент|крупн\w+ (?:экспозиц|риск)", "LEX20.1"),
+    (r"финансов\w+ рычаг|леверидж", "LEV20.7"),
+    (r"минимальн\w+ требовани\w* к капитал|достаточност\w* капитал", "RBC20.1"),
+    (r"высоколиквидн\w+ актив", "LCR30.1"),
+    (r"покрыти\w+ ликвидност", "LCR20.5"),
+    (r"буфер\w* консерваци", "RBC30.1"),
+    (r"состав\w* капитал", "CAP10.1"),
+)
+
+
 def lookup(question):
+    if re.search(r"\b(?:изменени|изменил|обновил|обновлен|обновлён)", question, re.I) and re.search(r"\b(?:BIS|Basel|Базел\w*)\b", question, re.I):
+        return update_facts()
+    if REFERENCE.search(question) and re.search(r"\b(?:текст|PDF|BIS)\b", question, re.I):
+        return search_basel(question)
     codes = {canonical(x) for x in re.findall(r"\b(?:[НHN]\d+(?:\.\d+)?|[A-Z][A-Z_0-9]*)\b", question, re.I)}
     documents = set(re.findall(r"\b\d+[-‑–][ИПУ]\b", question.upper().replace("‑", "-").replace("–", "-")))
     clauses = set(re.findall(r"\b[A-Z]{3}\d+\.\d+\b", question.upper()))
@@ -112,6 +130,8 @@ def lookup(question):
         cards.append(dict(**rule.card(), summary=f"{label} · {rule.code} {rule.bound}%. Базовый порог без надбавок и исключений."))
     if cards or any(re.fullmatch(r"Н\d+(\.\d+)?", code) for code in codes):
         return cards
+    if REFERENCE.search(question):
+        return search_basel(question)
     if documents:
         matches = [doc for doc in DOCUMENTS.values() if doc.title.split()[0] in documents]
     elif question.casefold().strip() in {"базель", "basel", "basel framework"}:
@@ -119,7 +139,10 @@ def lookup(question):
     elif re.fullmatch(r"bcbs\s*239", question.strip(), re.I):
         matches = [DOCUMENTS["bcbs239"]]
     else:
-        return search_pages(question)
+        if re.search(r"\b(?:BIS|Basel|Базел\w*)\b", question, re.I) and re.search("[а-яё]", question, re.I):
+            topics = [ref for pattern, ref in BASEL_TOPICS if re.search(pattern, question, re.I)]
+            return search_basel(" ".join(topics)) if topics else []
+        return search_basel(question) or search_pages(question)
     return [dict(kind="publication", project="Архив публикаций", title=doc.title, page=doc.first,
                  clause=f"PDF, с. {doc.first}", url=doc.url + f"#page={doc.first}",
                  summary=f"{doc.title} · страницы {doc.first}–{doc.last}. Проверь редакцию на отчётную дату.")

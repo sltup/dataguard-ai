@@ -14,6 +14,8 @@ from pathlib import Path
 
 import httpx
 
+from . import basel
+
 ROOT = Path("var/regulations")
 INDEX = ROOT / "index.sqlite3"
 CBR = "https://www.cbr.ru/Queries/XsltBlock/File/105012/-1/"
@@ -71,7 +73,7 @@ def extract(doc, data):
         raise ValueError(f"{doc.title} — неверный формат или размер PDF")
     if doc.sha256 and hashlib.sha256(data).hexdigest() != doc.sha256:
         raise ValueError(f"{doc.title} — публикация изменилась, требуется сверка")
-    result = subprocess.run(["pdftotext", "-q", "-enc", "UTF-8", "-", "-"], input=data,
+    result = subprocess.run(["pdftotext", *(["-layout"] if not doc.sha256 else []), "-q", "-enc", "UTF-8", "-", "-"], input=data,
                             capture_output=True, check=True, timeout=90)
     pages = result.stdout.decode().split("\f")
     if not pages[-1].strip():
@@ -83,6 +85,7 @@ def extract(doc, data):
                    823: "situation of financial stress", 912: "at least 100%", 943: "25% of the bank"}
         if len(pages) != doc.last or any(term not in normalize(pages[n-1]) for n, term in anchors.items()):
             raise ValueError("Basel Framework — проверьте новую версию и номера страниц")
+        return list(enumerate(pages, 1))
     return [(n, normalize(pages[n-1])) for n in range(doc.first, doc.last+1) if pages[n-1].strip()]
 
 
@@ -94,6 +97,7 @@ def build(path=INDEX, folder=None):
         with closing(sqlite3.connect(target)) as db, db:
             db.execute("CREATE TABLE sources (key TEXT PRIMARY KEY, title TEXT, url TEXT, sha256 TEXT, indexed TEXT, pages INTEGER)")
             db.execute("CREATE VIRTUAL TABLE pages USING fts5(body, source UNINDEXED, page UNINDEXED)")
+            db.execute(basel.SCHEMA)
             for key, doc in DOCUMENTS.items():
                 data = (folder / f"{key}.pdf").read_bytes() if folder else download(doc)
                 pages = extract(doc, data)
@@ -102,7 +106,13 @@ def build(path=INDEX, folder=None):
                 db.execute("INSERT INTO sources VALUES (?,?,?,?,?,?)",
                            (key, doc.title, doc.url, hashlib.sha256(data).hexdigest(),
                             datetime.now(timezone.utc).isoformat(), len(pages)))
-                db.executemany("INSERT INTO pages VALUES (?,?,?)", ((body, key, n) for n, body in pages))
+                if key == "basel":
+                    digest = hashlib.sha256(data).hexdigest()
+                    now = datetime.now(timezone.utc).isoformat()
+                    db.executemany("INSERT INTO basel VALUES(?,?,?,?,?,?,?,?,?)", (
+                        (body, ref, page, last, stamp, "pdf", doc.url + f"#page={page}", digest, now)
+                        for ref, page, last, stamp, body in basel.passages(pages)))
+                db.executemany("INSERT INTO pages VALUES (?,?,?)", ((normalize(body), key, n) for n, body in pages))
         target.replace(path)
 
 
