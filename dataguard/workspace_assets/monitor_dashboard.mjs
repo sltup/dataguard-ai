@@ -204,3 +204,80 @@ export function renderBudget(budget, accounting, appendRow) {
     if (item.variance_pct == null) row.cells[6].title = "План равен нулю. Процент не рассчитывается.";
   }
 }
+
+const debtLabels = ["Срок не наступил", "1–30 дней", "31–60 дней", "61–90 дней", "Более 90 дней"];
+const debtKinds = {receivable: "Дебиторская", payable: "Кредиторская"};
+
+export function debtBars(group) {
+  const total = Number(group.balance);
+  return group.buckets.map(amount => total > 0 ? 100 * (Number(amount) / total) : 0);
+}
+
+function debtCard(group) {
+  const card = node("section", "debt-group");
+  card.append(node("h3", "", debtKinds[group.kind] + " · " + group.currency));
+  const format = value => budgetNumber.format(value);
+  const totals = node("div", "debt-kpis");
+  for (const [label, amount, css] of [["Остаток", group.balance, ""], ["Просрочено", group.overdue, "debt-overdue"]]) {
+    const tile = node("div", css);
+    tile.append(node("span", "", label), node("strong", "", format(amount)));
+    totals.append(tile);
+  }
+  card.append(totals, node("p", "hint", "Открытых обязательств " + format(group.open_count)));
+  const chart = node("div", "debt-chart");
+  debtBars(group).forEach((width, i) => {
+    const row = node("div", "debt-age");
+    const bar = node("progress", "");
+    bar.max = 100;
+    bar.value = width;
+    bar.dataset.age = String(i);
+    bar.setAttribute("aria-label", debtLabels[i] + " · " + format(group.buckets[i]));
+    row.title = debtLabels[i] + " · " + format(group.buckets[i]) + " " + group.currency;
+    row.append(node("span", "", debtLabels[i]), bar, node("strong", "", format(group.buckets[i])));
+    chart.append(row);
+  });
+  card.append(chart);
+  if (group.counterparties.length) {
+    const details = node("details", "debt-counterparties");
+    details.append(node("summary", "", "Контрагенты · до 10 крупнейших по просрочке"));
+    const table = node("table", "");
+    const head = node("tr", "");
+    for (const label of ["Контрагент", "Остаток", "Просрочено"]) head.append(node("th", "", label));
+    table.append(head);
+    for (const item of group.counterparties) {
+      const row = node("tr", "");
+      for (const label of [item.name, format(item.balance), format(item.overdue)]) row.append(node("td", "", label));
+      table.append(row);
+    }
+    details.append(table);
+    card.append(details);
+  }
+  return card;
+}
+
+export function renderDebt(debt, accounting) {
+  const el = key => document.getElementById("debt-" + key);
+  el("panel").hidden = !debt;
+  const date = el("date");
+  const previous = date.value;
+  date.replaceChildren();
+  date.onchange = null;
+  el("groups").replaceChildren();
+  el("date-label").hidden = !debt?.groups.length;
+  if (!debt) return;
+  el("note").textContent = !accounting.complete || debt.excluded
+    ? "Итоги недоступны. Проверь полноту листа, реквизиты и повторы в проверках ниже."
+    : "Остатки на выбранную дату. Просрочка начинается со следующего дня после срока оплаты."
+      + (accounting.currency_defaulted ? " Валюта по умолчанию RUB." : "")
+      + (debt.groups.length < debt.group_count ? " Показано до 120 групп последних срезов." : "");
+  const options = [...new Set(debt.groups.map(group => group.date))];
+  for (const value of options) {
+    const option = node("option", "", value.split("-").reverse().join("."));
+    option.value = value;
+    date.append(option);
+  }
+  if (options.includes(previous)) date.value = previous;
+  const draw = () => el("groups").replaceChildren(...debt.groups.filter(group => group.date === date.value).map(debtCard));
+  date.onchange = draw;
+  draw();
+}

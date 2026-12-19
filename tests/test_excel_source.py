@@ -385,3 +385,68 @@ class BudgetTest(unittest.TestCase):
         self.assertFalse(self.analyze(rows, complete=False)["budget"]["results"])
         self.assertFalse(self.analyze(rows + [rows[0]])["budget"]["results"])
         self.assertFalse(self.analyze(rows + [("2026-10", "Центр", "Прочее", "", 0, 100, 0, "RUB")])["budget"]["results"])
+
+
+class DebtTest(unittest.TestCase):
+    fields = ("Дата среза", "Контрагент", "Идентификатор обязательства", "Вид задолженности",
+              "Дата оплаты по договору", "Остаток задолженности", "Валюта")
+
+    def report(self, rows, complete=True, fields=None):
+        columns = [(name, "text") for name in (fields or self.fields)]
+        layout = detect_sheet(columns)
+        self.assertIsNotNone(layout)
+        return analyze_sheet(layout, columns, rows, complete=complete)
+
+    def test_age_buckets_as_of_each_snapshot_and_currency(self):
+        def line(key, due, value, direction="Дебиторская", currency="RUB", as_of="2026-11-30", client="Север"):
+            return (as_of, client, key, direction, due, value, currency)
+        rows = [line("1", "2026-11-30", 100), line("2", "2026-11-29", 20),
+                line("3", "2026-10-31", 30), line("4", "2026-10-30", 31),
+                line("5", "2026-10-01", 60), line("6", "2026-09-30", 61),
+                line("7", "2026-09-01", 90), line("8", "2026-08-31", 91, client="Юг"),
+                line("9", "2026-12-01", 10), line("10", "2026-01-01", 0),
+                line("1", "2026-11-30", 50, "Кредиторская"),
+                line("1", "2026-11-29", 12, currency="EUR"),
+                line("1", "2026-11-30", 25, as_of="2026-12-01")]
+        report = self.report(rows)
+        self.assertEqual(report["product"]["id"], "finance_debt")
+        series = {(x["date"], x["currency"], x["kind"]): x for x in report["debt"]["groups"]}
+        group = series["2026-11-30", "RUB", "receivable"]
+        self.assertEqual(group["buckets"], ["110", "50", "91", "151", "91"])
+        self.assertEqual((group["balance"], group["overdue"], group["open_count"]), ("493", "383", 9))
+        self.assertEqual(group["counterparties"][0], {"name":"Север","balance":"402","overdue":"292"})
+        self.assertEqual(series["2026-11-30", "RUB", "payable"]["overdue"], "0")
+        self.assertEqual(series["2026-11-30", "EUR", "receivable"]["overdue"], "12")
+        self.assertEqual(series["2026-12-01", "RUB", "receivable"]["overdue"], "25")
+        self.assertEqual(report["debt"]["excluded"], 0)
+
+    def test_invalid_duplicate_and_partial_data_do_not_produce_financial_totals(self):
+        row = ("2026-11-30", "Север", "001", "Дебиторская", "2026-11-20", 150, "RUB")
+        rows = [row, row, ("2026-11-30", "Север", "002", "Кредиторская", "2026-11", 100, "RUB"),
+                ("2026-11-30", "Север", "003", "Прочее", "2026-11-20", 300, "RUB")]
+        report = self.report(rows)
+        self.assertEqual(report["debt"]["groups"], [])
+        self.assertEqual(report["debt"]["excluded"], 4)
+        checks = {x["id"]: x for x in report["checks"]}
+        self.assertEqual(checks["debt_duplicate"]["violations"], 1)
+        self.assertEqual(checks["debt_inputs"]["violations"], 2)
+        self.assertFalse(self.report([row], complete=False)["debt"]["groups"])
+        for names in (self.fields + ("due_date",), self.fields + ("Контрагент_2",), self.fields[1:]):
+            self.assertIsNone(detect_sheet([(name, "text") for name in names]))
+
+    def test_full_csv_profile_and_zero_balance(self):
+        from dataguard.excel_source import import_csv
+        raw = ("snapshot_date;counterparty;obligation_id;debt_type;due_date;outstanding_balance\n"
+               "2026-11-30;Север;0001;receivable;2026-10-01;110,50\n"
+               "2026-11-30;Юг;0002;payable;2026-11-29;0\n").encode()
+        with TemporaryDirectory() as place:
+            path = Path(place) / "debts.duckdb"
+            sheets = import_csv(raw, path, "Долги")
+            profile = {"engine":"duckdb", "auth":"LOCAL", "schema":"main", "_sandbox_path":str(path), "sheets":sheets}
+            result = profile_table(profile, "", sheets[0]["table"], 1)
+            self.assertTrue(result["sample"]["limited"])
+            self.assertTrue(result["accounting"]["complete"])
+            self.assertTrue(result["accounting"]["currency_defaulted"])
+            groups = {x["kind"]: x for x in result["debt"]["groups"]}
+            self.assertEqual(groups["receivable"]["overdue"], "110.5")
+            self.assertEqual(groups["payable"]["open_count"], 0)

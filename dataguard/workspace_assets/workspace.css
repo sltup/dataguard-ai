@@ -369,3 +369,32 @@ body:has(#signed-in:not([hidden])) .workspace { max-width: 1800px; padding: 26px
   .cash-chart .cash-day { grid-template-columns: 1fr 1fr; }
   .cash-pair { grid-area: 2 / 1 / 3 / 3; }
 }
+
+#debt-panel { container-type: inline-size; }
+#debt-date-label { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; color: var(--muted); font-size: 13px; }
+#debt-date { font: inherit; color: var(--text); border: 1px solid var(--edge); border-radius: 9px; background: var(--panel); padding: 8px; }
+#debt-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 410px), 1fr)); gap: 13px; padding: 0 16px 16px; }
+.debt-group { min-width: 0; border: 1px solid var(--edge); border-radius: 14px; padding: 15px; }
+.debt-group h3 { margin: 0 0 12px; font-size: 17px; }
+.debt-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.debt-kpis > div { background: #e8f4ec; border-radius: 10px; padding: 11px; color: #15583a; font-size: 13px; }
+.debt-kpis > .debt-overdue { background: #fff1e8; color: #853b16; }
+.debt-kpis strong { display: block; font-size: clamp(17px, 2vw, 21px); font-variant-numeric: tabular-nums; margin-top: 6px; overflow-wrap: anywhere; }
+.debt-chart { display: grid; gap: 13px; margin: 17px 0; }
+.debt-age { display: grid; grid-template-columns: 113px minmax(20px, 1fr) minmax(85px, 24%); gap: 9px; font-size: 12px; align-items: center; }
+.debt-age strong { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.debt-age progress { appearance: none; width: 100%; height: 8px; border: none; border-radius: 4px; background: #edf0f3; --fill: #cf7c42; overflow: hidden; }
+.debt-age progress[data-age="0"] { --fill: #168455; }
+.debt-age progress[data-age="4"] { --fill: #ba4939; }
+.debt-age progress::-webkit-progress-bar { background: #edf0f3; border-radius: 4px; }
+.debt-age progress::-webkit-progress-value { background: var(--fill); border-radius: 4px; }
+.debt-age progress::-moz-progress-bar { background: var(--fill); }
+.debt-counterparties summary { cursor: pointer; color: var(--accent); font-size: 13px; padding: 9px 0; }
+.debt-counterparties table { width: 100%; font-size: 12px; }
+.debt-counterparties td { word-break: break-word; }
+.debt-counterparties :is(th,td):not(:first-child) { text-align: right; }
+@container (max-width: 460px) {
+  #debt-groups { padding: 0 8px 8px; }
+  .debt-age { grid-template-columns: 1fr minmax(65px, 35%); }
+  .debt-age progress { grid-area: 2 / 1 / 3 / 3; }
+}

@@ -2,7 +2,7 @@ import { setupOneCFiles } from "./one_c_files.mjs";
 import { setupOneC } from "./one_c_demo.mjs";
 import { openSchema, setupRules } from "./custom_rules.mjs";
 import { setupInvestigations } from "./investigations.mjs";
-import { condition, historyStrip, renderBudget, renderOverview, tip } from "./monitor_dashboard.mjs";
+import { condition, historyStrip, renderBudget, renderDebt, renderOverview, tip } from "./monitor_dashboard.mjs";
 import { setupAgentPanel } from "./agent_panel.mjs";
 
 const el = (id) => document.getElementById(id);
@@ -410,11 +410,14 @@ function addIncident(event, live) {
     toast.hidden = false;
     el("incident-toast-text").textContent = el("monitor-live-note").textContent;
     if (activeMart?.id === event.source_id && !el("demo-stage-panel").hidden) {
-      if (activeMonitorDemo === "budget" && event.code === "budget_variance") {
+      if ((activeMonitorDemo === "budget" && event.code === "budget_variance")
+          || (activeMonitorDemo === "debt" && event.code === "accounting_findings")) {
         const mart = activeMart;
+        const demo = activeMonitorDemo;
         void api("profile", mart).then(report => {
-          if (signedIn && activeMart === mart && activeMonitorDemo === "budget") {
-            renderBudget(report.budget, report.accounting, appendRow);
+          if (signedIn && activeMart === mart && activeMonitorDemo === demo) {
+            if (demo === "budget") renderBudget(report.budget, report.accounting, appendRow);
+            else renderDebt(report.debt, report.accounting);
             renderChecks(report);
           }
         }).catch(() => {
@@ -1216,9 +1219,11 @@ function renderReport(report) {
   el("classification").textContent = [review[report.product.reason], basis].filter(Boolean).join(" ");
   renderTemporal(report.temporal);
   renderMartMonitor(report.monitoring, report.monitor_demo);
-  renderAccounting(report.budget ? null : report.accounting);
+  renderAccounting(report.budget || report.debt ? null : report.accounting);
   renderBudget(report.budget, report.accounting, appendRow);
+  renderDebt(report.debt, report.accounting);
   if (report.budget) el("checks-heading").textContent = "Проверки бюджета";
+  if (report.debt) el("checks-heading").textContent = "Проверки задолженности";
   renderRoleResolution(report.role_resolution);
   el("profiles").replaceChildren();
   for (const column of report.columns) {

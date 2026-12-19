@@ -7,6 +7,7 @@ from decimal import Decimal
 
 from .analytics import number
 from .budget import analyze_budget, budget_fields
+from .debt import analyze_debt, debt_fields
 from .column_roles import BASE_CURRENCY, bind_roles, name_parts
 from .mart_time import parse_observed_date
 
@@ -65,6 +66,8 @@ def accounting_fields(columns, proposals=None):
 
 
 def detect_sheet(columns, proposals=None):
+    if debt := debt_fields(columns):
+        return SheetLayout("finance_debt", "Дебиторская и кредиторская задолженность", "debt", debt)
     if budget := budget_fields(columns, accounting_role):
         return SheetLayout("finance_budget", "План-факт бюджета", "budget", budget)
     if sum(accounting_role(name) == "currency" for name, _ in columns) > 1:
@@ -199,7 +202,7 @@ def analyze_sheet(layout, columns, rows, *, complete):
         checks.append({"id": code, "label": label, "columns": [names[role] for role in roles if role in names],
                        "evaluated": evaluated, "violations": violations})
 
-    headers = {currency for role in names.keys() & (MONEY_ROLES | {"plan", "actual"})
+    headers = {currency for role in names.keys() & (MONEY_ROLES | {"plan", "actual", "balance"})
                if (currency := name_parts(names[role])[1]) is not None}
     fixed_currency = None
     if "currency" in layout.fields:
@@ -221,6 +224,9 @@ def analyze_sheet(layout, columns, rows, *, complete):
     if layout.mode == "budget":
         periods = []
         extra = analyze_budget(data, names, complete, check)
+    elif layout.mode == "debt":
+        periods = []
+        extra = analyze_debt(data, names, complete, check)
     elif layout.kind == "accounting_journal":
         periods = summarize_journal(data, layout, check, complete)
     else:

@@ -170,6 +170,27 @@ class LiveMonitoringTest(unittest.TestCase):
         self.assertEqual(self.call("monitor/pause", {"id": fixture["id"], "table": fixture["table"]}, self.owner)[0], 200)
         self.assertEqual(self.call("monitor-demo/stage", {"id": fixture["id"], "stage": "fault"}, self.owner)[0], 409)
 
+    def test_debt_demo_withholds_totals_on_duplicate_and_restores_after_correction(self):
+        status, _, fixture = self.call("monitor-demo", {"scenario": "debt"}, self.owner)
+        self.assertEqual(status, 201)
+        req = {"id": fixture["id"], "table": fixture["table"]}
+        _, _, original = self.call("profile", {**req, "monitor": True, "interval_seconds": 30}, self.owner)
+        self.assertEqual(original["product"]["id"], "finance_debt")
+        self.assertTrue(original["debt"]["groups"])
+        self.assertEqual(self.call("monitor/incidents", cookie=self.owner)[2], [])
+        self.assertEqual(self.call("monitor-demo/stage", {"id":fixture["id"],"stage":"fault"}, self.owner)[0], 200)
+        _, _, faulty = self.call("profile", req, self.owner)
+        self.assertEqual(faulty["debt"]["groups"], [])
+        self.assertEqual({x["id"]:x["violations"] for x in faulty["checks"]}["debt_duplicate"], 1)
+        self.assertEqual(self.call("monitor-demo/stage", {"id":fixture["id"],"stage":"recover"}, self.owner)[0], 200)
+        _, _, fixed = self.call("profile", req, self.owner)
+        self.assertEqual(fixed["debt"], original["debt"])
+        history = self.call("monitor/incidents", cookie=self.owner)[2]
+        self.assertEqual([(i["code"],i["status"]) for i in history],
+                         [("accounting_findings","opened"), ("accounting_findings","resolved")])
+        self.assertEqual(history[0]["id"], history[1]["incident_id"])
+        self.assertEqual(self.call("profile", req, self.other)[0], 404)
+
     def test_budget_demo_detects_hidden_overspend_and_confirms_same_line_recovery(self):
         status, _, fixture = self.call("monitor-demo", {"scenario": "budget"}, self.owner)
         self.assertEqual(status, 201)

@@ -21,6 +21,12 @@ test("chart totals count openings separately from recoveries and unknown volume 
 
 
 import { budgetLine } from "../dataguard/workspace_assets/monitor_dashboard.mjs";
+import { debtBars } from "../dataguard/workspace_assets/monitor_dashboard.mjs";
+
+test("debt chart shows share of each group's balance and handles a settled group", () => {
+  assert.deepEqual(debtBars({balance:"200", buckets:["100","50","25","0","25"]}), [50,25,12.5,0,12.5]);
+  assert.deepEqual(debtBars({balance:"0", buckets:["0","0","0","0","0"]}), [0,0,0,0,0]);
+});
 
 test("budget presentation distinguishes zero plan, neutral lines, and revenue shortfall", () => {
   const item = {month:"2026-11", department:"Север", item:"Комиссия", currency:"RUB",
