@@ -281,3 +281,81 @@ export function renderDebt(debt, accounting) {
   date.onchange = draw;
   draw();
 }
+
+const salesNumber = value => budgetNumber.format(value);
+export function salesChange(period) {
+  function change(label, amount) {
+    if (Number(amount) === 0) return label + " без изменений (0)";
+    return label + (Number(amount) > 0 ? " выросла на " : " снизилась на ") +
+      salesNumber(String(amount).replace(/^-/, ""));
+  }
+  if (period.profit_delta == null) return "Для сравнения нужны данные за предыдущий месяц.";
+  return change("Выручка", period.revenue_delta) + ", " + change("валовая прибыль", period.profit_delta) + ".";
+}
+
+function salesChart(periods, current) {
+  const chart = node("div", "sales-chart");
+  const rows = periods.filter(p => p.currency === current.currency && p.month <= current.month).slice(0, 12);
+  const max = Math.max(...rows.flatMap(p => [Math.abs(Number(p.revenue)), Math.abs(Number(p.profit))])) || 1;
+  for (const p of rows.reverse()) {
+    const row = node("div", "sales-row");
+    row.append(node("strong", "", p.month));
+    for (const [label, value] of [["Выручка", p.revenue], ["Валовая прибыль", p.profit]]) {
+      const pair = node("div", "sales-value");
+      const bar = node("progress", "");
+      bar.max = max;
+      bar.value = Math.abs(Number(value));
+      if (Number(value) < 0) bar.className = "loss";
+      pair.title = label + " · " + salesNumber(value) + " " + p.currency;
+      bar.setAttribute("aria-label", pair.title);
+      pair.append(bar, node("span", "", salesNumber(value)));
+      row.append(pair);
+    }
+    chart.append(row);
+  }
+  return chart;
+}
+
+export function renderSales(sales, accounting) {
+  const el = key => document.getElementById("sales-" + key);
+  const select = el("period"), body = el("body");
+  el("panel").hidden = !sales;
+  select.replaceChildren();
+  select.onchange = null;
+  body.replaceChildren();
+  if (!sales) return;
+  select.hidden = !sales.periods.length;
+  if (!sales.periods.length) {
+    el("note").textContent = "Итоги скрыты. Проверь полноту листа, повторы и расчёт прибыли ниже.";
+    return;
+  }
+  el("note").textContent = [sales.reported ? "Валовая прибыль сверена с отчётом" : "Прибыль рассчитана по выручке и себестоимости",
+    accounting.currency_defaulted ? "Валюта по умолчанию RUB" : "",
+    sales.period_count > sales.periods.length ? "Первые 120 сочетаний месяца и валюты" : ""].filter(Boolean).join(" · ");
+  for (const p of sales.periods) select.append(node("option", "", p.month + " · " + p.currency));
+  function draw() {
+    const p = sales.periods[select.selectedIndex];
+    const tiles = node("div", "cash-kpis");
+    for (const [label, value] of [["Валовая прибыль", p.profit], ["Выручка", p.revenue], ["Себестоимость", p.cost],
+                                 ["Валовая маржа", p.margin]]) {
+      const tile = node("div", "");
+      tile.append(node("span", "", label), node("strong", "", value == null ? "—" :
+        salesNumber(value) + (label === "Валовая маржа" ? "%" : "")));
+      tiles.append(tile);
+    }
+    const legend = node("div", "cash-legend");
+    legend.append(node("span", "", "Выручка"), node("span", "", "Валовая прибыль"), node("span", "", "Длина полосы по модулю"));
+    body.replaceChildren(tiles, node("p", "sales-change", salesChange(p)), legend, salesChart(sales.periods, p));
+    if (p.drivers.length) {
+      body.append(node("h3", "", "Изменение валовой прибыли по группам"));
+      for (const d of p.drivers) {
+        const row = node("div", "sales-driver");
+        row.append(node("span", "", d.name), node("strong", Number(d.change) < 0 ? "loss" : "",
+          (Number(d.change) > 0 ? "+" : "") + salesNumber(d.change)));
+        body.append(row);
+      }
+    }
+  }
+  select.onchange = draw;
+  draw();
+}

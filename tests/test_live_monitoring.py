@@ -170,6 +170,24 @@ class LiveMonitoringTest(unittest.TestCase):
         self.assertEqual(self.call("monitor/pause", {"id": fixture["id"], "table": fixture["table"]}, self.owner)[0], 200)
         self.assertEqual(self.call("monitor-demo/stage", {"id": fixture["id"], "stage": "fault"}, self.owner)[0], 409)
 
+    def test_sales_demo_profit_mismatch_and_recovery(self):
+        status, _, fixture = self.call("monitor-demo", {"scenario": "sales"}, self.owner)
+        self.assertEqual(status, 201)
+        req = {"id": fixture["id"], "table": fixture["table"]}
+        _, _, original = self.call("profile", {**req, "monitor": True, "interval_seconds": 30}, self.owner)
+        self.assertEqual(original["sales"]["periods"][0]["profit_delta"], "-60000")
+        for stage in ("fault", "recover"):
+            self.assertEqual(self.call("monitor-demo/stage", {"id": fixture["id"], "stage": stage}, self.owner)[0], 200)
+            _, _, report = self.call("profile", req, self.owner)
+            if stage == "fault":
+                self.assertEqual(report["sales"]["periods"], [])
+                self.assertEqual(next(x for x in report["checks"] if x["id"] == "sales_profit")["violations"], 1)
+            else:
+                self.assertEqual(report["sales"], original["sales"])
+        events = self.call("monitor/incidents", cookie=self.owner)[2]
+        self.assertEqual([x["status"] for x in events], ["opened", "resolved"])
+        self.assertEqual(events[0]["id"], events[1]["incident_id"])
+
     def test_debt_demo_withholds_totals_on_duplicate_and_restores_after_correction(self):
         status, _, fixture = self.call("monitor-demo", {"scenario": "debt"}, self.owner)
         self.assertEqual(status, 201)

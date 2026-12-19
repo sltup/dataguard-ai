@@ -147,6 +147,7 @@
             <form id="monitor-demo-form" class="workspace-form">
               <label>Сценарий<select name="scenario">
                 <option value="budget">Перерасход при выполненном бюджете</option>
+                <option value="sales">Выручка растёт, валовая прибыль падает</option>
                 <option value="debt">Дублирование задолженности при выгрузке 1С</option>
                 <option value="cashflow">Пропавший платёж в отчёте ДДС</option>
                 <option value="journal">Повтор проводки при закрытии дня</option>
@@ -521,6 +522,13 @@
               <div><h2 id="report-title" tabindex="-1"></h2><p id="sample-explanation" class="hint"></p></div>
               <span class="model-badge" id="product"></span>
             </div>
+            <article id="sales-panel" class="card table-panel" hidden aria-labelledby="sales-title">
+              <div class="panel-header">
+                <div><h2 id="sales-title">Продажи и валовая прибыль</h2><p id="sales-note"></p></div>
+                <select id="sales-period" aria-label="Месяц и валюта продаж"></select>
+              </div>
+              <div id="sales-body"></div>
+            </article>
             <article id="debt-panel" class="card table-panel" hidden aria-labelledby="debt-title">
               <div class="panel-header">
                 <div><h2 id="debt-title">Задолженность и сроки оплаты</h2><p id="debt-note"></p></div>

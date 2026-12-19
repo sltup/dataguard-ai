@@ -10,6 +10,7 @@ from .excel_source import import_workbook
 
 
 SCENARIOS = {
+    "sales": ("Выручка растёт, валовая прибыль падает", "Продажи по группам"),
     "debt": ("Дублирование задолженности при выгрузке 1С", "Реестр задолженности"),
     "budget": ("Перерасход при выполненном бюджете", "Бюджет подразделений"),
     "cashflow": ("Пропавший платёж в отчёте ДДС", "Движение денег"),
@@ -24,7 +25,19 @@ def demo_workbook(scenario, *, faulty=False):
     sheet = book.active
     sheet.title = SCENARIOS[scenario][1]
     target = date(2026, 11, 30)
-    if scenario == "debt":
+    if scenario == "sales":
+        sheet.append(["Месяц", "Группа продукции", "Выручка", "Себестоимость продаж", "Валовая прибыль"])
+        for month, equipment, service in [
+            (9, (500000, 360000), (350000, 190000)),
+            (10, (600000, 420000), (400000, 220000)),
+            (11, (800000, 710000), (400000, 190000)),
+        ]:
+            for category, (revenue, cost) in [("Оборудование", equipment), ("Сервис", service)]:
+                profit = revenue - cost
+                if faulty and month == 11 and category == "Оборудование":
+                    profit += 90000
+                sheet.append([date(2026, month, 1), category, revenue, cost, profit])
+    elif scenario == "debt":
         sheet.append(["Дата среза", "Контрагент", "Идентификатор обязательства", "Вид задолженности",
                       "Дата оплаты по договору", "Остаток задолженности", "Валюта"])
         obligations = [

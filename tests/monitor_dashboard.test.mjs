@@ -38,3 +38,10 @@ test("budget presentation distinguishes zero plan, neutral lines, and revenue sh
   assert.match(budgetLine({...item, kind:"expense", status:"breach", variance_pct:null}).join(" "), /Перерасход/);
   assert.match(budgetLine({...item, kind:"unknown", status:"unknown"}).join(" "), /Без оценки/);
 });
+
+import { salesChange } from "../dataguard/workspace_assets/monitor_dashboard.mjs";
+test("sales changes distinguish a missed period and a fall in gross profit", () => {
+  assert.match(salesChange({revenue_delta:"100",profit_delta:"-30"}), /выросла.*30/);
+  assert.match(salesChange({revenue_delta:null,profit_delta:null}), /предыдущий месяц/);
+  assert.match(salesChange({revenue_delta:"0",profit_delta:"0"}), /0/);
+});

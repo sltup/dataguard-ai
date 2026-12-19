@@ -450,3 +450,50 @@ class DebtTest(unittest.TestCase):
             groups = {x["kind"]: x for x in result["debt"]["groups"]}
             self.assertEqual(groups["receivable"]["overdue"], "110.5")
             self.assertEqual(groups["payable"]["open_count"], 0)
+
+
+class SalesTest(unittest.TestCase):
+    fields = ("Месяц", "Группа продукции", "Выручка", "Себестоимость продаж", "Валовая прибыль", "Валюта")
+
+    def analyze(self, rows, complete=True):
+        columns = [(name, "text") for name in self.fields]
+        layout = detect_sheet(columns)
+        self.assertIsNotNone(layout)
+        return analyze_sheet(layout, columns, rows, complete=complete)
+
+    def test_weighted_margin_and_monthly_drivers_only_with_previous_month(self):
+        rows = [("2026-12", "А", "100", 50, 50, "RUB"), ("2026-12", "Б", 900, 600, 300, "RUB"),
+                ("2027-01", "А", "200,25", 190, "10.25", "RUB"), ("2027-01", "Б", 900, 620, 280, "RUB"),
+                ("2027-01", "Б", 0, 10, -10, "EUR"), ("2027-03", "Б", 200, 190, 10, "RUB")]
+        report = self.analyze(rows)
+        self.assertEqual(report["product"]["id"], "finance_sales")
+        series = {(x["month"], x["currency"]): x for x in report["sales"]["periods"]}
+        jan = series["2027-01","RUB"]
+        self.assertEqual((jan["revenue"],jan["profit"],jan["margin"]), ("1100.25","290.25","26.38"))
+        self.assertEqual((jan["revenue_delta"],jan["profit_delta"]), ("100.25","-59.75"))
+        self.assertEqual(jan["drivers"][0], {"name":"А","change":"-39.75"})
+        self.assertIsNone(series["2027-03","RUB"]["profit_delta"])
+        self.assertIsNone(series["2027-01","EUR"]["margin"])
+        self.assertEqual(series["2026-12","RUB"]["margin"], "35")
+
+    def test_sales_rejects_bad_totals_and_partial_or_ambiguous_sheet(self):
+        row = ("2026-11", "Услуги", 100, 80, 20, "RUB")
+        for rows, code in [([row,row],"sales_duplicate"), ([row[:4]+(21,"RUB")],"sales_profit"),
+                           ([row[:3]+(None,20,"RUB")],"sales_inputs")]:
+            report = self.analyze(rows)
+            self.assertFalse(report["sales"]["periods"])
+            self.assertEqual(next(x for x in report["checks"] if x["id"]==code)["violations"], 1)
+        self.assertFalse(self.analyze([row], complete=False)["sales"]["periods"])
+        for extra in ("revenue", "Выручка_2", "currency"):
+            self.assertIsNone(detect_sheet([(x,"text") for x in self.fields + (extra,)]))
+
+    def test_sales_csv_no_reported_profit(self):
+        from dataguard.excel_source import import_csv
+        raw = b"report_month;product_group;revenue;cogs\n2026-10;A;100;90\n2026-10;B;300;160\n"
+        with TemporaryDirectory() as place:
+            path = Path(place) / "sales.duckdb"
+            sheets = import_csv(raw, path, "X")
+            profile = {"engine":"duckdb", "auth":"LOCAL", "schema":"main", "_sandbox_path":str(path), "sheets":sheets}
+            info = profile_table(profile, "", sheets[0]["table"], 1)
+            period = info["sales"]["periods"][0]
+            self.assertEqual((period["currency"],period["profit"]), ("RUB","150"))
