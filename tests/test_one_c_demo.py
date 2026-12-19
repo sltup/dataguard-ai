@@ -1,10 +1,12 @@
 import csv
+import http.client
 import json
 import os
 import unittest
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import test_live_monitoring as live
 from dataguard import one_c_demo as demo
@@ -110,6 +112,98 @@ class OneCWorkspaceTest(unittest.TestCase):
     setUp = live.LiveMonitoringTest.setUp
     call = live.LiveMonitoringTest.call
     signup = live.LiveMonitoringTest.signup
+
+    def clients(self, cookie):
+        status, _, info = self.call("one-c/demo/start", {}, cookie)
+        self.assertEqual(status, 200, info)
+        return info["clients"]
+
+    def member(self, key, action, cookie=None, username="other_analyst", **extra):
+        return self.call("one-c/demo/members", {
+            "client_id": key, "action": action, "username": username, **extra}, cookie or self.owner)
+
+    def test_membership_is_per_client_and_only_owner_can_manage(self):
+        north, vector = self.clients(self.owner)
+        key = north["id"]
+        self.assertEqual(self.call("one-c/demo/members", {"client_id": key, "username": "other_analyst",
+                                                        "action": "add"})[0], 401)
+        self.assertEqual(self.member(key, "add", username="monitor_demo")[0], 400)
+        self.assertEqual(self.member(key, "add", username="not_registered")[0], 404)
+        self.assertEqual(self.member(key, "add", role="owner")[0], 400)
+        self.assertEqual(self.member(key, "add", self.other)[0], 404)
+        for _ in range(2):
+            self.assertEqual(self.member(key, "add", username="OTHER_ANALYST")[0], 200)
+        own = self.clients(self.owner)[0]
+        self.assertEqual(own["members"], ["other_analyst"])
+        self.assertEqual(own["role"], "owner")
+        # A first login with an existing assignment still gets its own two private fixtures.
+        clients = self.clients(self.other)
+        self.assertEqual(len(clients), 3)
+        self.assertNotIn(vector["id"], str(clients))
+        shared, = [c for c in clients if c["role"] == "member"]
+        self.assertEqual((shared["id"], shared["owner"]), (key, "monitor_demo"))
+        self.assertNotIn("members", shared)
+        self.assertTrue(shared["can_change_case"])
+        self.assertEqual(self.member(key, "remove", self.other)[0], 404)
+        request = {"client_id": key, "case": "clean"}
+        status, _, result = self.call("one-c/demo/check", request, self.other)
+        self.assertEqual(status, 200)
+        self.assertNotIn("members", result)
+        self.assertEqual(result["role"], "member")
+        self.assertEqual(result["incident"]["status"], "resolved")
+        self.assertEqual(self.clients(self.owner)[0]["revision"], result["revision"])
+        self.assertEqual(self.clients(self.other)[0]["report"]["case"], "lost")
+        self.assertEqual(self.call("connections", cookie=self.other)[2], [])
+        self.assertEqual(self.member(key, "remove")[0], 200)
+        self.assertNotIn(key, str(self.clients(self.other)))
+        self.assertEqual(self.call("one-c/demo/check", request, self.other)[0], 404)
+        self.assertEqual(self.clients(self.owner)[0]["members"], [])
+
+    def test_member_can_rerun_control_without_changing_its_data(self):
+        _, control = self.clients(self.owner)
+        self.assertEqual(self.member(control["id"], "add")[0], 200)
+        request = {"client_id": control["id"], "case": "clean"}
+        with patch("dataguard.one_c_api.replay", wraps=demo.replay) as execute:
+            status, _, result = self.call("one-c/demo/check", request, self.other)
+            self.assertEqual(status, 200)
+            execute.assert_called_once_with("vector", "clean")
+        self.assertEqual(result["report"], control["report"])
+        self.assertEqual(result["revision"], control["revision"])
+        self.assertEqual(self.call("one-c/demo/check", {**request, "case": "offset"}, self.other)[0], 400)
+
+    def test_revoke_then_regrant_cannot_commit_a_stale_check(self):
+        north, _ = self.clients(self.owner)
+        key = north["id"]
+        self.assertEqual(self.member(key, "add")[0], 200)
+        def revoke_during_read(code, case):
+            self.assertEqual(self.member(key, "remove")[0], 200)
+            self.assertEqual(self.member(key, "add")[0], 200)
+            return demo.replay(code, case)
+        with patch("dataguard.one_c_api.replay", side_effect=revoke_during_read):
+            status, _, result = self.call("one-c/demo/check", {"client_id": key, "case": "clean"}, self.other)
+        self.assertEqual(status, 409)
+        self.assertNotIn("report", result)
+        self.assertEqual(self.clients(self.owner)[0]["revision"], north["revision"])
+
+    def test_live_access_updates_never_stream_reports_or_usernames(self):
+        north, _ = self.clients(self.owner)
+        key = north["id"]
+        with closing(http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)) as stream:
+            stream.request("GET", "/api/monitor/events?after=0", headers={"Cookie": self.other})
+            events = stream.getresponse()
+            self.assertEqual(events.status, 200)
+            for action in ("add", "check", "remove"):
+                if action == "check":
+                    self.assertEqual(self.call("one-c/demo/check", {"client_id": key, "case": "clean"}, self.owner)[0], 200)
+                else:
+                    self.assertEqual(self.member(key, action)[0], 200)
+                for line in events:
+                    if line.startswith(b"event: "):
+                        self.assertEqual(line.strip(), b"event: one-c-changed")
+                        self.assertRegex(events.readline().strip(), rb"^data: [0-9]+$")
+                        break
+                else:
+                    self.fail("No access change was delivered.")
 
     def test_private_demo_idempotency_and_recovery(self):
         self.assertEqual(self.call("one-c/demo/start", {})[0], 401)

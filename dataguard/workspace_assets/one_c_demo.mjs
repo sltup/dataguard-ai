@@ -12,26 +12,78 @@ export function conclusion(report) {
     + " на " + rubles(Math.abs(report.delta));
 }
 
+export function activeClient(clients, key) {
+  return key == null ? clients[0] : clients.find(item => item.id === key) ?? null;
+}
+
+export function clientTitle(client) {
+  return client.role === "owner" ? client.label : client.label + " · @" + client.owner;
+}
+
 export function setupOneC(api) {
   const el = key => document.getElementById("onec-" + key);
   const panel = document.getElementById("onec");
   const select = el("case");
-  let clients = [], active = 0, version = 0, pending = null;
+  let clients = [], active = null, version = 0, pending = null, revision = 0, offlineTimer;
+
+  function clearDetail() {
+    el("detail").hidden = el("switch").hidden = el("repeat").hidden = true;
+    el("access").open = false;
+    el("grant").reset();
+    for (const id of ["meta","conclusion","state","rows","diff","help","members","access-label","access-status"]) {
+      el(id).replaceChildren();
+    }
+  }
+
+  function renderAccess(client) {
+    el("access").hidden = client.role !== "owner";
+    el("members").replaceChildren();
+    if (client.role !== "owner") return;
+    el("access-label").textContent = "Сотрудники · " + client.label + " · " + client.members.length;
+    for (const username of client.members) {
+      const row = document.createElement("li");
+      const revoke = document.createElement("button");
+      revoke.type = "button";
+      revoke.className = "secondary quiet";
+      revoke.textContent = "Отозвать";
+      revoke.setAttribute("aria-label", "Отозвать доступ у " + username);
+      revoke.onclick = () => void run("members", { username, action: "remove" });
+      row.append("@" + username, revoke);
+      el("members").append(row);
+    }
+  }
 
   function render() {
-    const {report, incident, revision} = clients[active];
-    el("clients").replaceChildren(...clients.map((client, index) => {
+    const client = activeClient(clients, active);
+    el("clients").replaceChildren(...clients.map(item => {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "secondary";
-      button.setAttribute("aria-pressed", String(index === active));
-      button.textContent = client.label + " · " + states[client.report.status];
-      button.onclick = () => { active = index; render(); };
+      button.setAttribute("aria-pressed", String(item === client));
+      button.textContent = clientTitle(item) + " · " + states[item.report.status];
+      button.onclick = () => {
+        if (pending) return;
+        clearDetail();
+        active = item.id;
+        el("note").textContent = "";
+        render();
+      };
       return button;
     }));
-    el("switch").hidden = active !== 0;
+    el("view").hidden = false;
+    if (!client) {
+      clearDetail();
+      el("note").textContent = "Доступ к выбранному клиенту отозван. Выбери другого клиента.";
+      return;
+    }
+    active = client.id;
+    const {report, incident, revision} = client;
+    el("detail").hidden = false;
+    el("switch").hidden = !client.can_change_case;
+    el("repeat").hidden = false;
+    renderAccess(client);
     select.value = report.case === "offset_fixed" ? "clean" : report.case;
-    el("meta").textContent = [clients[active].label, report.account, report.date.split("-").reverse().join("."),
+    el("meta").textContent = [clientTitle(client), report.account, report.date.split("-").reverse().join("."),
       "Версия " + revision].join("  ·  ");
     el("result").dataset.status = report.status;
     el("conclusion").textContent = conclusion(report);
@@ -56,50 +108,103 @@ export function setupOneC(api) {
         + " · " + paths[item.edge] + " · записей " + item.expected + " → " + item.actual);
       return row;
     }));
-    el("help").textContent = active === 1 ? "У контрольного клиента те же номера документов и другие суммы."
+    el("help").textContent = !client.can_change_case ? "У контрольного клиента те же номера документов и другие суммы."
       : report.detail || (report.status === "matched" ? "Сверены состав и число повторений каждой операции."
         : "Выбери «Полная поставка», чтобы проверить исправление. Обрыв выписки не закрывает инцидент.");
-    el("view").hidden = false;
   }
 
-  async function load(start) {
-    if (pending) return;
-    const generation = version;
-    pending = new AbortController();
-    select.disabled = true;
-    el("note").textContent = "Сверяю три источника…";
-    try {
-      const data = await api(start ? "one-c/demo/start" : "one-c/demo/check",
-        start ? {} : {client_id: clients[0].id, case: select.value}, pending.signal);
-      if (generation !== version) return;
-      if (start) {
-        clients = data.clients;
-        select.replaceChildren(...Object.entries(data.scenarios).map(([id, label]) => new Option(label, id)));
-      } else clients[0] = data;
-      el("note").textContent = "";
-      render();
-    } catch (error) {
-      if (generation !== version) return;
-      el("view").hidden = true;
-      el("note").textContent = error.message + " Закрой и открой демонстрацию ещё раз.";
-    } finally {
-      if (generation === version) {
-        pending = null;
-        select.disabled = false;
-      }
-    }
-  }
-
-  panel.addEventListener("toggle", () => { if (panel.open) void load(true); });
-  select.addEventListener("change", () => { if (active === 0) void load(false); });
-  return { clear() {
+  function reset() {
     version++;
     pending?.abort();
     pending = null;
     clients = [];
-    active = 0;
-    panel.open = false;
+    active = null;
+    revision = 0;
+    clearTimeout(offlineTimer);
+    clearDetail();
     el("view").hidden = true;
-    for (const id of ["clients","case","meta","conclusion","state","rows","diff","help","note"]) el(id).replaceChildren();
-  }};
+    for (const id of ["clients","case","note"]) el(id).replaceChildren();
+  }
+
+  async function run(action, fields = {}) {
+    if (pending || !panel.open) return;
+    const generation = version;
+    const start = action === "start";
+    const key = active;
+    pending = new AbortController();
+    select.disabled = el("repeat").disabled = true;
+    el("grant").querySelector("button").disabled = true;
+    el("note").textContent = start ? "Получаю результаты…" : "";
+    try {
+      const data = await api("one-c/demo/" + action, start ? {} : {client_id: key, ...fields}, pending.signal);
+      if (generation !== version) return;
+      if (start) {
+        clients = data.clients;
+        revision = data.revision;
+        select.replaceChildren(...Object.entries(data.scenarios).map(([id, label]) => new Option(label, id)));
+      } else {
+        clients = clients.map(item => item.id === key ? data : item);
+        if (action === "members") {
+          el("grant").reset();
+          el("access-status").textContent = fields.action === "add" ? "Доступ предоставлен." : "Доступ отозван.";
+        }
+      }
+      el("note").textContent = action === "check" ? "Сверка выполнена." : "";
+      render();
+    } catch (error) {
+      if (generation !== version) return;
+      if (action === "members") {
+        el("access-status").textContent = error.message;
+      } else {
+        reset();
+        el("note").textContent = error.message + " Закрой и открой демонстрацию ещё раз.";
+      }
+    } finally {
+      if (generation === version) {
+        pending = null;
+        select.disabled = el("repeat").disabled = false;
+        el("grant").querySelector("button").disabled = false;
+      }
+    }
+  }
+
+  function refresh() {
+    if (!panel.open) return;
+    const selected = active;
+    const editing = el("access").open;
+    const typed = el("username").value;
+    reset();
+    active = selected;
+    if (editing) {
+      el("access").open = true;
+      el("username").value = typed;
+    }
+    void run("start");
+  }
+
+  panel.addEventListener("toggle", () => { if (panel.open) void run("start"); else reset(); });
+  select.addEventListener("change", () => {
+    if (activeClient(clients, active)?.can_change_case) void run("check", {case: select.value});
+  });
+  el("repeat").addEventListener("click", () => {
+    if (activeClient(clients, active)) void run("check", {case: select.value});
+  });
+  el("grant").addEventListener("submit", event => {
+    event.preventDefault();
+    if (activeClient(clients, active)?.role === "owner") {
+      void run("members", {username: el("username").value.trim(), action: "add"});
+    }
+  });
+  return {
+    clear() { panel.open = false; reset(); },
+    changed(value) {
+      clearTimeout(offlineTimer);
+      if (value > revision) refresh();
+    },
+    disconnected() {
+      if (!panel.open || !clients.some(c => c.role === "member")) return;
+      clearTimeout(offlineTimer);
+      offlineTimer = setTimeout(refresh, 2500);
+    },
+  };
 }

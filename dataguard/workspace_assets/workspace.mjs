@@ -498,6 +498,9 @@ async function startIncidentFeed(continuing = false) {
     for (const event of history) addIncident(event, continuing);
     monitorFeed = new EventSource("/api/monitor/events?after=" + latestIncident);
     monitorFeed.onopen = () => { if (revision === monitorRevision) el("monitor-feed-status").textContent = "Лента подключена"; };
+    monitorFeed.addEventListener("one-c-changed", event => {
+      if (revision === monitorRevision) oneC.changed(Number(event.data));
+    });
     monitorFeed.addEventListener("incident", (message) => {
       if (revision !== monitorRevision) return;
       const event = JSON.parse(message.data);
@@ -505,6 +508,7 @@ async function startIncidentFeed(continuing = false) {
     });
     monitorFeed.onerror = () => {
       if (revision !== monitorRevision) return;
+      oneC.disconnected();
       el("monitor-feed-status").textContent = "Восстанавливаю соединение";
       if (monitorFeed.readyState === EventSource.CLOSED) {
         monitorReconnect = setTimeout(() => startIncidentFeed(true), 2000);

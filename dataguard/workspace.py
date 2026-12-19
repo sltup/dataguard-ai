@@ -525,12 +525,14 @@ class State:
             self.audit(db, user_id, "auth", "signed_up" if signup else "logged_in")
         return username, token
 
-    def user(self, token):
+    def user(self, token, *, with_one_c_revision=False):
         if not token:
             return None
         with self.transaction() as db:
-            return db.execute("""
-                SELECT users.id, users.username FROM users
+            extra = (", COALESCE((SELECT revision FROM one_c_demo_signals WHERE user_id=users.id), 0)"
+                     if with_one_c_revision else "")
+            return db.execute(f"""
+                SELECT users.id, users.username{extra} FROM users
                 JOIN sessions ON sessions.user_id = users.id
                 WHERE token_hash = ? AND expires_at > ?
             """, (session_hash(token), int(time.time()))).fetchone()

@@ -151,12 +151,17 @@ def create_workspace_app(server, handler, files, request_error, cookie):
         async def stream():
             yield b"retry: 500\n: connected\n\n"
             after = int(cursor)
+            one_c_revision = 0
             expires = time.monotonic() + 18
             heartbeat = time.monotonic() + 4
             while time.monotonic() < expires and not server.monitor_stop.is_set():
-                user = await run_in_threadpool(server.state.user, request.cookies.get(cookie))
+                user = await run_in_threadpool(server.state.user, request.cookies.get(cookie), with_one_c_revision=True)
                 if not user or user[0] != account:
                     return
+                if user[2] != one_c_revision:
+                    one_c_revision = user[2]
+                    # Signal only. Always reauthorize before fetching any client details.
+                    yield f"event: one-c-changed\ndata: {one_c_revision}\n\n"
                 for event in await run_in_threadpool(server.state.monitor_incidents, account, after):
                     after = event["id"]
                     yield f"id: {after}\nevent: incident\ndata: {canonical(event)}\n\n"

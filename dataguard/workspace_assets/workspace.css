@@ -266,3 +266,14 @@ body:has(#signed-in:not([hidden])) .workspace { max-width: 1800px; padding: 26px
 #onec-diff { list-style: none; padding: 0; font-size: 14px; line-height: 1.8; }
 #onec-diff strong { color: #9a4319; }
 @media (max-width: 530px) { #onec-case { display: block; margin: 4px 0 0; } }
+
+#onec-access { margin-top: 12px; border-top: 1px solid var(--edge); }
+#onec-access summary { padding: 12px 0 4px; color: var(--accent); font-size: 14px; }
+#onec-grant { align-items: end; margin: 12px 0; }
+#onec-grant label { display: grid; gap: 5px; font-size: 13px; color: var(--muted); min-width: 0; }
+#onec-username { padding: 8px; border: 1px solid var(--edge); border-radius: 9px; font: inherit; color: var(--text); min-width: 0; }
+#onec-members { padding: 0; margin: 0; }
+#onec-members li { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: 14px; overflow-wrap: anywhere; }
+#onec-access-status { overflow-wrap: anywhere; }
+#onec-access-status:empty { display: none; }
+#onec-clients button { white-space: normal; overflow-wrap: anywhere; }
