@@ -243,6 +243,15 @@
           <div class="connection-grid">
             <section class="card connection-panel">
               <div class="panel-header"><div><h2>Проверить витрину</h2><p id="connection-recap">Добавь подключение для начала.</p></div></div>
+              <details id="file-versions" hidden>
+                <summary id="version-summary">Версии файла</summary>
+                <p class="hint">Сохрани формат, названия листов и порядок колонок. Активные проверки запустятся снова. После обновления останется только новый файл.</p>
+                <form id="replace-file" class="workspace-form">
+                  <label>Исправленный файл<input type="file" name="replacement" required></label>
+                  <button type="submit" class="secondary">Загрузить новую версию</button>
+                </form>
+                <ol id="version-history" class="hint"></ol>
+              </details>
               <form id="analysis" class="workspace-form" method="post">
                 <label>Подключение<select id="pick-connection" name="id" required></select></label>
                 <label id="source-password-label">Пароль кластера<input name="password" type="password" autocomplete="off" placeholder="Для этой сессии"></label>

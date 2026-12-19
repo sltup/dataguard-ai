@@ -42,10 +42,11 @@ def remember_schema(state, owner, profile, table, report, password):
     with state.transaction() as db:
         db.execute("""INSERT INTO rule_schemas
                    SELECT id, ?, ?, ? FROM connections WHERE id=? AND user_id=?
+                   AND json_extract(profile,'$._sandbox_key') IS ?
                    ON CONFLICT(connection_id,table_name) DO UPDATE SET
                    columns_json=excluded.columns_json, needs_secret=excluded.needs_secret""",
                    (table, json.dumps(columns), int(bool(password) and profile["engine"] != "duckdb"),
-                    profile["id"], owner))
+                    profile["id"], owner, profile.get("_sandbox_key")))
 
 
 class Body(BaseModel):

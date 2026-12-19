@@ -1,3 +1,4 @@
+import json
 import threading
 import time
 import unittest
@@ -6,7 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from dataguard.analysis_jobs import AnalysisJobs
+from dataguard.analysis_jobs import AnalysisJobError, AnalysisJobs
 from dataguard.workspace import State
 
 
@@ -42,6 +43,22 @@ class AnalysisCacheTest(unittest.TestCase):
                 return job
             time.sleep(0.01)
         self.fail("Analysis did not finish.")
+
+    def test_replaced_file_rejects_stale_submission_and_cached_retry(self):
+        old = self.source()
+        jobs = AnalysisJobs(self.state, Mock(return_value=REPORT))
+        self.addCleanup(jobs.close)
+        job = jobs.submit(self.owner, old, uuid4().hex, REQUEST, "")
+        self.wait_result(jobs, self.owner, job["id"])
+        with self.state.transaction() as db:
+            profile = json.loads(db.execute("SELECT profile FROM connections").fetchone()[0])
+            profile.update(_sandbox_key=uuid4().hex, _excel_sha256="c" * 64)
+            db.execute("UPDATE connections SET profile=?", (json.dumps(profile),))
+            db.execute("UPDATE analysis_jobs SET status='failed'")
+        with self.assertRaises(AnalysisJobError):
+            jobs.submit(self.owner, old, uuid4().hex, REQUEST, "")
+        with self.assertRaises(AnalysisJobError):
+            jobs.retry(self.owner, job["id"], "")
 
     def test_duplicates_waiting_in_queue_reuse_result_across_restart(self):
         first_source = self.source()

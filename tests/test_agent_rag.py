@@ -52,6 +52,74 @@ class AgentRagTest(unittest.TestCase):
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()
 
+    def test_replace_workbook_preserves_monitor_and_rejects_stale_or_foreign_upload(self):
+        first = self.upload(workbook([["code", "amount"], ["abc", 100]]))
+        key = first["id"]
+        watch = {"id": key, "table": "Платежи", "monitor": True, "interval_seconds": 55}
+        self.assertEqual(self.client.post("/api/profile", json=watch).status_code, 200)
+        prior = self.server.state.connection(1, key)
+        headers = {"Content-Type": EXCEL_MIME, "X-DataGuard-Filename": "fixed.xlsx",
+                   "X-DataGuard-Replace": f"{key}:{first['revision']}"}
+        new = workbook([["code", "amount"], ["abc", 200], ["xyz", 50]])
+        def replace(client, content):
+            return client.post("/api/excel", headers=headers, content=content)
+        self.assertEqual(replace(self.account("outsider"), new).status_code, 404)
+        self.assertEqual(replace(self.client, workbook([["other"], [1]])).status_code, 409)
+        self.assertEqual(replace(self.client, b"bad").status_code, 400)
+        self.assertTrue(Path(prior["_sandbox_path"]).exists())
+        response = replace(self.client, new)
+        self.assertEqual(response.status_code, 201, response.text)
+        updated = response.json()
+        self.assertEqual((updated["id"], updated["project"]), (key, first["project"]))
+        self.assertEqual([v["rows"] for v in updated["versions"]], [1, 2])
+        self.assertNotIn("_sandbox", response.text)
+        self.assertFalse(Path(prior["_sandbox_path"]).exists())
+        self.assertEqual(replace(self.client, new).status_code, 409)
+        self.assertEqual(self.server.state.connections(1), [updated])
+        with self.assertRaisesRegex(ValueError, "верси"):
+            self.server.state.observe_mart(1, key, "Платежи", {}, register=False, source_key=prior["_sandbox_key"])
+        for _ in range(60):
+            with self.server.state.transaction() as db:
+                row = db.execute("""SELECT observations,interval_seconds,snapshot FROM mart_monitors
+                    JOIN mart_watch_settings USING(connection_id,table_name)""").fetchone()
+            if row[0] == 2:
+                break
+            time.sleep(.05)
+        self.assertEqual(tuple(row[:2]), (2, 55))
+        self.assertEqual(json.loads(row[2])["row_count"], 2)
+
+    def test_replace_sales_resolves_same_incident_without_manual_profile(self):
+        source = self.upload(demo_workbook("sales"))
+        watch = {"id": source["id"], "table": source["sheets"][0]["table"], "monitor": True,
+                 "interval_seconds": 3600}
+        self.assertEqual(self.client.post("/api/profile", json=watch).status_code, 200)
+        for count, faulty in enumerate((True, False), 1):
+            headers = {"Content-Type": EXCEL_MIME, "X-DataGuard-Filename": f"sales-{count}.xlsx",
+                       "X-DataGuard-Replace": f"{source['id']}:{source['revision']}"}
+            result = self.client.post("/api/excel", headers=headers, content=demo_workbook("sales", faulty=faulty))
+            self.assertEqual(result.status_code, 201, result.text)
+            source = result.json()
+            for _ in range(50):
+                events = self.client.get("/api/monitor/incidents").json()
+                if len(events) >= count:
+                    break
+                time.sleep(.1)
+            self.assertEqual(len(events), count, events)
+        self.assertEqual([event["status"] for event in events], ["opened", "resolved"])
+        self.assertEqual(events[0]["id"], events[1]["incident_id"])
+
+    def test_replace_csv_keeps_table_name_and_rejects_invalid_target(self):
+        headers = {"Content-Type": "text/csv", "X-DataGuard-Filename": "sales.csv"}
+        data = b"code,amount\na,1\n"
+        first = self.client.post("/api/excel", headers=headers, content=data).json()
+        headers.update({"X-DataGuard-Filename": "new.csv", "X-DataGuard-Replace": "broken"})
+        self.assertEqual(self.client.post("/api/excel", headers=headers, content=data).status_code, 400)
+        headers["X-DataGuard-Replace"] = f"{first['id']}:{first['revision']}"
+        result = self.client.post("/api/excel", headers=headers, content=data + b"b,2\n").json()
+        self.assertEqual(result["sheets"][0]["table"], "sales")
+        self.assertEqual(result["versions"][-1]["filename"], "new.csv")
+        self.assertEqual(len(self.server.state.connections(1)), 1)
+
     def ask(self, **body):
         response = self.client.post("/api/agent/search", json=body)
         self.assertEqual(response.status_code, 200, response.text)

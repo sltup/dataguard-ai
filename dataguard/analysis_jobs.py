@@ -270,7 +270,13 @@ class AnalysisJobs:
     def submit(self, owner, connection, request_key, request, password, *, secondary=None):
         serialized = canonical_json(request)
         with self.condition, self.state.transaction() as db:
+            db.execute("BEGIN IMMEDIATE")
             db.row_factory = sqlite3.Row
+            for source in (connection, secondary):
+                if source and source["engine"] == "duckdb" and not db.execute("""
+                    SELECT 1 FROM connections WHERE id=? AND user_id=? AND json_extract(profile,'$._sandbox_key')=?
+                """, (source["id"], owner, source["_sandbox_key"])).fetchone():
+                    raise AnalysisJobError(409, "Файл изменился. Запусти расчёт заново.")
             prior = db.execute("""
                 SELECT * FROM analysis_jobs WHERE user_id = ? AND request_key = ?
             """, (owner, request_key)).fetchone()
@@ -300,18 +306,21 @@ class AnalysisJobs:
 
     def retry(self, owner, job_id, password):
         with self.condition, self.state.transaction() as db:
+            db.execute("BEGIN IMMEDIATE")
             row = self.require_job(db, owner, job_id)
             if row["status"] not in RETRYABLE or row["connection_id"] is None:
                 raise AnalysisJobError(409, "Эту заявку нельзя повторить.")
             request = json.loads(row["request"])
             if row["version"] != report_version(request):
                 raise AnalysisJobError(409, "Для этой версии анализа запусти новую заявку из витрины.")
+            connection = self.state.connection(owner, row["connection_id"])
+            if row["input_key"] and input_key(connection, request) != row["input_key"]:
+                raise AnalysisJobError(409, "Файл изменился. Создай новую заявку.")
             parquet = request.get("parquet", False)
             if checksum := self.cached_digest(db, owner, row["input_key"], parquet=parquet):
                 self.reuse_result(db, job_id, checksum, retry=True)
                 return self.public(self.require_job(db, owner, job_id))
             self.check_capacity(owner)
-            connection = self.state.connection(owner, row["connection_id"])
             connections = (connection,)
             if request.get("kind") == "reconciliation":
                 connections += (self.state.connection(owner, request["right"]["id"]),)

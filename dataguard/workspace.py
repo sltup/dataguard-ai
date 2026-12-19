@@ -61,6 +61,15 @@ SESSION_COOKIE = "dataguard_session"
 HTTPS_ORIGIN = re.compile(r"https://(?:[a-z0-9.-]+|\[[a-f0-9:.]+\])(?::[0-9]{1,5})?/?", re.I | re.ASCII)
 
 
+def file_revision(profile):
+    return hashlib.sha256(profile["_sandbox_key"].encode()).hexdigest()
+
+
+def file_version(filename, sheets, number, uploaded_at):
+    return {"number": number, "filename": filename, "uploaded_at": uploaded_at,
+            "rows": sum(sheet["rows"] for sheet in sheets)}
+
+
 class RequestError(Exception):
     def __init__(self, status, message):
         super().__init__(message)
@@ -259,10 +268,15 @@ class State:
             yield db
 
     def observe_mart(self, owner, connection_id, table, report, *, register,
-                     interval=None, limit=300, requires_secret=False, scheduled_source=None, scheduled_at=None):
+                     interval=None, limit=300, requires_secret=False, scheduled_source=None, scheduled_at=None,
+                     source_key=None):
         budget_coverage = report.pop("_budget_coverage", {})
         with self.transaction() as db:
             db.execute("BEGIN IMMEDIATE")
+            if source_key and not db.execute("""
+                SELECT 1 FROM connections WHERE id=? AND user_id=? AND json_extract(profile,'$._sandbox_key')=?
+            """, (connection_id, owner, source_key)).fetchone():
+                raise ValueError("Файл изменился. Проверь актуальную версию.")
             previous = db.execute("""
                 SELECT m.observations, m.observed_at, m.snapshot, c.profile FROM mart_monitors m
                 JOIN connections c ON c.id = m.connection_id
@@ -554,6 +568,8 @@ class State:
 
     @staticmethod
     def public_connection(key, profile):
+        if profile["engine"] == "duckdb" and not profile.get("_monitor_demo"):
+            profile = {**profile, "revision": file_revision(profile)}
         return {"id": key, **{name: value for name, value in profile.items() if not name.startswith("_")}}
 
     def add_connection(self, owner, profile):
@@ -652,29 +668,79 @@ class State:
             return {**profile, "_sandbox_path": str(self.sandbox_file(owner, profile["_sandbox_key"]))}
         return profile
 
-    def import_excel(self, owner, filename, content, *, demo_scenario=None, project="Личное"):
+    def import_excel(self, owner, filename, content, *, demo_scenario=None, project="Личное", replace=None):
         key = uuid4().hex
         path = self.sandbox_file(owner, key)
         kind = "csv" if filename.casefold().endswith(".csv") else "xlsx"
+        previous = None
+        title = filename[:-4]
+        if replace is not None:
+            match = re.fullmatch(r"([1-9][0-9]{0,18}):([a-f0-9]{64})", replace)
+            if not match:
+                raise ValueError("Некорректная версия подключения.")
+            connection_id = int(match[1])
+            previous = self.connection(owner, connection_id)
+            if (previous["engine"] != "duckdb" or previous.get("_monitor_demo")
+                    or match[2] != file_revision(previous)):
+                raise RequestError(409, "Версия недоступна. Обнови страницу и проверь подключение.")
+            if not previous["label"].lower().endswith("." + kind):
+                raise ValueError("Сохрани исходный формат файла.")
+            title = previous["label"][:-4]
         try:
-            sheets = import_csv(content, path, filename[:-4]) if kind == "csv" else import_workbook(content, path)
+            sheets = import_csv(content, path, title) if kind == "csv" else import_workbook(content, path)
             profile = {"engine": "duckdb", "auth": "LOCAL", "schema": "main", "database": filename,
                        "label": filename, "project": project, "sheets": sheets, "_sandbox_key": key,
                        "_excel_sha256": hashlib.sha256(content).hexdigest(),
                        "_excel_import_version": "csv-v1" if kind == "csv" else EXCEL_IMPORT_VERSION}
             if demo_scenario is not None:
                 profile["_monitor_demo"] = demo_scenario
+            history = []
+            if previous:
+                def layout(items):
+                    return {item["table"]: item.get("headers") for item in items}
+                if layout(previous["sheets"]) != layout(sheets):
+                    raise RequestError(409, "Сохрани названия листов, заголовки и порядок столбцов.")
+                for field in ("project", "label", "database"):
+                    profile[field] = previous.get(field, profile[field])
+                history = previous.get("versions") or [file_version(previous["label"], previous["sheets"], 1, None)]
+            number = history[-1]["number"] + 1 if history else 1
+            version = file_version(filename, sheets, number, int(time.time()))
+            profile["versions"] = history[-19:] + [version]
             with self.transaction() as db:
-                connection_id = db.execute(
-                    "INSERT INTO connections (user_id, profile) VALUES (?, ?)", (owner, json.dumps(profile)),
-                ).lastrowid
-                self.audit(db, owner, kind, "imported", filename, len(sheets), sum(sheet["rows"] for sheet in sheets))
+                if previous:
+                    db.execute("BEGIN IMMEDIATE")
+                    self.require_idle(db, owner, connection_id)
+                    changed = db.execute("""
+                        UPDATE connections SET profile=? WHERE id=? AND user_id=?
+                        AND json_extract(profile,'$._sandbox_key')=?
+                    """, (json.dumps(profile), connection_id, owner, previous["_sandbox_key"]))
+                    if not changed.rowcount:
+                        raise RequestError(409, "Файл уже изменился. Обнови страницу.")
+                    for table in ("mart_watch_settings", "custom_rules"):
+                        db.execute(f"UPDATE {table} SET next_at=? WHERE connection_id=? AND enabled=1",
+                                   (time.time(), connection_id))
+                    db.execute("DELETE FROM rule_schemas WHERE connection_id=?", (connection_id,))
+                else:
+                    connection_id = db.execute(
+                        "INSERT INTO connections (user_id, profile) VALUES (?, ?)", (owner, json.dumps(profile)),
+                    ).lastrowid
+                self.audit(db, owner, kind, "imported", filename, len(sheets), version["rows"])
         except Exception:
             path.unlink(missing_ok=True)
             with self.transaction() as db:
                 self.audit(db, owner, kind, "rejected", filename)
             raise
+        if previous:
+            Path(previous["_sandbox_path"]).unlink(missing_ok=True)
         return self.public_connection(connection_id, profile)
+
+    @staticmethod
+    def require_idle(db, owner, key):
+        if db.execute("""
+            SELECT 1 FROM analysis_jobs WHERE user_id = ? AND status IN ('queued', 'running')
+            AND (connection_id = ? OR json_extract(request, '$.right.id') = ?)
+        """, (owner, key, key)).fetchone():
+            raise RequestError(409, "Дождись завершения фонового расчёта или отмени его в очереди.")
 
     def connection(self, owner, key, *, remove=False):
         if type(key) is not int or not 1 <= key < 2 ** 63:
@@ -689,11 +755,7 @@ class State:
                 raise RequestError(404, "Подключение не найдено.")
             profile = json.loads(row[0])
             if remove and profile["engine"] == "duckdb":
-                if db.execute("""
-                    SELECT 1 FROM analysis_jobs WHERE user_id = ? AND status IN ('queued', 'running')
-                    AND (connection_id = ? OR json_extract(request, '$.right.id') = ?)
-                """, (owner, key, key)).fetchone():
-                    raise RequestError(409, "Дождись завершения фонового расчёта или отмени его в очереди.")
+                self.require_idle(db, owner, key)
                 self.audit(db, owner, "csv" if profile["label"].lower().endswith(".csv") else "xlsx",
                            "removed", profile["label"])
             if remove:
@@ -917,7 +979,8 @@ class WorkspaceRequest:
         project = unquote(self.headers.get("X-DataGuard-Project", ""), errors="strict").strip() or "Личное"
         if len(project) > 128 or any(ord(char) < 32 for char in project):
             raise ValueError("Укажи название проекта длиной до 128 символов.")
-        return self.json(201, state.import_excel(user[0], filename, content, project=project))
+        return self.json(201, state.import_excel(user[0], filename, content, project=project,
+                                                 replace=self.headers.get("X-DataGuard-Replace")))
 
     def download_parquet(self, owner, job_id):
         job = self.server.jobs.get(owner, job_id)
@@ -1083,7 +1146,8 @@ class WorkspaceRequest:
                 limit = body.get("limit", 300)
                 report = profile_table(profile, password, table, limit, **options)
                 report["monitoring"] = state.observe_mart(owner, profile["id"], table, report, register=register_monitor,
-                                                           interval=interval, limit=limit, requires_secret=bool(password))
+                                                           interval=interval, limit=limit, requires_secret=bool(password),
+                                                           source_key=profile.get("_sandbox_key"))
                 from .rule_api import remember_schema
                 remember_schema(state, owner, profile, table, report, password)
                 report["monitor_demo"] = profile.get("_monitor_demo")

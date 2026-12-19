@@ -104,12 +104,13 @@ function message(text, error = false) {
   el("banner").classList.toggle("error", error);
 }
 
-async function api(path, body, signal) {
+async function api(path, body, signal, replace) {
   const options = body === undefined ? {} : {
     method: "POST",
     headers: body instanceof File ? {
       "Content-Type": /\.csv$/i.test(body.name) ? "text/csv" : excelMime, "X-DataGuard-Filename": encodeURIComponent(body.name),
-      "X-DataGuard-Project": encodeURIComponent(excelForm.elements.project.value.trim()),
+      ...(replace ? { "X-DataGuard-Replace": replace } :
+        { "X-DataGuard-Project": encodeURIComponent(excelForm.elements.project.value.trim()) }),
     } : { "Content-Type": "application/json" },
     body: body instanceof File ? body : JSON.stringify(body),
   };
@@ -129,6 +130,7 @@ function selectedProfile() {
 function controlState() {
   const selected = selection.value !== "";
   selection.disabled = busy || !connections.length;
+  el("replace-file").querySelector("button").disabled = busy;
   for (const id of ["show-tables", "remove-connection", "analyze"]) el(id).disabled = busy || !selected;
   el("compare-history").disabled = busy || !activeMart || !historyForm.elements.day_column.value;
   el("track-mart").disabled = busy || !activeMart;
@@ -566,6 +568,18 @@ function resetSelection() {
   el("connection-recap").textContent = profile
     ? [engines[profile.engine], source, sandbox ? number.format(profile.sheets.length) + " табл." : profile.schema || profile.database].join(" · ")
     : "Добавь подключение для начала.";
+  const versions = profile?.versions ?? [];
+  el("replace-file").reset();
+  el("file-versions").hidden = !profile?.revision;
+  el("file-versions").open = false;
+  el("version-summary").textContent = "Версия " + (versions.at(-1)?.number ?? 1) + " · Обновить файл";
+  el("replace-file").elements.replacement.accept = /\.csv$/i.test(profile?.label) ? ".csv" : ".xlsx";
+  el("version-history").replaceChildren(...versions.slice().reverse().map((entry) => {
+    const line = document.createElement("li");
+    const date = entry.uploaded_at ? new Date(entry.uploaded_at * 1000).toLocaleString("ru") : "Дата неизвестна";
+    line.textContent = "№" + entry.number + " · " + entry.filename + " · " + number.format(entry.rows) + " строк · " + date;
+    return line;
+  }));
   el("remove-connection").textContent = sandbox ? "Удалить импорт" : "Удалить подключение";
   if (sandbox) {
     el("table-names").replaceChildren(...profile.sheets.map((sheet) => new Option(sheet.table, sheet.table)));
@@ -1466,6 +1480,29 @@ el("remove-connection").addEventListener("click", () => {
     if (sandbox) await refreshExcelLog();
     message(sandbox ? "Импорт удалён из песочницы." : "Подключение удалено.");
   });
+});
+
+el("replace-file").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const profile = selectedProfile();
+  const input = event.currentTarget.elements.replacement;
+  const file = input.files[0];
+  if (!profile?.revision || busy) return;
+  if (!file?.size || file.size > 8 * 1024 * 1024 || !file.name.toLowerCase().endsWith(input.accept)) {
+    message("Выбери файл " + input.accept + " размером до 8 МБ.", true);
+    return;
+  }
+  if (!confirm("Заменить данные «" + profile.label + "» в проекте «" + profile.project +
+    "» файлом «" + file.name + "»? Предыдущий файл будет удалён.")) return;
+  perform(async () => {
+    try {
+      const updated = await api("excel", file, undefined, profile.id + ":" + profile.revision);
+      await refreshConnections(updated.id);
+      message("Загружена версия " + updated.versions.at(-1).number + ". Активные проверки поставлены в очередь.");
+    } finally {
+      await refreshExcelLog();
+    }
+  }, "Проверяю структуру новой версии…");
 });
 
 excelForm.addEventListener("submit", (event) => {

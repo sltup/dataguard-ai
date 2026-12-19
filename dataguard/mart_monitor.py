@@ -37,7 +37,8 @@ def main(argv=None):
         if profile["engine"] == "sqlite":
             profile["_owner"] = owner[1]
         report = profile_table(profile, os.environ.get("DATAGUARD_MONITOR_PASSWORD", ""), args.table, args.limit)
-        result = state.observe_mart(owner[0], args.connection_id, args.table, report, register=False)
+        result = state.observe_mart(owner[0], args.connection_id, args.table, report, register=False,
+                                    source_key=profile.get("_sandbox_key"))
         if result is None:
             parser.exit(2, "Мониторинг витрины больше недоступен.\n")
     except (RequestError, SourceError, ValueError) as error:
