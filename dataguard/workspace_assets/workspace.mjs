@@ -2,7 +2,7 @@ import { setupOneCFiles } from "./one_c_files.mjs";
 import { setupOneC } from "./one_c_demo.mjs";
 import { openSchema, setupRules } from "./custom_rules.mjs";
 import { setupInvestigations } from "./investigations.mjs";
-import { condition, historyStrip, renderOverview, tip } from "./monitor_dashboard.mjs";
+import { condition, historyStrip, renderBudget, renderOverview, tip } from "./monitor_dashboard.mjs";
 import { setupAgentPanel } from "./agent_panel.mjs";
 
 const el = (id) => document.getElementById(id);
@@ -410,6 +410,17 @@ function addIncident(event, live) {
     toast.hidden = false;
     el("incident-toast-text").textContent = el("monitor-live-note").textContent;
     if (activeMart?.id === event.source_id && !el("demo-stage-panel").hidden) {
+      if (activeMonitorDemo === "budget" && event.code === "budget_variance") {
+        const mart = activeMart;
+        void api("profile", mart).then(report => {
+          if (signedIn && activeMart === mart && activeMonitorDemo === "budget") {
+            renderBudget(report.budget, report.accounting, appendRow);
+            renderChecks(report);
+          }
+        }).catch(() => {
+          if (activeMart === mart) el("demo-stage-note").textContent = "Открой профиль повторно, чтобы обновить расчёт.";
+        });
+      }
       el("demo-stage-note").textContent = event.status === "opened"
         ? "Инцидент получен. Опубликуй исправленную книгу." : "Мониторинг подтвердил исправление.";
     }
@@ -675,7 +686,7 @@ function renderMartMonitor(monitoring, demo) {
     return;
   }
   const changes = { schema_changed: "изменилась схема", row_count_changed: "изменилось число строк",
-    accounting_findings_changed: "изменилось число бухгалтерских сигналов" };
+    accounting_findings_changed: "изменилось число финансовых сигналов" };
   const signals = monitoring.last_change?.codes.map((code) => changes[code]).join(", ");
   const lastChange = signals ? ` Последнее изменение · ${new Date(monitoring.last_change.at).toLocaleString("ru")} · ${signals}.` : "";
   const count = monitoring.row_count == null ? "Полный объём за пределами выборки." : `Строк ${number.format(monitoring.row_count)}.`;
@@ -1205,7 +1216,9 @@ function renderReport(report) {
   el("classification").textContent = [review[report.product.reason], basis].filter(Boolean).join(" ");
   renderTemporal(report.temporal);
   renderMartMonitor(report.monitoring, report.monitor_demo);
-  renderAccounting(report.accounting);
+  renderAccounting(report.budget ? null : report.accounting);
+  renderBudget(report.budget, report.accounting, appendRow);
+  if (report.budget) el("checks-heading").textContent = "Проверки бюджета";
   renderRoleResolution(report.role_resolution);
   el("profiles").replaceChildren();
   for (const column of report.columns) {
@@ -1214,6 +1227,16 @@ function renderReport(report) {
       column.name, column.type, nulls, column.distinct_count, column.min, column.max, column.mean, column.median,
     ]);
   }
+  renderChecks(report);
+  renderPsk(report.psk);
+  renderDbtLineage(report.dbt_lineage);
+  el("report").hidden = false;
+  preparePortfolioRisk(report);
+  prepareMonthly(report);
+  prepareHistory(report);
+}
+
+function renderChecks(report) {
   el("checks").replaceChildren();
   el("checks-empty").hidden = report.checks.length !== 0;
   el("checks-table").hidden = report.checks.length === 0;
@@ -1221,12 +1244,6 @@ function renderReport(report) {
     const row = appendRow("checks", [check.label, check.columns.join(", "), check.evaluated, check.violations]);
     if (check.violations === 0) row.lastElementChild.className = "clear";
   }
-  renderPsk(report.psk);
-  renderDbtLineage(report.dbt_lineage);
-  el("report").hidden = false;
-  preparePortfolioRisk(report);
-  prepareMonthly(report);
-  prepareHistory(report);
 }
 
 function renderDbtLineage(lineage) {

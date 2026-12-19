@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from .analytics import number
+from .budget import analyze_budget, budget_fields
 from .column_roles import BASE_CURRENCY, bind_roles, name_parts
 from .mart_time import parse_observed_date
 
@@ -64,6 +65,8 @@ def accounting_fields(columns, proposals=None):
 
 
 def detect_sheet(columns, proposals=None):
+    if budget := budget_fields(columns, accounting_role):
+        return SheetLayout("finance_budget", "План-факт бюджета", "budget", budget)
     if sum(accounting_role(name) == "currency" for name, _ in columns) > 1:
         return None
     fields = accounting_fields(columns, proposals)
@@ -196,7 +199,7 @@ def analyze_sheet(layout, columns, rows, *, complete):
         checks.append({"id": code, "label": label, "columns": [names[role] for role in roles if role in names],
                        "evaluated": evaluated, "violations": violations})
 
-    headers = {currency for role in names.keys() & MONEY_ROLES
+    headers = {currency for role in names.keys() & (MONEY_ROLES | {"plan", "actual"})
                if (currency := name_parts(names[role])[1]) is not None}
     fixed_currency = None
     if "currency" in layout.fields:
@@ -214,14 +217,18 @@ def analyze_sheet(layout, columns, rows, *, complete):
         cells = {role: row[index] for role, index in layout.fields.items()}
         cells["currency"] = currency_code(cells["currency"]) if currency_basis == "column" else fixed_currency
         data.append(cells)
-    if layout.kind == "accounting_journal":
+    extra = {}
+    if layout.mode == "budget":
+        periods = []
+        extra = analyze_budget(data, names, complete, check)
+    elif layout.kind == "accounting_journal":
         periods = summarize_journal(data, layout, check, complete)
     else:
         periods = summarize_cashflow(data, layout, check)
     product = {"id": layout.kind, "product_id": layout.kind, "label": layout.title,
                "evidence": list(names.values()), "basis": "schema"}
     return {
-        "product": product, "checks": checks,
+        "product": product, "checks": checks, **extra,
         "accounting": {"mode": layout.mode, "rows": len(rows), "complete": complete,
                        "currency_defaulted": currency_basis == "default", "currency_basis": currency_basis,
                        "fixed_currency": fixed_currency, "periods": periods},

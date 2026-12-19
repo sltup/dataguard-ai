@@ -17,7 +17,8 @@ LABELS = {
     "rule_unavailable": "Нет результата пользовательской проверки",
     "schema_changed": "Изменилась схема витрины",
     "empty_mart": "Витрина опустела",
-    "accounting_findings": "Бухгалтерская проверка выявила нарушения",
+    "accounting_findings": "Финансовая проверка выявила нарушения",
+    "budget_variance": "Бюджет за пределами допуска",
     "source_unavailable": "Источник недоступен для мониторинга",
 }
 
@@ -65,6 +66,17 @@ def observation_conditions(snapshot, before):
         conditions["schema_changed"] = snapshot["schema"] != baseline
     if snapshot["sample_has_rows"] or snapshot["row_count"] is not None:
         conditions["empty_mart"] = expected_rows and snapshot["row_count"] == 0
+    # A missing line, a different month or an unclassified item cannot prove recovery.
+    coverage = snapshot.pop("budget_coverage", {})
+    pending = set(before.get("budget_open", ()))
+    for key, breach in coverage.items():
+        if breach:
+            pending.add(key)
+        else:
+            pending.discard(key)
+    snapshot["budget_open"] = sorted(pending)
+    if coverage:
+        conditions["budget_variance"] = bool(pending)
     outstanding = {}
     if "accounting_findings" in before.get("active_issues", ()):
         outstanding.update(before.get("accounting_open_checks") or {
@@ -90,6 +102,9 @@ def observation_evidence(code, detected, snapshot, before):
         return snapshot
     if code == "source_unavailable":
         return {"source_readable": not detected}
+    if code == "budget_variance":
+        return {"budget": snapshot["budget_examples"] if detected else [],
+                "outstanding": len(snapshot["budget_open"])}
     if code == "accounting_findings":
         check_ids = set(snapshot["accounting_open_checks"] if detected else before.get("accounting_open_checks", ()))
         return {"checks": [check for check in snapshot["accounting_checks"]
@@ -112,6 +127,16 @@ def describe_observation(evidence):
         return []
     if "rule" in evidence:
         return [evidence["rule"], evidence["scope"], evidence["detail"]]
+    if "budget" in evidence:
+        if not evidence["outstanding"]:
+            return ["Повторная сверка подтвердила возвращение всех открытых статей в пределы допуска."]
+        lines = [f'Статей за пределами допуска — {evidence["outstanding"]}.']
+        for row in evidence["budget"]:
+            reason = "Перерасход" if row["kind"] == "expense" else "Недобор доходов"
+            lines.append(f'{row["month"]} · {row["department"]} · {row["item"]}. '
+                         f'{reason} {row["variance"].lstrip("-")} {row["currency"]}. '
+                         f'План {row["plan"]}, факт {row["actual"]}, допуск {row["tolerance_pct"]}%.')
+        return lines
     if "checks" in evidence:
         return [
             f'Проверка «{check["label"]}». Проверено {check["evaluated"]}, нарушений {check["violations"]}.'

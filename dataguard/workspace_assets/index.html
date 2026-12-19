@@ -45,7 +45,7 @@
 
         <section id="signed-out" class="card auth-card" hidden>
           <h1>Вход в DataGuard</h1>
-          <p>Подключай кластеры и открывай отчёты по своим продуктовым витринам.</p>
+          <p>Сверяй бюджеты, платежи и финансовую отчётность из файлов и хранилищ.</p>
           <form id="auth" method="post">
             <label>Логин<input name="username" autocomplete="username" required minlength="3" maxlength="32"></label>
             <label>Пароль аккаунта<input name="password" type="password" autocomplete="current-password" required maxlength="160"></label>
@@ -138,7 +138,7 @@
           <div class="intro" id="connections">
             <div>
               <h1>Мои подключения</h1>
-              <p class="subtitle">Выбери витрину, чтобы посмотреть её профиль, признаки продукта и доступные проверки.</p>
+              <p class="subtitle">Загрузи Excel или CSV либо подключи витрину. DataGuard определит тип отчёта и предложит проверки.</p>
             </div>
           </div>
 
@@ -146,6 +146,7 @@
             <summary>Пройти сквозной сценарий</summary>
             <form id="monitor-demo-form" class="workspace-form">
               <label>Сценарий<select name="scenario">
+                <option value="budget">Перерасход при выполненном бюджете</option>
                 <option value="cashflow">Пропавший платёж в отчёте ДДС</option>
                 <option value="journal">Повтор проводки при закрытии дня</option>
               </select></label>
@@ -154,9 +155,9 @@
           </details>
 
           <details class="card panel-demo" id="oc-panel">
-            <summary>Сверить файлы банка, 1С и DWH</summary>
+            <summary>Бухгалтерия предприятия · сверка выписки, 1С и DWH</summary>
             <div class="onec-body">
-              <p class="hint">Файловый пилот · один рублёвый счёт за день · используй обезличенные данные</p>
+              <p class="hint">Сравни выписку по счёту компании, проведённые документы 1С и движения в отчётной витрине. Один рублёвый счёт за день, только обезличенные данные.</p>
               <div id="oc-clients" class="actions" role="group" aria-label="Клиенты интегратора"></div>
               <details id="oc-new">
                 <summary>Добавить клиента</summary>
@@ -177,7 +178,7 @@
                 </div>
                 <div id="oc-days" class="actions"></div>
                 <form id="oc-upload" class="workspace-form">
-                  <label>Банк · TXT 1.03<input id="oc-bank" type="file" accept=".txt" required></label>
+                  <label>Выписка · TXT 1.03<input id="oc-bank" type="file" accept=".txt" required></label>
                   <label>Документы 1С · CSV<input id="oc-one_c" type="file" accept=".csv" required></label>
                   <label>Витрина DWH · CSV<input id="oc-dwh" type="file" accept=".csv" required></label>
                   <button class="primary">Сверить три файла</button>
@@ -196,9 +197,9 @@
           </details>
 
           <details class="card panel-demo" id="onec">
-            <summary>Сверка 1С с банком и DWH · демо</summary>
+            <summary>Бухгалтерия предприятия · демо сверки 1С</summary>
             <div class="onec-body">
-              <p class="hint">Учебные данные · имитация 1С:Бухгалтерии и банковской выписки · витрина DuckDB</p>
+              <p class="hint">Две учебные компании · документы 1С, выписки по счетам и отчётная витрина DuckDB</p>
               <p id="onec-note" role="status"></p>
               <div id="onec-view" hidden>
                 <div class="onec-tools">
@@ -264,7 +265,7 @@
                 <summary>Новое подключение</summary>
                 <form class="workspace-form" id="add-connection" method="post">
                   <div class="field-pair">
-                    <label>Название<input name="label" required placeholder="Хранилище банка"></label>
+                    <label>Название<input name="label" required placeholder="Финансовая отчётность"></label>
                     <label>Движок<select name="engine">
                       <option value="postgres">PostgreSQL</option>
                       <option value="greenplum">Greenplum</option>
@@ -517,6 +518,21 @@
               <div><h2 id="report-title" tabindex="-1"></h2><p id="sample-explanation" class="hint"></p></div>
               <span class="model-badge" id="product"></span>
             </div>
+            <article id="budget-panel" class="card table-panel" hidden aria-labelledby="budget-title">
+              <div class="panel-header">
+                <div><h2 id="budget-title">План-факт бюджета</h2><p id="budget-note"></p></div>
+                <strong id="budget-status" role="status"></strong>
+              </div>
+              <div id="budget-totals"></div>
+              <div id="budget-table" class="table-wrap">
+                <table>
+                  <thead><tr><th>Подразделение</th><th>Статья</th><th>Период · валюта</th><th>План</th><th>Факт</th>
+                    <th title="Факт минус план">Разница</th><th title="Разница в процентах от плана">Откл.</th><th>Допуск</th><th>Оценка</th></tr></thead>
+                  <tbody id="budget-lines"></tbody>
+                </table>
+              </div>
+              <p class="hint">Разница = факт − план. Без указанного допуска действует 0%. Итог по доходам и расходам учитывает только статьи из файла.</p>
+            </article>
             <div class="report-grid">
               <article class="card kpi"><span class="kpi-label">Строки в выборке</span><strong class="metric-value" id="sample-rows"></strong></article>
               <article class="card kpi"><span class="kpi-label">Колонки в отчёте</span><strong class="metric-value" id="column-count"></strong></article>

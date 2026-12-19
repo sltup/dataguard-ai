@@ -18,3 +18,17 @@ test("chart totals count openings separately from recoveries and unknown volume 
   assert.match(historyLabel({at:"2026-12-01", rows:null, issues:0}), /объём неизвестен/);
   assert.match(historyLabel({at:"2026-12-01", rows:0, issues:1}), /0 строк/);
 });
+
+
+import { budgetLine } from "../dataguard/workspace_assets/monitor_dashboard.mjs";
+
+test("budget presentation distinguishes zero plan, neutral lines, and revenue shortfall", () => {
+  const item = {month:"2026-11", department:"Север", item:"Комиссия", currency:"RUB",
+    kind:"income", plan:"120000", actual:"0", variance:"-120000", variance_pct:"-100",
+    tolerance_pct:"0", status:"breach"};
+  const cells = budgetLine(item);
+  assert.match(cells.join(" "), /Недобор доходов/);
+  assert.match(cells.join(" ").replace(/\s/g,""), /-120000/);
+  assert.match(budgetLine({...item, kind:"expense", status:"breach", variance_pct:null}).join(" "), /Перерасход/);
+  assert.match(budgetLine({...item, kind:"unknown", status:"unknown"}).join(" "), /Без оценки/);
+});

@@ -287,3 +287,101 @@ class ExcelSourceTest(unittest.TestCase):
                 self.assertEqual(call(f"/api/jobs/{cache_hit['id']}", cookie=other)[0], 404)
             finally:
                 server.shutdown()
+
+
+class BudgetTest(unittest.TestCase):
+    fields = ("Месяц", "ЦФО", "Статья бюджета", "Вид статьи", "План", "Факт", "Допуск, %", "Валюта")
+
+    def analyze(self, rows, fields=None, complete=True):
+        columns = [(name, "text") for name in (fields or self.fields)]
+        layout = detect_sheet(columns)
+        self.assertIsNotNone(layout)
+        return analyze_sheet(layout, columns, rows, complete=complete)
+
+    def test_budget_distinguishes_income_expenses_and_does_not_net_departments(self):
+        report = self.analyze([
+            ("2026-11", "Продажи", "Реклама", "Расход", "100,00", "105,01", "5%", "руб."),
+            ("30.11.2026", "ИТ", "Лицензии", "Расходы", 100, "94.99", "", "RUB"),
+            ("2026-11", "Продажи", "Сервис", "Доход", 100, 95, 5, "EUR"),
+            ("2026-11", "Продажи", "Комиссия", "Доходы", 100, "99.99", None, "USD"),
+            ("2026-12", "ИТ", "Техника", "Расход", 0, 10, 5, "RUB"),
+            ("2026-12", "ИТ", "Прочее", "Прочее", 1, 200, None, "RUB"),
+        ])
+        self.assertEqual(report["product"]["id"], "finance_budget")
+        budget = report["budget"]
+        items = {x["item"]: x for x in budget["items"]}
+        self.assertEqual(items["Реклама"]["variance"], "5.01")
+        self.assertEqual(items["Реклама"]["variance_pct"], "5.01")
+        self.assertEqual(items["Реклама"]["status"], "breach")
+        self.assertEqual(items["Лицензии"]["status"], "within")
+        self.assertEqual(items["Сервис"]["status"], "within")
+        self.assertEqual(items["Комиссия"]["status"], "breach")
+        self.assertEqual(items["Техника"]["status"], "breach")
+        self.assertIsNone(items["Техника"]["variance_pct"])
+        self.assertEqual(items["Прочее"]["status"], "unknown")
+        total = next(t for t in budget["totals"] if t["currency"] == "RUB" and t["month"] == "2026-11")
+        self.assertEqual((total["plan"], total["actual"], total["variance"], total["breaches"]), ("200", "200", "0", 1))
+        check = next(c for c in report["checks"] if c["id"] == "budget_variance")
+        self.assertEqual((check["evaluated"], check["violations"]), (5, 3))
+
+    def test_budget_refuses_ambiguous_columns_and_excludes_duplicate_or_invalid_cells(self):
+        columns = lambda fields: [(name, "text") for name in fields]
+        for names in [self.fields[:2] + self.fields[3:], self.fields + ("budget_amount",),
+                      self.fields + ("Валюта отчёта",), ("План", "Факт", "Дата")]:
+            self.assertIsNone(detect_sheet(columns(names)))
+        row = ("2026-10", "Центр", "Аренда", "Расход", 100, 120, 0, "RUB")
+        report = self.analyze([row, row, ("2026-10", "Юг", "Связь", "Расход", 500, None, 0, "RUB"),
+                               ("2026-10", "Запад", "Сырьё", "Расход", 50, 180, "-1%", "USD")])
+        self.assertEqual(report["budget"]["items"], [])
+        self.assertEqual(report["budget"]["excluded"], 4)
+        checks = {x["id"]: x for x in report["checks"]}
+        self.assertEqual(checks["budget_duplicate"]["violations"], 1)
+        self.assertEqual(checks["budget_inputs"]["violations"], 2)
+        self.assertEqual(checks["budget_variance"]["evaluated"], 0)
+        self.assertEqual(self.analyze([row], complete=False)["budget"]["totals"], [])
+        self.assertEqual(self.analyze([row], self.fields[:4] + ("План EUR", "Факт USD") + self.fields[6:])["budget"]["items"], [])
+
+    def test_csv_budget_full_sheet_default_rubles_and_no_guessing_from_item(self):
+        from dataguard.excel_source import import_csv
+        raw = ("report_month;department;budget_item;budget_amount;actual_amount\n"
+               "2026-10;Ops;Travel;100;129,50\n2026-10;HR;Payroll;150;141\n").encode()
+        with TemporaryDirectory() as place:
+            path = Path(place) / "finance.duckdb"
+            sheets = import_csv(raw, path, "X42")
+            profile = {"engine":"duckdb", "auth":"LOCAL", "schema":"main", "_sandbox_path":str(path), "sheets":sheets}
+            info = profile_table(profile, "", sheets[0]["table"], 1)
+            self.assertTrue(info["sample"]["limited"])
+            self.assertEqual(info["mart"]["product_id"], "finance_budget")
+            self.assertEqual(len(info["budget"]["items"]), 2)
+            self.assertTrue(all(i["currency"] == "RUB" and i["status"] == "unknown" for i in info["budget"]["items"]))
+            self.assertEqual(info["budget"]["totals"][0]["variance"], "20.5")
+
+
+    def test_native_excel_percentage_is_a_rate_and_not_one_hundredth_of_it(self):
+        from openpyxl import Workbook
+        book = Workbook()
+        tab = book.active
+        tab.append(list(self.fields))
+        tab.append(["2026-10", "Центр", "Аренда", "Расход", 100, 105, 0.05, "RUB"])
+        tab["G2"].number_format = "0.00%"
+        raw = BytesIO()
+        book.save(raw)
+        with TemporaryDirectory() as place:
+            path = Path(place) / "budget.duckdb"
+            sheets = import_workbook(raw.getvalue(), path)
+            profile = {"engine":"duckdb", "auth":"LOCAL", "schema":"main", "_sandbox_path":str(path), "sheets":sheets}
+            item = profile_table(profile, "", tab.title, 1)["budget"]["items"][0]
+            self.assertEqual((item["tolerance_pct"], item["status"]), ("5", "within"))
+
+
+    def test_management_result_is_scoped_and_withheld_for_incomplete_data(self):
+        rows = [("2026-10", "Центр", "Аренда", "Расход", 100, 120, None, "RUB"),
+                ("2026-10", "Центр", "Услуги", "Доход", 135, "149.01", None, "RUB"),
+                ("2026-10", "Юг", "Сервис", "Доход", 110, 150, None, "EUR"),
+                ("2026-11", "Юг", "Связь", "Расход", 5, 6, None, "EUR")]
+        budget = self.analyze(rows)["budget"]
+        self.assertEqual(budget["results"], [{"month":"2026-10", "currency":"RUB",
+                                               "plan":"35", "actual":"29.01", "variance":"-5.99"}])
+        self.assertFalse(self.analyze(rows, complete=False)["budget"]["results"])
+        self.assertFalse(self.analyze(rows + [rows[0]])["budget"]["results"])
+        self.assertFalse(self.analyze(rows + [("2026-10", "Центр", "Прочее", "", 0, 100, 0, "RUB")])["budget"]["results"])

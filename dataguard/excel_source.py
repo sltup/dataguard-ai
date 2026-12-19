@@ -15,6 +15,7 @@ from zipfile import BadZipFile, ZipFile
 
 from .analytics import MAX_COLUMNS
 from .accounting import MONEY_ROLES, accounting_role
+from .budget import budget_fields
 
 
 EXCEL_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -75,10 +76,11 @@ def sheet_rows(sheet, remaining_rows, remaining_cells):
     rows = []
     width = 0
     sheet.reset_dimensions()
-    for physical_row, source in enumerate(sheet.values, start=1):
+    tolerance_index = None
+    for physical_row, source in enumerate(sheet.iter_rows(), start=1):
         if physical_row > MAX_ROWS + 1:
             raise ValueError("Лист выходит за пределы 50 001 строки с учётом заголовка.")
-        values = list(source)
+        values = [cell.value for cell in source]
         while values and values[-1] in (None, ""):
             values.pop()
         if not values or all(value in (None, "") for value in values):
@@ -88,7 +90,13 @@ def sheet_rows(sheet, remaining_rows, remaining_cells):
             raise ValueError(f"В одном листе допускается до {MAX_COLUMNS} столбцов.")
         if not header:
             header = values
+            fields = budget_fields([(clean_label(v), "") for v in header], accounting_role)
+            tolerance_index = fields.get("tolerance") if fields else None
             continue
+        if tolerance_index is not None and tolerance_index < len(values):
+            value = values[tolerance_index]
+            if type(value) in (int, float) and "%" in (source[tolerance_index].number_format or ""):
+                values[tolerance_index] = f"{Decimal(str(value))*100:f}%"
         rows.append(values)
         if len(rows) > remaining_rows or len(rows) * width > remaining_cells:
             raise ValueError("Книга превышает лимит 50 000 строк или 500 000 ячеек.")

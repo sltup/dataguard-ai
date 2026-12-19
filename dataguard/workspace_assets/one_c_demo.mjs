@@ -1,6 +1,6 @@
 const formatter = new Intl.NumberFormat("ru-RU", {maximumFractionDigits: 2});
 export const rubles = cents => cents == null ? "—" : formatter.format(cents / 100) + " ₽";
-const paths = {bank_one_c: "Банк → 1С", one_c_dwh: "1С → DWH", both: "Оба участка"};
+const paths = {bank_one_c: "Выписка → 1С", one_c_dwh: "1С → DWH", both: "Оба участка"};
 const kinds = {missing: "Пропуск", duplicate: "Дубль", extra: "Лишняя операция", unposted: "Не проведён"};
 const states = {matched: "Сверено", mismatch: "Расхождение", incomplete: "Нет данных"};
 
@@ -92,7 +92,7 @@ export function setupOneC(api) {
     el("state").textContent = state + (report.opening != null ? " · на начало дня " + rubles(report.opening) : "");
     el("rows").replaceChildren();
     el("totals").hidden = report.status === "incomplete";
-    for (const [source, title] of [["bank","Банк"], ["one_c","1С"], ["dwh","DWH"]]) {
+    for (const [source, title] of [["bank","Выписка"], ["one_c","1С"], ["dwh","DWH"]]) {
       const values = report.sources[source];
       if (!values) continue;
       const row = el("rows").insertRow();

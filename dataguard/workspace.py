@@ -260,6 +260,7 @@ class State:
 
     def observe_mart(self, owner, connection_id, table, report, *, register,
                      interval=None, limit=300, requires_secret=False, scheduled_source=None, scheduled_at=None):
+        budget_coverage = report.pop("_budget_coverage", {})
         with self.transaction() as db:
             db.execute("BEGIN IMMEDIATE")
             previous = db.execute("""
@@ -280,24 +281,25 @@ class State:
             full_accounting = accounting is not None and accounting["complete"]
             sample = report["sample"]
             row_count = accounting["rows"] if full_accounting else (sample["rows"] if not sample["limited"] else None)
+            quality_checks = [item for item in report["checks"] if item["id"] != "budget_variance"] if full_accounting else []
             snapshot = {
                 "schema": sorted([field["name"], field["type"]] for field in report["columns"])
                 if not report["columns_limited"] else None,
                 "row_count": row_count,
                 "sample_has_rows": sample["rows"] > 0,
                 "sample_rows": sample["rows"],
-                "accounting_findings": {item["id"]: item["violations"] for item in report["checks"]}
+                "accounting_findings": {item["id"]: item["violations"] for item in quality_checks}
                 if full_accounting and accounting["rows"] else None,
                 "accounting_checks": [
-                    {key: item[key] for key in ("id", "label", "evaluated", "violations")} for item in report["checks"]
-                ] if full_accounting else [],
+                    {key: item[key] for key in ("id", "label", "evaluated", "violations")} for item in quality_checks
+                ],
             }
             changes = []
             last_change = None
             before = {}
             if previous is not None:
                 before = json.loads(previous[2])
-                for key in ("baseline_schema", "has_had_rows", "active_issues", "accounting_open_checks"):
+                for key in ("baseline_schema", "has_had_rows", "active_issues", "accounting_open_checks", "budget_open"):
                     if key in before:
                         snapshot[key] = before[key]
                 last_change = before.get("last_change")
@@ -334,6 +336,9 @@ class State:
             """, (connection_id, table)).fetchone()
             secret_key = credential_key(connection_id, owner, schedule[2]) if schedule and schedule[1] else None
             if schedule and schedule[3]:
+                if full_accounting and "budget" in report:
+                    snapshot["budget_coverage"] = budget_coverage
+                    snapshot["budget_examples"] = [i for i in report["budget"]["items"] if i["status"] == "breach"][:3]
                 conditions = observation_conditions(snapshot, before)
                 snapshot["active_issues"] = transition(db, owner, connection_id, table, observed, before, conditions, snapshot)
                 self.record_point(db, connection_id, table, observed, row_count, snapshot["active_issues"])

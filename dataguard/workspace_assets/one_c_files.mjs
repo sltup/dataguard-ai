@@ -56,9 +56,9 @@ export function setupOneCFiles(api) {
     el("state").textContent = [dateLabel(report.date), "Версия " + item.report_revision,
       incident?.status === "opened" ? "Инцидент открыт" : incident ? "Исправление подтверждено" : "Сверено"].join(" · ");
     el("conclusion").textContent = conclusion(report);
-    const lines = [inputs.map((key, i) => ["Банк", "1С", "DWH"][i] + " " + rubles(report.sources[key].closing)).join("   ·   ")];
+    const lines = [inputs.map((key, i) => ["Выписка", "1С", "DWH"][i] + " " + rubles(report.sources[key].closing)).join("   ·   ")];
     for (const diff of report.differences) {
-      lines.push([diff.edge === "bank_one_c" ? "Банк → 1С" : "1С → DWH", kinds[diff.kind] + " №" + diff.number,
+      lines.push([diff.edge === "bank_one_c" ? "Выписка → 1С" : "1С → DWH", kinds[diff.kind] + " №" + diff.number,
         (diff.direction === "in" ? "приход " : "расход ") + rubles(diff.amount),
         diff.expected + " → " + diff.actual + " шт."].join(" · "));
     }

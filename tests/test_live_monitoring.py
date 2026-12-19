@@ -170,6 +170,40 @@ class LiveMonitoringTest(unittest.TestCase):
         self.assertEqual(self.call("monitor/pause", {"id": fixture["id"], "table": fixture["table"]}, self.owner)[0], 200)
         self.assertEqual(self.call("monitor-demo/stage", {"id": fixture["id"], "stage": "fault"}, self.owner)[0], 409)
 
+    def test_budget_demo_detects_hidden_overspend_and_confirms_same_line_recovery(self):
+        status, _, fixture = self.call("monitor-demo", {"scenario": "budget"}, self.owner)
+        self.assertEqual(status, 201)
+        req = {"id": fixture["id"], "table": fixture["table"], "limit": 1}
+        _, _, original = self.call("profile", {**req, "monitor": True, "interval_seconds": 30}, self.owner)
+        self.assertEqual(original["budget"]["breaches"], 0)
+        for stage, expected in (("fault", 1), ("recover", 0)):
+            status, _, _ = self.call("monitor-demo/stage", {"id": fixture["id"], "stage": stage}, self.owner)
+            self.assertEqual(status, 200)
+            for _ in range(2):
+                _, _, report = self.call("profile", req, self.owner)
+                self.assertEqual(report["budget"]["breaches"], expected)
+                self.assertEqual(report["budget"]["totals"][0]["variance"], "0")
+                self.assertNotIn("_budget_coverage", report)
+        history = self.call("monitor/incidents", cookie=self.owner)[2]
+        self.assertEqual([(i["code"], i["status"]) for i in history],
+                         [("budget_variance", "opened"), ("budget_variance", "resolved")])
+        key = history[0]["id"]
+        self.assertEqual(history[1]["incident_id"], key)
+        self.assertEqual(self.call(f"monitor/incidents/{key}", cookie=self.other)[0], 404)
+        details = self.call(f"monitor/incidents/{key}", cookie=self.owner)[2]
+        opened = " ".join(details["timeline"][0]["summary"])
+        for word in ("Маркетинг", "Реклама", "120000", "RUB"):
+            self.assertIn(word, opened)
+
+    def test_budget_missing_scope_is_not_recovery(self):
+        before = {"active_issues": ["budget_variance"], "budget_open": ["nov-north"]}
+        base = {"schema": [], "sample_has_rows": True, "row_count": 1}
+        for coverage in ({}, {"dec-north": False}, {"nov-north": True}):
+            snapshot = {**base, "budget_coverage": coverage}
+            self.assertIsNot(observation_conditions(snapshot, before).get("budget_variance"), False)
+            self.assertEqual(snapshot["budget_open"], ["nov-north"])
+        self.assertIs(observation_conditions({**base, "budget_coverage": {"nov-north": False}}, before)["budget_variance"], False)
+
     def test_journal_demo_produces_an_incident_for_a_repeated_posting(self):
         status, _, fixture = self.call("monitor-demo", {"scenario": "journal"}, self.owner)
         self.assertEqual(status, 201)

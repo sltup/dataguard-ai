@@ -155,3 +155,52 @@ export function renderOverview({ monitors, hours }) {
   coverage(monitors);
   activity(hours);
 }
+
+const budgetNumber = new Intl.NumberFormat("ru-RU", {maximumFractionDigits: 8});
+const kinds = {income: "Доходы", expense: "Расходы", unknown: "Без вида", result: "Доходы − расходы"};
+export function budgetLine(item) {
+  const state = item.status === "breach" ? (item.kind === "income" ? "Недобор доходов" : "Перерасход")
+    : item.status === "unknown" ? "Без оценки" : "В пределах";
+  const delta = item.variance_pct == null ? "—" : budgetNumber.format(item.variance_pct) + "%";
+  return [item.department, item.item, item.month + " · " + item.currency, budgetNumber.format(item.plan),
+    budgetNumber.format(item.actual), budgetNumber.format(item.variance), delta,
+    budgetNumber.format(item.tolerance_pct) + "%", state];
+}
+
+export function renderBudget(budget, accounting, appendRow) {
+  const el = key => document.getElementById("budget-" + key);
+  el("panel").hidden = !budget;
+  for (const id of ["lines", "totals", "note", "status"]) el(id).replaceChildren();
+  if (!budget) return;
+  const {excluded, unclassified, included, breaches, items, totals} = budget;
+  const warning = breaches > 0 || excluded > 0 || unclassified > 0;
+  el("status").dataset.warning = String(warning);
+  el("status").textContent = breaches ? "За пределами допуска · " + breaches
+    : warning || !included ? "Неполная оценка" : "Все статьи в пределах допуска";
+  el("note").textContent = [
+    accounting.complete ? "Проверен весь лист" : "Нужен полный лист",
+    "Учтено строк " + included + " из " + accounting.rows,
+    excluded ? "Исключено " + excluded + " из-за ошибок или повторов" : "",
+    unclassified ? "Без оценки направления " + unclassified : "",
+    accounting.currency_defaulted ? "Валюта по умолчанию RUB" : "",
+    items.length < included ? "Первые 120 строк, сначала нарушения" : "",
+    totals.length < budget.total_groups ? "Первые 120 итогов" : "",
+  ].filter(Boolean).join(" · ");
+  for (const t of [...budget.results.map(t => ({...t, kind:"result"})), ...totals]) {
+    const card = node("div", "budget-summary");
+    if (t.kind === "result") card.classList.add("budget-result");
+    const detail = t.breaches ? " · за пределами допуска " + t.breaches : "";
+    card.append(node("strong", "", [t.month, kinds[t.kind], t.currency].join(" · ")),
+      node("div", "", "План " + budgetNumber.format(t.plan) + "  ·  Факт " + budgetNumber.format(t.actual)),
+      node("span", "", "Отклонение " + budgetNumber.format(t.variance) + detail));
+    el("totals").append(card);
+  }
+  el("table").hidden = !items.length;
+  for (const item of items) {
+    const row = appendRow("budget-lines", budgetLine(item));
+    row.dataset.state = item.status;
+    row.cells[1].title = kinds[item.kind];
+    row.cells[1].append(node("small", "", kinds[item.kind]));
+    if (item.variance_pct == null) row.cells[6].title = "План равен нулю. Процент не рассчитывается.";
+  }
+}
