@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import sqlite3
+import re
 from uuid import uuid4
 
 from fastapi import Request
@@ -104,6 +105,39 @@ def install_file_routes(app, state, owner, error):
             signal = db.execute("SELECT revision FROM one_c_demo_signals WHERE user_id=?", (user,)).fetchone()
             return {"revision": signal[0] if signal else 0,
                     "clients": [present(db, user, row) for row in accessible(db, user)]}
+
+    @app.get("/api/one-c/clients/{key}/overview")
+    def overview(request: Request, key: str, month: str = ""):
+        user = owner(request)
+        if month and not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[012])", month):
+            raise error(400, "Укажи месяц в формате ГГГГ-ММ.")
+        with state.transaction() as db:
+            db.execute("BEGIN")
+            rows = accessible(db, user, key)
+            if not rows:
+                raise error(404, "Клиент не найден.")
+            months = [r[0] for r in db.execute("""
+                SELECT DISTINCT substr(day,1,7) FROM one_c_reports
+                WHERE client_id=? AND current=1 ORDER BY 1 DESC
+            """, (key,))]
+            days = []
+            for record in db.execute("""
+                SELECT day, payload, unresolved FROM one_c_reports
+                WHERE client_id=? AND current=1 AND day BETWEEN ? AND ?
+                ORDER BY day DESC LIMIT 31
+            """, (key, month + "-01" if month else "", month + "-31" if month else "9999-12-31")):
+                report = json.loads(record["payload"])["report"]
+                source = report["sources"]["one_c"]
+                days.append(dict(date=record["day"], **source, unresolved=bool(record["unresolved"]),
+                                 differences=report["difference_count"], delta=report["delta"]))
+        days.reverse()
+        summary = {k: sum(row[k] for row in days)
+                   for k in ("incoming", "outgoing", "count", "unresolved", "differences")}
+        summary.update(net=summary["incoming"] - summary["outgoing"],
+                       closing=days[-1]["closing"] if days else None)
+        if any(abs(v) > 2**53 - 1 for v in summary.values() if v is not None):
+            raise error(400, "Итоги превышают точный диапазон отображения. Выбери отдельный месяц.")
+        return {"days": days, "months": months, "summary": summary, "revision": rows[0]["revision"]}
 
     @app.get("/api/one-c/clients/{key}/days/{day}")
     def on_day(request: Request, key: str, day: str):

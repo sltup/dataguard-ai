@@ -171,6 +171,7 @@
               <p id="oc-note" role="status"></p>
               <div id="oc-detail" hidden>
                 <div id="oc-meta"></div>
+                <section id="oc-overview" class="cash-view" aria-label="Обзор движения денег в 1С" hidden></section>
                 <div id="oc-result" aria-live="polite" hidden>
                   <div id="oc-state"></div>
                   <h3 id="oc-conclusion"></h3>
@@ -210,6 +211,7 @@
                   </div>
                 </div>
                 <div id="onec-detail">
+                <section id="onec-overview" class="cash-view" aria-label="Движение денег в учебной 1С" hidden></section>
                 <div id="onec-result" aria-live="polite">
                   <div id="onec-meta"></div>
                   <h3 id="onec-conclusion"></h3>
@@ -756,7 +758,7 @@
         <p id="agent-history-help" class="hint">Вопросы сохраняются в аккаунте. Спроси «Что я считал?» или «Мои проекты». Не вводи пароли и ключи.</p>
         <label class="checkbox" id="agent-model"><input type="checkbox" name="use_model"> Уточнить поиск в Ollama</label>
         <label class="checkbox" id="agent-external-field"><input type="checkbox" id="agent-external"> Внешний API для этого вопроса</label>
-        <p id="agent-disclosure" class="hint" hidden>Настроенный на сервере провайдер получит вопрос, названия и сводки найденных материалов проекта. Не отправляй конфиденциальную информацию. Строки и история остаются в DataGuard.</p>
+        <p id="agent-disclosure" class="hint" hidden>Провайдер увидит только темы, типы материалов, временные номера и разрешённые названия проектов. Остальные названия заменяются на «Проект 1» и т. п. Текст вопроса, строки и контакты остаются в DataGuard.</p>
         <button class="primary" id="agent-submit" type="submit">Найти ответ</button>
       </form>
       <p id="agent-search-status" class="hint" role="status"></p>

@@ -4,6 +4,80 @@ const paths = {bank_one_c: "Выписка → 1С", one_c_dwh: "1С → DWH", b
 const kinds = {missing: "Пропуск", duplicate: "Дубль", extra: "Лишняя операция", unposted: "Не проведён"};
 const states = {matched: "Сверено", mismatch: "Расхождение", incomplete: "Нет данных"};
 
+export function cashBars(days) {
+  const max = Math.max(1, ...days.flatMap(d => [d.incoming, d.outgoing]));
+  return days.map(d => [100 * (d.incoming / max), 100 * (d.outgoing / max)]);
+}
+
+function node(tag, label, cls) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (label != null) n.textContent = label;
+  return n;
+}
+
+export function drawCash(root, data, month, changeMonth, selectDay, selected) {
+  root.replaceChildren();
+  root.hidden = !data?.days.length;
+  if (root.hidden) return;
+  const {days, summary: s} = data;
+  const date = value => value.split("-").reverse().join(".");
+  const head = node("div", null, "cash-heading");
+  head.append(node("h3", "Движение денег · 1С"));
+  if (changeMonth) {
+    const filter = node("select");
+    filter.setAttribute("aria-label", "Период движения денег");
+    for (const value of ["", ...data.months]) {
+      const option = node("option", value ? date(value) : "До 31 последнего дня с данными");
+      option.value = value;
+      filter.append(option);
+    }
+    filter.value = month;
+    filter.onchange = () => changeMonth(filter.value);
+    head.append(filter);
+  }
+  const totals = node("div", null, "cash-kpis");
+  for (const [label, amount] of [["Чистый поток", s.net], ["Поступления", s.incoming],
+                                 ["Выплаты", s.outgoing], ["Конечный остаток", s.closing]]) {
+    const card = node("div");
+    card.append(node("span", label), node("strong", rubles(amount)));
+    totals.append(card);
+  }
+  const range = days.length === 1 ? date(days[0].date) : date(days[0].date) + " — " + date(days.at(-1).date);
+  const detail = node("p", range + " · Дней с данными " + days.length + " · Проведено операций " + s.count +
+    " · Расхождений " + s.differences + " · Дней с инцидентами " + s.unresolved, "cash-description");
+  const chart = node("div", null, "cash-chart");
+  const scale = cashBars(days);
+  const legend = node("div", null, "cash-legend");
+  legend.append(node("span","Поступления"), node("span","Выплаты"), node("span","Остаток на конец дня"));
+  days.forEach((day, i) => {
+    const row = node(selectDay ? "button" : "div", null, "cash-day");
+    const warning = day.unresolved ? " · Есть расхождения" : "";
+    row.title = date(day.date) + warning + " · Поступления " + rubles(day.incoming) +
+      " · Выплаты " + rubles(day.outgoing) + " · Операций " + day.count + " · Остаток " + rubles(day.closing);
+    if (selectDay) {
+      row.type = "button";
+      row.setAttribute("aria-label", "Сверка за " + row.title);
+      row.setAttribute("aria-current", String(selected === day.date));
+      row.onclick = () => selectDay(day.date);
+    }
+    const bars = node("div", null, "cash-pair");
+    for (const width of scale[i]) {
+      const bar = node("progress");
+      bar.max = 100;
+      bar.value = width;
+      bar.setAttribute("aria-hidden", "true");
+      bars.append(bar);
+    }
+    const label = node("span", date(day.date) + (day.unresolved ? " ⚠" : ""));
+    if (day.unresolved) label.className = "cash-warning";
+    row.append(label, bars, node("strong", rubles(day.closing)));
+    chart.prepend(row);
+  });
+  root.append(head, totals, detail, legend, chart);
+  if (selectDay) root.append(node("p", "Выбери день для сверки трёх источников. Пропущенные даты не учитываются.", "hint"));
+}
+
 export function conclusion(report) {
   if (report.status === "incomplete") return "Выписка неполна. Сверка приостановлена";
   if (report.status === "matched") return "Все операции и обороты совпадают";
@@ -30,7 +104,7 @@ export function setupOneC(api) {
     el("detail").hidden = el("switch").hidden = el("repeat").hidden = true;
     el("access").open = false;
     el("grant").reset();
-    for (const id of ["meta","conclusion","state","rows","diff","help","members","access-label","access-status"]) {
+    for (const id of ["overview","meta","conclusion","state","rows","diff","help","members","access-label","access-status"]) {
       el(id).replaceChildren();
     }
   }
@@ -78,6 +152,12 @@ export function setupOneC(api) {
     }
     active = client.id;
     const {report, incident, revision} = client;
+    const cash = report.sources.one_c;
+    const day = {...cash, date:report.date, unresolved:report.status === "mismatch"};
+    drawCash(el("overview"), cash && report.status !== "incomplete" ? {
+      days:[day], summary:{...cash, net:cash.incoming - cash.outgoing,
+        differences:report.differences.length, unresolved:Number(day.unresolved)}
+    } : null);
     el("detail").hidden = false;
     el("switch").hidden = !client.can_change_case;
     el("repeat").hidden = false;

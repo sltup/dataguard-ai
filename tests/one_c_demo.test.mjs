@@ -67,6 +67,14 @@ test("live revocation clears a shared card even if the previous check replies la
 
 
 import { setupOneCFiles, encodePackage } from "../dataguard/workspace_assets/one_c_files.mjs";
+import { cashBars } from "../dataguard/workspace_assets/one_c_demo.mjs";
+
+test("1C bars use one scale and preserve empty days", () => {
+  const series = cashBars([{incoming:200, outgoing:50}, {incoming:0, outgoing:100}]);
+  assert.deepEqual(series, [[100,25],[0,50]]);
+  assert.deepEqual(cashBars([{incoming:0, outgoing:0}]), [[0,0]]);
+  assert.deepEqual(cashBars([]), []);
+});
 
 test("three bounded file inputs preserve binary bytes without sending file names", async () => {
   const blob = new Blob([new Uint8Array([0, 192, 255])]);
@@ -105,11 +113,13 @@ test("revoked file access discards a late day report and resets the upload", asy
   await setImmediate();
   assert.equal(el("oc-access").hidden, true);
   assert.equal(el("oc-detail").hidden, false);
+  el("oc-overview").replaceChildren("private");
   el("oc-upload").cleared = false;
   el("oc-days").children.at(-1).onclick();
   panel.changed(++revision);
   assert.equal(el("oc-detail").hidden, true);
   assert.equal(el("oc-upload").cleared, true);
+  assert.equal(el("oc-overview").children.length, 0);
   await setImmediate();
   complete(shared);
   await setImmediate();

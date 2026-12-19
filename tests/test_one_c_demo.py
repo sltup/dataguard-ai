@@ -298,6 +298,28 @@ class FileWorkspaceTest(unittest.TestCase):
         status, _, data = self.call("one-c/import", body, cookie or self.owner)
         return status, data
 
+    def test_cash_dashboard_counts_latest_version_per_day_and_respects_access(self):
+        self.create()
+        def overview(cookie=None, query=""):
+            return self.call(f"one-c/clients/{self.key}/overview" + query, None, cookie or self.owner)
+        self.assertEqual(overview()[0], 200)
+        self.assertEqual(overview()[2]["days"], [])
+        self.send(self.bundle())
+        self.send(self.bundle(1, next_day=True))
+        self.send(self.bundle(2, clean=True))
+        self.assertEqual(overview(self.other)[0], 404)
+        self.assertEqual(self.grant("add"), 200)
+        data = overview(self.other)[2]
+        self.assertEqual([x["date"] for x in data["days"]], ["2026-11-30","2026-12-01"])
+        self.assertEqual(data["summary"], dict(incoming=60000000, outgoing=30000000, net=30000000,
+                                             count=6, closing=115000000, unresolved=1, differences=1))
+        self.assertNotIn("number", json.dumps(data))
+        self.assertNotIn(self.account, json.dumps(data))
+        self.assertEqual(overview(query="?month=2026-11")[2]["summary"]["unresolved"], 0)
+        self.assertEqual(overview(query="?month=2026-13")[0], 400)
+        self.grant("remove")
+        self.assertEqual(overview(self.other)[0], 404)
+
     def test_scoped_three_way_import_and_only_owner_manages_access(self):
         self.create()
         self.assertEqual(self.call("one-c/clients")[0], 401)

@@ -3,6 +3,9 @@
 import hashlib
 import re
 import sqlite3
+import subprocess
+import tempfile
+import threading
 import unicodedata
 from contextlib import closing
 from datetime import date, datetime, timezone
@@ -12,6 +15,10 @@ from pathlib import Path
 ROOT = "https://www.bis.org/committees/bcbs/basel-framework"
 PDF = ROOT + "/basel-framework.pdf"
 INDEX = Path("var/regulations/index.sqlite3")
+PINNED = "2f6e93fbcdcdb7eb119a839b9bf0c3b884c724ab5acecfab4a8d579f546fab2b"
+SNAPSHOT = Path(__file__).resolve().parents[1] / "references/bis/basel-framework-2026-12-19.pdf"
+OFFLINE_INDEX = INDEX.with_name(f"basel-{PINNED[:16]}.sqlite3")
+_build_lock = threading.Lock()
 REFERENCE = re.compile(r"\b([A-Z]{3}\d{2}(?:\.\d+)?)\b", re.I)
 MONTHS = "January February March April May June July August September October November December".split()
 SCHEMA = """CREATE VIRTUAL TABLE basel USING fts5(
@@ -133,10 +140,55 @@ def attach_web(path, home, chapters):
     return len(rows)
 
 
-def search_basel(question, path=INDEX):
+def snapshot_bytes():
+    data = SNAPSHOT.read_bytes()
+    if hashlib.sha256(data).hexdigest() != PINNED:
+        raise ValueError("Неверная контрольная сумма снимка Basel.")
+    return data
+
+
+def offline_index():
+    """Keep the bundled edition separate from the operator's multi-source library."""
+    from .regulatory_index import DOCUMENTS, extract
+
+    with _build_lock:
+        if OFFLINE_INDEX.is_file():
+            return OFFLINE_INDEX
+        pages = extract(DOCUMENTS["basel"], snapshot_bytes())
+        now = datetime.now(timezone.utc).isoformat()
+        OFFLINE_INDEX.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=OFFLINE_INDEX.parent) as temp:
+            target = Path(temp) / "basel.sqlite3"
+            with closing(sqlite3.connect(target)) as db, db:
+                db.execute(SCHEMA)
+                db.executemany("INSERT INTO basel VALUES(?,?,?,?,?,?,?,?,?)", (
+                    (body, ref, page, last, stamp, "pdf", PDF + f"#page={page}", PINNED, now)
+                    for ref, page, last, stamp, body in passages(pages)))
+                if db.execute("SELECT count(DISTINCT ref) FROM basel WHERE instr(ref,'.')>0").fetchone()[0] != 3460:
+                    raise ValueError("Неполный индекс Basel.")
+            target.replace(OFFLINE_INDEX)
+        return OFFLINE_INDEX
+
+
+def search_basel(question, path=None):
     refs = list(dict.fromkeys(REFERENCE.findall(question.upper())))[:2]
     tokens = re.findall(r"[a-z0-9]{3,}", question.lower())[:8]
-    if not path.is_file() or not (refs or tokens):
+    if not (refs or tokens):
+        return []
+    if path is None:
+        if INDEX.is_file():
+            try:
+                with closing(sqlite3.connect(INDEX.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+                    if db.execute("SELECT 1 FROM basel LIMIT 1").fetchone():
+                        path = INDEX
+            except sqlite3.Error:
+                pass
+        if path is None:
+            try:
+                path = offline_index()
+            except (OSError, sqlite3.Error, ValueError, subprocess.SubprocessError):
+                return []
+    if not path.is_file():
         return []
     if refs:
         where = "ref IN (" + ",".join("?" for _ in refs) + ") ORDER BY source DESC, ref"
@@ -155,5 +207,6 @@ def search_basel(question, path=INDEX):
         facts.append(dict(kind="publication", project="Архив публикаций", title="Basel Framework",
                           clause=f"{ref} · {at}", reference=ref, source=source, effective=effective,
                           url=url, sha256=digest, indexed=indexed, page=page, end_page=last,
+                          local_pdf=source == "pdf" and digest == PINNED,
                           summary=f"Редакция главы с {effective}. {text[:400]}" + ("…" if len(text)>400 else "")))
     return facts

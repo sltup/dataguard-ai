@@ -63,13 +63,28 @@ class ColumnRolesTest(unittest.TestCase):
         self.assertEqual(unavailable["role_resolution"]["status"], "unavailable")
         self.assertEqual(unavailable["product"]["id"], "unknown")
 
+    def test_ollama_alias_must_resolve_to_local_weights_before_sending_data(self):
+        from dataguard.local_model import local_embeddings, local_json
+        for info in ({"remote_model":"other"}, {"remote_host":"https://example.org", "model_info":{"x":1}}, {}):
+            with patch("dataguard.local_model.HTTPConnection") as connect:
+                conn = connect.return_value
+                conn.getresponse.return_value.status = 200
+                conn.getresponse.return_value.read.return_value = json.dumps(info).encode()
+                with self.assertRaises(ValueError):
+                    local_json("alias", "private", ["private"], {})
+                with self.assertRaises(ValueError):
+                    local_embeddings("alias", ["private"])
+                self.assertEqual([x.args[1] for x in conn.request.call_args_list], ["/api/show", "/api/show"])
+                self.assertNotIn("private", str(conn.request.call_args_list))
+
     def test_transport_uses_loopback_and_sends_a_closed_json_schema(self):
         context = {"columns": [{"id": "c1", "name": "Запас", "type": "numeric"}]}
         options = {"c1": ["bank:deposit_balance", "unknown"]}
         with patch("dataguard.local_model.HTTPConnection") as connect:
             response = connect.return_value.getresponse.return_value
             response.status = 200
-            response.read.return_value = json.dumps({"message": {"content": '{"c1":"unknown"}'}}).encode()
+            response.read.side_effect = [b'{"model_info":{"general.architecture":"qwen"}}',
+                json.dumps({"message": {"content": '{"c1":"unknown"}'}}).encode()]
             self.assertEqual(ask_column_roles("test-model", context, options), {"c1": "unknown"})
             connect.assert_called_once_with("127.0.0.1", 11434, timeout=6)
             method, path, body, _ = connect.return_value.request.call_args.args

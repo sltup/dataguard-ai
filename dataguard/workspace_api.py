@@ -139,6 +139,17 @@ def create_workspace_app(server, handler, files, request_error, cookie):
     install_one_c_demo(app, server.state, owner, request_error)
     install_file_routes(app, server.state, owner, request_error)
 
+    @app.get("/api/agent/basel.pdf")
+    def basel_snapshot(request: Request):
+        from .basel import snapshot_bytes
+        owner(request)
+        try:
+            data = snapshot_bytes()
+        except (OSError, ValueError):
+            raise request_error(503, "Локальный снимок Basel отсутствует или повреждён.") from None
+        return Response(data, media_type="application/pdf",
+                        headers={"Content-Disposition": 'inline; filename="basel-framework-2026-12-19.pdf"'})
+
     @app.get("/api/monitor/overview")
     def overview(request: Request):
         return server.state.monitor_overview(owner(request))

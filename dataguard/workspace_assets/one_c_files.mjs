@@ -1,4 +1,4 @@
-import { activeClient, clientTitle, conclusion, rubles } from "./one_c_demo.mjs";
+import { activeClient, clientTitle, conclusion, drawCash, rubles } from "./one_c_demo.mjs";
 
 const inputs = ["bank", "one_c", "dwh"];
 const dateLabel = day => day.split("-").reverse().join(".");
@@ -33,8 +33,37 @@ export function setupOneCFiles(api) {
   const el = key => document.getElementById("oc-" + key);
   const panel = el("panel");
   let clients = [], active = null, revision = 0, pending, timer;
+  let chartRequest, month = "";
+
+  function clearCash() {
+    chartRequest?.abort();
+    chartRequest = null;
+    drawCash(el("overview"), null);
+  }
+
+  async function overview(item) {
+    clearCash();
+    if (!item?.report) return;
+    const request = chartRequest = new AbortController();
+    const base = "clients/" + item.id;
+    try {
+      const data = await api("one-c/" + base + "/overview" + (month ? "?month=" + month : ""),
+                             undefined, request.signal);
+      if (request.signal.aborted || item.id !== active) return;
+      if (data.revision !== item.revision) return refresh();
+      el("result").hidden = !data.days.some(d => d.date === item.report.date);
+      drawCash(el("overview"), data, month, value => {
+        month = value;
+        el("result").hidden = true;
+        void overview(item);
+      }, day => run(base + "/days/" + day), item.report.date);
+    } catch (error) {
+      if (!request.signal.aborted) el("note").textContent = error.message;
+    }
+  }
 
   function wipe() {
+    clearCash();
     pending?.abort();
     pending = null;
     clearTimeout(timer);
@@ -73,6 +102,7 @@ export function setupOneCFiles(api) {
       const b = button(label, () => {
         if (pending) return;
         active = client.id;
+        month = "";
         el("upload").reset();
         el("grant").reset();
         el("access").open = false;
@@ -94,8 +124,13 @@ export function setupOneCFiles(api) {
     el("members").replaceChildren(...(item.members ?? []).map(username =>
       button("Отозвать доступ у @" + username, () => run("members", {username, action:"remove"}))));
     el("days").replaceChildren(...(item.open_days.length ? ["Открытые дни", ...item.open_days.map(day =>
-      button(dateLabel(day), () => run("clients/" + item.id + "/days/" + day)))] : []));
+      button(dateLabel(day), () => {
+        if (pending) return;
+        month = day.slice(0, 7);
+        void run("clients/" + item.id + "/days/" + day);
+      }))] : []));
     showReport(item);
+    void overview(item);
   }
 
   async function run(path, data) {
@@ -126,6 +161,7 @@ export function setupOneCFiles(api) {
         if (path === "members") el("grant").reset();
         if (path === "import" || path === "clients") el("upload").reset();
         active = result.id;
+        if (path === "clients" || path === "import") month = "";
         clients = [result, ...clients.filter(c => c.id !== active)];
       }
       render();
@@ -142,6 +178,7 @@ export function setupOneCFiles(api) {
   }
 
   function reset() {
+    month = "";
     wipe();
     active = null;
     revision = 0;

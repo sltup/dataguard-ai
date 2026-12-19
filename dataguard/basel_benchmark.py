@@ -9,10 +9,9 @@ from pathlib import Path
 
 import httpx
 
-from .basel import passages, search_basel
+from .basel import PINNED, SNAPSHOT, passages, search_basel
 from .regulatory_index import DOCUMENTS, extract
 
-PINNED = "2f6e93fbcdcdb7eb119a839b9bf0c3b884c724ab5acecfab4a8d579f546fab2b"
 GEMINI = ("gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3-flash-preview")
 CASES = (
     ("Which passage states the minimum leverage ratio of 3%?", ("NSF20.2", "LEV20.7", "CAP10.1"), "B"),
@@ -109,7 +108,7 @@ def check_public(tasks, pdf):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", choices=("local", KIMI, *GEMINI), required=True)
-    parser.add_argument("--pdf", type=Path, default=Path("var/regulations/2026-12-19/basel.pdf"))
+    parser.add_argument("--pdf", type=Path, default=SNAPSHOT)
     parser.add_argument("--free-project", action="store_true", help="Confirm that the project has no billing")
     args = parser.parse_args()
     tasks = prepare()

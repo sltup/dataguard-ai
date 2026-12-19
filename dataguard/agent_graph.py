@@ -7,7 +7,7 @@ from langgraph.graph import END, START, StateGraph
 
 from .agent_memory import project_name
 from .agent_history import intent, locate_sheet, recall, safe_question
-from .agent_provider import external_selection
+from .agent_provider import external_selection, topics
 from .agent_tables import read_sheet, sheet_plan
 from .regulations import check_sheet, lookup
 from .investigations import evidence_for, investigation_answer
@@ -107,9 +107,14 @@ def build_graph(server, error_type):
         if branch == "history":
             return {"mode": "history", "selected": list(range(len(facts)))}
         if branch == "projects" and query["provider"] == "external" and facts:
-            candidates = [{"id": str(i), "text": fact["title"] + " · " + fact["summary"]}
-                          for i, fact in enumerate(facts)]
-            choice = external_selection(safe_question(query["question"]), candidates)
+            question = safe_question(query["question"])
+            if not topics(question):
+                return {"mode": "index", "selected": list(range(len(facts))),
+                        "hint": "Тема не распознана. Поиск выполнен локально."}
+            candidates = [{"id": str(i), "kind": fact["kind"], "project": fact["project"],
+                           "text": fact["title"] + " · " + fact["summary"]}
+                          for i, fact in enumerate(facts[:8])]
+            choice = external_selection(question, candidates)
             valid = isinstance(choice, dict) and set(choice) == {"decision", "evidence_ids"}
             ids = choice["evidence_ids"] if valid else []
             if (valid and choice["decision"] == "select" and isinstance(ids, list) and 1 <= len(ids) <= 4

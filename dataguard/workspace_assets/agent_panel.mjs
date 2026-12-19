@@ -188,6 +188,14 @@ export function setupAgentPanel({ search, openSource, view = document }) {
         link.rel = "noopener noreferrer";
         link.textContent = fact.document ? fact.document + " · " + fact.clause + " ↗" : fact.clause + " ↗";
         item.setAttribute("data-check", fact.status || "reference");
+        if (fact.local_pdf && Number.isInteger(fact.page)) {
+          const local = view.createElement("a");
+          local.href = "/api/agent/basel.pdf#page=" + fact.page;
+          local.target = "_blank";
+          local.rel = "noopener noreferrer";
+          local.textContent = "Открыть локальный PDF · с. " + fact.page;
+          item.append(local, " · ");
+        }
         item.append(link);
       }
       if (fact.records?.length) {

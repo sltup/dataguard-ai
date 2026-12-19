@@ -57,6 +57,34 @@ class AgentRagTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
+    def test_offline_basel_lookup_and_authorized_local_pdf(self):
+        from dataguard import basel
+        import hashlib
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        with patch.object(basel, "INDEX", folder / "absent.sqlite3"), \
+                patch.object(basel, "OFFLINE_INDEX", folder / "offline.sqlite3"), \
+                patch("dataguard.regulatory_index.download", side_effect=AssertionError), \
+                patch("dataguard.agent_graph.external_selection", side_effect=AssertionError):
+            response = self.client.post("/api/agent/search", timeout=110,
+                json=dict(question="Текст RBC20.4 из PDF", regulation="library", provider="external"))
+            self.assertEqual(response.status_code, 200)
+            fact = response.json()["evidence"][0]
+            self.assertEqual((fact["reference"], fact["source"]), ("RBC20.4", "pdf"))
+            self.assertEqual(fact["page"], 139)
+            self.assertTrue(fact["local_pdf"])
+            with patch("dataguard.regulatory_index.extract", side_effect=AssertionError):
+                self.assertEqual(self.ask(question="Текст RBC20.4 из PDF", regulation="library")["evidence"][0], fact)
+            self.assertTrue(basel.OFFLINE_INDEX.is_file())
+            self.assertFalse(basel.INDEX.exists())
+            url = "/api/agent/basel.pdf"
+            self.assertEqual(httpx.get(self.server.origin + url, trust_env=False).status_code, 401)
+            pdf = self.client.get(url)
+            self.assertEqual(pdf.headers["content-type"], "application/pdf")
+            self.assertEqual(hashlib.sha256(pdf.content).hexdigest(), fact["sha256"])
+            with patch.object(basel, "SNAPSHOT", folder / "wrong.pdf"):
+                basel.SNAPSHOT.write_bytes(b"%PDF-incorrect")
+                self.assertEqual(self.client.get(url).status_code, 503)
+
     def test_regulation_scope_is_explicit_private_and_date_specific(self):
         book = self.upload(workbook([["date", "Н6", "Н3", "Клиент"], ["2026-11-30", 23, 50, "private-row"],
                                      ["2026-12-01", 14, 88, "x"], ["2026-12-01", 15, 89, "y"]]))
@@ -276,6 +304,8 @@ class AgentRagTest(unittest.TestCase):
             self.ask(**query)
             self.ask(question="Найди «PRIVATE-CELL-001»", provider="external")
             self.ask(question="Что я спрашивал?", provider="external")
+            private = self.ask(question="Клиент PRIVATE-CELL-001", project="Казначейство", provider="external")
+            self.assertEqual(private["mode"], "index")
             remote.assert_not_called()
             result = self.ask(**query, provider="external")
             self.assertEqual((result["mode"], result["decision"]), ("external", "select"))
@@ -322,6 +352,47 @@ class AgentRagTest(unittest.TestCase):
 
 
 class ProviderTest(unittest.TestCase):
+    def test_project_labels_keep_known_business_names_and_alias_everything_else(self):
+        from dataguard.agent_provider import private_context
+        names = ["Казначейство", "Бюджет продаж", "Бюджет Иванов", "Бюджет Иванов", "john@example.org"]
+        rows = [{"kind": "sheet", "project": name, "text": name} for name in names]
+        safe = private_context("Где бюджет?", rows)
+        self.assertEqual([x["project"] for x in safe["facts"]],
+                         ["Казначейство", "Бюджет продаж", "Проект 1", "Проект 1", "Проект 2"])
+        self.assertNotIn("Иванов", str(safe))
+
+    def test_cloud_model_never_receives_local_prompts_or_embeddings(self):
+        from dataguard.local_model import local_json, local_embeddings
+        with patch("dataguard.local_model.HTTPConnection", side_effect=AssertionError):
+            for name in ("model:cloud", "model:70b-cloud", "vendor/model:CLOUD"):
+                with self.assertRaises(ValueError):
+                    local_embeddings(name, ["private"])
+                with self.assertRaises(ValueError):
+                    local_json(name, "system", ["private"], {})
+
+    def test_external_wire_drops_all_free_text_and_replaces_identifiers(self):
+        from dataguard.agent_provider import external_selection
+        private = "Иванов Пётр Тестович mail+tag@example.org +7 (901) 123-45-67 №40817812345678901234 新名字 SECRET_xyz"
+        facts = [{"id": private, "kind": "sheet", "text": "Бюджет " + private, "project": private},
+                 {"id": "1", "kind": private, "text": private}]
+        with patch.dict(os.environ, DATAGUARD_AGENT_API_URL="https://provider.invalid/chat",
+                        DATAGUARD_AGENT_API_MODEL="test", DATAGUARD_AGENT_API_KEY="synthetic"), \
+                patch("dataguard.agent_provider.httpx.stream") as remote:
+            external_selection("Где бюджет " + private, facts)
+            remote.assert_called_once()
+            options = remote.call_args.kwargs
+            wire = json.dumps(options["json"], ensure_ascii=False)
+            for value in private.split():
+                self.assertNotIn(value, wire)
+            body = json.loads(options["json"]["messages"][1]["content"])
+            self.assertEqual(body["question"], ["бюджет"])
+            self.assertEqual(body["facts"], [{"id":"0", "kind":"sheet", "topics":["бюджет"], "project":"Проект 1"},
+                                             {"id":"1", "kind":"other", "topics":[]}])
+            self.assertFalse(options["trust_env"])
+            remote.reset_mock()
+            external_selection(private, facts)
+            remote.assert_not_called()
+
     def test_server_controlled_chat_endpoint_rejects_redirects_invalid_json_and_duplicate_fields(self):
         from dataguard.agent_provider import external_selection
 
