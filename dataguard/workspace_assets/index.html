@@ -10,6 +10,15 @@
   <script type="module" src="/workspace.mjs"></script>
 </head>
 <body>
+  <dialog id="file-preview" aria-labelledby="preview-title">
+    <h2 id="preview-title">Что изменится в отчёте</h2>
+    <section></section>
+    <p class="hint">После замены предыдущий файл будет удалён. Активные проверки запустятся повторно.</p>
+    <form method="dialog" class="actions">
+      <button class="secondary" value="cancel" autofocus>Отмена</button>
+      <button class="primary" value="replace">Заменить файл</button>
+    </form>
+  </dialog>
   <div id="monitor-tip" role="tooltip" hidden></div>
   <div class="shell">
     <aside class="sidebar">
@@ -248,7 +257,7 @@
                 <p class="hint">Сохрани формат, названия листов и порядок колонок. Активные проверки запустятся снова. После обновления останется только новый файл.</p>
                 <form id="replace-file" class="workspace-form">
                   <label>Исправленный файл<input type="file" name="replacement" required></label>
-                  <button type="submit" class="secondary">Загрузить новую версию</button>
+                  <button type="submit" class="secondary">Сравнить версии</button>
                 </form>
                 <ol id="version-history" class="hint"></ol>
               </details>

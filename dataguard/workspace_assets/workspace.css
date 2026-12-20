@@ -416,3 +416,13 @@ body:has(#signed-in:not([hidden])) .workspace { max-width: 1800px; padding: 26px
   .sales-row { grid-template-columns: 65px 1fr; gap: 6px; }
   .sales-row strong { grid-row: span 2; }
 }
+
+#file-preview {
+  width: min(660px, 94vw); max-height: 88vh; border: 0; border-radius: 20px;
+  padding: clamp(16px, 4vw, 28px); color: var(--text); overflow-wrap: anywhere;
+}
+#file-preview::backdrop { background: rgb(12 40 33 / 42%); }
+#file-preview section { max-height: 51vh; overflow-y: auto; margin: 14px 0; }
+#file-preview h3 { background: #e7f3eb; padding: 12px; border-radius: 10px; font-size: 16px; }
+#file-preview p { margin: 10px 0; white-space: pre-line; font: 14px/1.5 system-ui; font-variant-numeric: tabular-nums; }
+#file-preview .actions { justify-content: flex-end; }

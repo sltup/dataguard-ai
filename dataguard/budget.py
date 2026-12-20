@@ -49,7 +49,7 @@ def budget_fields(columns, accounting_role):
     return bindings if "date" in bindings else None
 
 
-def analyze_budget(data, names, complete, check):
+def analyze_budget(data, names, complete, check, *, limit=120):
     from .accounting import identifier, money, money_string
 
     headers = {ccy for key in ("plan", "actual") if (ccy := name_parts(names[key])[1])}
@@ -116,7 +116,7 @@ def analyze_budget(data, names, complete, check):
     check("budget_variance", "Перерасход или недобор доходов сверх допуска",
           ("plan", "actual", "direction", "tolerance"), len(coverage), failures)
     items.sort(key=lambda i: (i["status"] == "breach", i["month"], abs(Decimal(i["variance"]))), reverse=True)
-    return {"budget": {"items": items[:120], "totals": periods[:120], "results": results[:120], "total_groups": len(periods),
+    return {"budget": {"items": items[:limit], "totals": periods[:120], "results": results[:120], "total_groups": len(periods),
                        "included": len(items), "excluded": len(data)-len(items),
                        "unclassified": len(items)-len(coverage), "breaches": failures},
             "_budget_coverage": coverage}

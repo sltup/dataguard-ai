@@ -120,6 +120,66 @@ class AgentRagTest(unittest.TestCase):
         self.assertEqual(result["versions"][-1]["filename"], "new.csv")
         self.assertEqual(len(self.server.state.connections(1)), 1)
 
+    def test_preview_budget_does_not_close_incident_until_confirmed(self):
+        csv = ("Месяц;ЦФО;Статья бюджета;Вид статьи;План;Факт;Допуск\n"
+               "2026-11;Платёжные сервисы;Комиссии;Доход;800000;760000;\n"
+               "2026-11;ИТ;Поддержка;Расход;300000;315000;5\n").encode()
+        headers = {"Content-Type": "text/csv", "X-DataGuard-Filename": "budget.csv"}
+        source = self.client.post("/api/excel", headers=headers, content=csv).json()
+        watch = dict(id=source["id"], table="budget", monitor=True, interval_seconds=600)
+        self.assertEqual(self.client.post("/api/profile", json=watch).status_code, 200)
+        headers["X-DataGuard-Replace"] = f"{source['id']}:{source['revision']}"
+        fixed = csv.replace(b"760000", b"800000")
+        preview = self.client.post("/api/excel/preview", headers=headers, content=fixed)
+        diff = preview.json()["sheets"][0]["budget"]
+        self.assertEqual((diff["cleared"], diff["groups"][0]["actual_delta"]), (1, "40000"))
+        self.assertEqual([e["status"] for e in self.client.get("/api/monitor/incidents").json()], ["opened"])
+        self.assertEqual(self.client.post("/api/excel", headers=headers, content=fixed).status_code, 201)
+        for _ in range(50):
+            events = self.client.get("/api/monitor/incidents").json()
+            if len(events) == 2:
+                break
+            time.sleep(.1)
+        self.assertEqual([e["status"] for e in events], ["opened", "resolved"])
+        self.assertEqual(events[0]["id"], events[1]["incident_id"])
+
+    def test_preview_budget_matches_all_lines_and_leaves_connection_unchanged(self):
+        headers = {"Content-Type": "text/csv", "X-DataGuard-Filename": "budget.csv"}
+        base = "month;department;budget_item;item_type;plan;actual;currency\n"
+        base += "".join(f"2026-11;IT;Item{i};expense;10;20;RUB\n" for i in range(125))
+        old = base + "2026-11;IT;Rent;expense;10;10;USD\n2026-11;IT;Old;expense;12;12;RUB\n"
+        new = base + "2026-11;IT;Rent;expense;10;10.01;USD\n2026-11;IT;New;expense;12;12;RUB\n"
+        source = self.client.post("/api/excel", headers=headers, content=old.encode()).json()
+        headers.update({"X-DataGuard-Replace": f"{source['id']}:{source['revision']}"})
+        before = self.server.state.import_log(1)
+        def preview(content):
+            response = self.client.post("/api/excel/preview", headers=headers, content=content.encode())
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()["sheets"][0]["budget"]
+        diff = preview(new)
+        self.assertEqual((diff["matched"], diff["added"], diff["removed"], diff["changed"]), (126, 1, 1, 1))
+        self.assertEqual(diff["new_breaches"], 1)
+        self.assertEqual(diff["groups"][0]["currency"], "USD")
+        self.assertEqual(diff["groups"][0]["actual_delta"], "0.01")
+        self.assertEqual({line["item"] for line in diff["examples"]}, {"New", "Old", "Rent"})
+        invalid = preview(new + "2026-11;IT;Rent;expense;10;10;USD\n")
+        self.assertEqual(invalid["excluded_after"], 2)
+        self.assertFalse(invalid.get("groups"))
+        self.assertEqual(self.server.state.connections(1), [source])
+        self.assertEqual(self.server.state.import_log(1), before)
+        self.assertEqual(len(list(self.server.state.path.parent.rglob("*.duckdb"))), 1)
+
+    def test_preview_workbook_needs_owned_target_and_does_not_expose_cells(self):
+        source = self.upload(workbook([["code"], ["private"]]))
+        headers = {"Content-Type": EXCEL_MIME, "X-DataGuard-Filename": "fixed.xlsx"}
+        data = workbook([["code"], ["private"], ["secret"]])
+        self.assertEqual(self.client.post("/api/excel/preview", headers=headers, content=data).status_code, 400)
+        headers["X-DataGuard-Replace"] = f"{source['id']}:{source['revision']}"
+        self.assertEqual(self.account("other").post("/api/excel/preview", headers=headers, content=data).status_code, 404)
+        response = self.client.post("/api/excel/preview", headers=headers, content=data)
+        self.assertEqual(response.json()["sheets"], [{"table": "Платежи", "before": 1, "after": 2}])
+        self.assertEqual(self.server.state.connections(1), [source])
+
     def ask(self, **body):
         response = self.client.post("/api/agent/search", json=body)
         self.assertEqual(response.status_code, 200, response.text)

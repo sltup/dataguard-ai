@@ -668,7 +668,9 @@ class State:
             return {**profile, "_sandbox_path": str(self.sandbox_file(owner, profile["_sandbox_key"]))}
         return profile
 
-    def import_excel(self, owner, filename, content, *, demo_scenario=None, project="Личное", replace=None):
+    def import_excel(self, owner, filename, content, *, demo_scenario=None, project="Личное", replace=None, preview=False):
+        if preview and replace is None:
+            raise ValueError("Выбери исходное подключение.")
         key = uuid4().hex
         path = self.sandbox_file(owner, key)
         kind = "csv" if filename.casefold().endswith(".csv") else "xlsx"
@@ -700,6 +702,12 @@ class State:
                     return {item["table"]: item.get("headers") for item in items}
                 if layout(previous["sheets"]) != layout(sheets):
                     raise RequestError(409, "Сохрани названия листов, заголовки и порядок столбцов.")
+                if preview:
+                    from .file_preview import compare_files
+                    try:
+                        return compare_files(previous, path, sheets)
+                    finally:
+                        path.unlink(missing_ok=True)
                 for field in ("project", "label", "database"):
                     profile[field] = previous.get(field, profile[field])
                 history = previous.get("versions") or [file_version(previous["label"], previous["sheets"], 1, None)]
@@ -768,6 +776,7 @@ class State:
 
 FILES = {
     "/": (STATIC / "index.html", "text/html; charset=utf-8"),
+    "/file_preview.mjs": (STATIC / "file_preview.mjs", "text/javascript; charset=utf-8"),
     "/workspace.mjs": (STATIC / "workspace.mjs", "text/javascript; charset=utf-8"),
     "/one_c_files.mjs": (STATIC / "one_c_files.mjs", "text/javascript; charset=utf-8"),
     "/one_c_demo.mjs": (STATIC / "one_c_demo.mjs", "text/javascript; charset=utf-8"),
@@ -811,8 +820,8 @@ class WorkspaceRequest:
         path = self.request.url.path
         if path == "/api/v1/lineage":
             return self.accept_lineage()
-        if path == "/api/excel":
-            return self.excel_upload()
+        if path in ("/api/excel", "/api/excel/preview"):
+            return self.excel_upload(preview=path.endswith("/preview"))
         if path == "/api/dbt/import":
             return self.dbt_upload()
         if path == "/api/investigations/events" and not self.server.state.user(self.token()):
@@ -962,7 +971,7 @@ class WorkspaceRequest:
             "invocation_id": snapshot["invocation_id"], "generated_at": snapshot["generated_at"],
         })
 
-    def excel_upload(self):
+    def excel_upload(self, *, preview):
         state = self.server.state
         user = state.user(self.token())
         if not user:
@@ -979,8 +988,9 @@ class WorkspaceRequest:
         project = unquote(self.headers.get("X-DataGuard-Project", ""), errors="strict").strip() or "Личное"
         if len(project) > 128 or any(ord(char) < 32 for char in project):
             raise ValueError("Укажи название проекта длиной до 128 символов.")
-        return self.json(201, state.import_excel(user[0], filename, content, project=project,
-                                                 replace=self.headers.get("X-DataGuard-Replace")))
+        result = state.import_excel(user[0], filename, content, project=project, preview=preview,
+                                    replace=self.headers.get("X-DataGuard-Replace"))
+        return self.json(200 if preview else 201, result)
 
     def download_parquet(self, owner, job_id):
         job = self.server.jobs.get(owner, job_id)

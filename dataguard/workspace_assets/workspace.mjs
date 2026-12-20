@@ -1,3 +1,4 @@
+import { showPreview } from "./file_preview.mjs";
 import { setupOneCFiles } from "./one_c_files.mjs";
 import { setupOneC } from "./one_c_demo.mjs";
 import { openSchema, setupRules } from "./custom_rules.mjs";
@@ -1492,11 +1493,17 @@ el("replace-file").addEventListener("submit", (event) => {
     message("Выбери файл " + input.accept + " размером до 8 МБ.", true);
     return;
   }
-  if (!confirm("Заменить данные «" + profile.label + "» в проекте «" + profile.project +
-    "» файлом «" + file.name + "»? Предыдущий файл будет удалён.")) return;
   perform(async () => {
+    const target = profile.id + ":" + profile.revision;
+    const candidate = new File([await file.arrayBuffer()], file.name);
+    const preview = await api("excel/preview", candidate, undefined, target);
+    if (!await showPreview(profile, candidate, preview)) {
+      message("Замена отменена. Данные не изменились.");
+      return;
+    }
+    message("Обновляю файл…");
     try {
-      const updated = await api("excel", file, undefined, profile.id + ":" + profile.revision);
+      const updated = await api("excel", candidate, undefined, target);
       await refreshConnections(updated.id);
       message("Загружена версия " + updated.versions.at(-1).number + ". Активные проверки поставлены в очередь.");
     } finally {
