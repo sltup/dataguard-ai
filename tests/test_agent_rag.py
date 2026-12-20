@@ -137,6 +137,74 @@ class AgentRagTest(unittest.TestCase):
         self.assertEqual(result["sheets"][0]["journal"]["conflicts"][0]["missing_lines"], ["02"])
         self.assertEqual(self.server.state.connections(1), [source])
 
+    def test_currency_repair_explicit_usd_is_confirmed_and_verified_by_monitor(self):
+        headers = {"Content-Type": "text/csv", "X-DataGuard-Filename": "flow.csv"}
+        data = (b"date;inflow_usd;outflow_usd;currency;note\n"
+                b"2026-11-29;50;5;USD;private\n2026-11-30;120.01;10;USD;invoice\n")
+        source = self.client.post("/api/excel", headers=headers, content=data).json()
+        watch = dict(id=source["id"], table="flow", monitor=True, interval_seconds=600)
+        self.assertEqual(self.client.post("/api/profile", json=watch).status_code, 200)
+        headers["X-DataGuard-Replace"] = f"{source['id']}:{source['revision']}"
+        candidate = data.replace(b"USD;invoice", b";invoice")
+        preview = self.client.post("/api/excel/preview", headers=headers, content=candidate).json()
+        fix = preview["repair"]
+        self.assertEqual((fix["strategy"], fix["currency"], fix["basis"], fix["filled"]),
+                         ("cashflow_currency", "USD", "headers", 1))
+        self.assertEqual(fix["result"]["sheets"][0]["cashflow"]["total_groups"], 0)
+        self.assertNotIn("invoice", json.dumps(fix))
+        self.assertEqual(self.server.state.connections(1), [source])
+        headers["X-DataGuard-Repair"] = fix["token"]
+        altered = candidate.replace(b"120.01", b"120.02")
+        self.assertEqual(self.client.post("/api/excel/repair", headers=headers, content=altered).status_code, 409)
+        other = self.account("another")
+        self.assertEqual(other.post("/api/excel/repair", headers=headers, content=candidate).status_code, 404)
+        saved = self.client.post("/api/excel/repair", headers=headers, content=candidate)
+        self.assertEqual(saved.status_code, 201, saved.text)
+        self.assertEqual(saved.json()["versions"][-1]["currencies_filled"], 1)
+        self.assertEqual(self.client.post("/api/excel/repair", headers=headers, content=candidate).status_code, 409)
+        for _ in range(50):
+            version = self.server.state.connections(1)[0]["versions"][-1]
+            if version["first_check"] != "pending":
+                break
+            time.sleep(.1)
+        self.assertEqual(version["first_check"], "passed")
+        with self.server.state.transaction() as db:
+            self.assertEqual(db.execute("SELECT strategy,removed,observed_loss,filled,currency,currency_basis FROM repair_history").fetchone(),
+                             ("cashflow_currency", 0, 0, 1, "USD", "headers"))
+
+    def test_currency_repair_rub_default_is_explicit_and_never_used_for_partial_headers_or_foreign_rows(self):
+        for incoming, outgoing, existing, offered in [
+            ("Поступления", "Выплаты", "RUB", True), ("Поступления", "Выплаты", None, True),
+            ("Поступления", "Выплаты", "USD", False), ("Поступления EUR", "Выплаты", "EUR", False),
+            ("Поступления EUR", "Выплаты USD", None, False),
+        ]:
+            columns = ["Дата", incoming, outgoing, "Валюта"]
+            row = ["2026-11-30", 120, 10, existing]
+            source = self.upload(workbook([columns, row]))
+            h = {"Content-Type": EXCEL_MIME, "X-DataGuard-Filename": "flow.xlsx",
+                 "X-DataGuard-Replace": f"{source['id']}:{source['revision']}"}
+            data = workbook([columns, row, ["2026-12-01", 40, 0, " "]])
+            result = self.client.post("/api/excel/preview", headers=h, content=data)
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual("repair" in result.json(), offered)
+            if offered:
+                fix = result.json()["repair"]
+                self.assertEqual((fix["currency"], fix["basis"]), ("RUB", "default"))
+                self.assertEqual(fix["filled"], 1 if existing else 2)
+
+    def test_currency_repair_never_rewrites_conflicting_or_malformed_values(self):
+        columns = ["Дата", "Поступления USD", "Выплаты USD", "Валюта", "Входящий остаток", "Исходящий остаток"]
+        row = ["2026-11-30", 120, 10, "USD", 100, 210]
+        source = self.upload(workbook([columns, row]))
+        h = {"Content-Type": EXCEL_MIME, "X-DataGuard-Filename": "flow.xlsx",
+             "X-DataGuard-Replace": f"{source['id']}:{source['revision']}"}
+        for code, closing in [("EUR", 210), ("?", 210), ("USD", 211)]:
+            data = workbook([columns, [*row[:3], code, 100, closing], ["2026-12-01", 40, 0, None, 210, 250]])
+            result = self.client.post("/api/excel/preview", headers=h, content=data)
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertNotIn("repair", result.json())
+        self.assertEqual(self.server.state.connections(1), [source])
+
     def test_confirm_duplicate_repair_rechecks_owned_snapshot_and_rejects_replay(self):
         headers = {"Content-Type": "text/csv", "X-DataGuard-Filename": "book.csv"}
         base = b"date;journal_id;line_id;debit_account;credit_account;amount;note\n"

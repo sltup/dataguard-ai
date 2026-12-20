@@ -132,3 +132,17 @@ test("conflicting posting numbers show evidence for manual review without renumb
   assert.match(text, /вручную/i);
   assert.match(text, /02/);
 });
+
+test("cashflow currency confirmation distinguishes default RUB from header evidence", async () => {
+  const {currencyOffer} = await import("../dataguard/workspace_assets/file_preview.mjs");
+  const repair = {currency:"RUB", basis:"default", filled:2};
+  const rub = currencyOffer(repair);
+  assert.match(rub.button, /RUB/);
+  assert.match(rub.explanation, /по умолчанию/);
+  assert.match(rub.explanation, /2/);
+  assert.match(rub.explanation, /без конвертации/i);
+  const usd = currencyOffer({...repair, currency:"USD", basis:"headers"});
+  assert.match(usd.button, /USD/);
+  assert.match(usd.explanation, /заголовк/i);
+  assert.doesNotMatch(usd.explanation, /по умолчанию/);
+});

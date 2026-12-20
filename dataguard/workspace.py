@@ -199,6 +199,9 @@ class State:
                     table_name TEXT NOT NULL,
                     strategy TEXT NOT NULL,
                     removed INTEGER NOT NULL,
+                    filled INTEGER NOT NULL DEFAULT 0,
+                    currency TEXT,
+                    currency_basis TEXT,
                     first_check TEXT NOT NULL DEFAULT 'pending',
                     checked_at INTEGER,
                     observed_loss REAL,
@@ -269,6 +272,11 @@ class State:
                 );
             """)
             migrate_incidents(db)
+            history_fields = {row[1] for row in db.execute("PRAGMA table_info(repair_history)")}
+            for name, definition in (("filled", "INTEGER NOT NULL DEFAULT 0"), ("currency", "TEXT"),
+                                     ("currency_basis", "TEXT")):
+                if name not in history_fields:
+                    db.execute(f"ALTER TABLE repair_history ADD COLUMN {name} {definition}")
             if "enabled" not in {row[1] for row in db.execute("PRAGMA table_info(mart_watch_settings)")}:
                 db.execute("ALTER TABLE mart_watch_settings ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
         self.investigations = InvestigationStore(self.transaction)
@@ -370,9 +378,8 @@ class State:
                 self.record_point(db, connection_id, table, observed, row_count, snapshot["active_issues"])
                 if scheduled_source is not None or source_key:
                     findings = snapshot.get("accounting_findings") or {}
-                    passed = ("journal_row_inputs" in findings and not any(findings.values())
-                              and not snapshot["active_issues"])
-                    record_first_check(db, connection_id, table, passed, sum(findings.values()))
+                    passed = not any(findings.values()) and not snapshot["active_issues"]
+                    record_first_check(db, connection_id, table, passed, findings)
                 db.execute("UPDATE mart_monitors SET snapshot = ? WHERE connection_id = ? AND table_name = ?",
                            (json.dumps(snapshot, ensure_ascii=False), connection_id, table))
             return {
@@ -737,7 +744,7 @@ class State:
                     raise RequestError(409, "Сохрани названия листов, заголовки и порядок столбцов.")
                 if preview or repair_token is not None:
                     from .file_preview import compare_files
-                    from .journal_repair import propose
+                    from .file_repair import propose
                     comparison = compare_files(previous, path, sheets)
                     repair = propose(previous, path, sheets, comparison, replace, profile["_excel_sha256"])
                     if preview:
@@ -747,13 +754,17 @@ class State:
                         return comparison
                     if not repair or not hmac.compare_digest(repair_token, repair["token"]):
                         raise RequestError(409, "Предложение изменилось. Повтори сравнение версий.")
-                    profile["_excel_import_version"] += ":journal-dedup-v1"
+                    profile["_excel_import_version"] += {"journal_dedup": ":journal-dedup-v1",
+                                                       "cashflow_currency": ":cashflow-currency-v1"}[repair["strategy"]]
                 for field in ("project", "label", "database"):
                     profile[field] = previous.get(field, profile[field])
                 history = previous.get("versions") or [file_version(previous["label"], previous["sheets"], 1, None)]
             number = history[-1]["number"] + 1 if history else 1
             version = file_version(filename, sheets, number, int(time.time()))
-            if repair:
+            if repair and repair["strategy"] == "cashflow_currency":
+                version.update(currencies_filled=repair["filled"], currency=repair["currency"],
+                               currency_basis=repair["basis"])
+            elif repair:
                 version["duplicates_removed"] = repair["removed"]
             profile["versions"] = history[-19:] + [version]
             with self.transaction() as db:
@@ -769,9 +780,11 @@ class State:
                     db.execute("""UPDATE repair_history SET first_check='superseded'
                                   WHERE connection_id=? AND first_check='pending'""", (connection_id,))
                     if repair:
-                        db.execute("""INSERT INTO repair_history(connection_id, version, table_name, strategy, removed)
-                                      VALUES (?,?,?,'journal_dedup',?)""",
-                                   (connection_id, number, repair["table"], repair["removed"]))
+                        db.execute("""INSERT INTO repair_history
+                                      (connection_id, version, table_name, strategy, removed, filled, currency, currency_basis)
+                                      VALUES (?,?,?,?,?,?,?,?)""",
+                                   (connection_id, number, repair["table"], repair["strategy"], repair.get("removed", 0),
+                                    repair.get("filled", 0), repair.get("currency"), repair.get("basis")))
                     for table in ("mart_watch_settings", "custom_rules"):
                         db.execute(f"UPDATE {table} SET next_at=? WHERE connection_id=? AND enabled=1",
                                    (time.time(), connection_id))

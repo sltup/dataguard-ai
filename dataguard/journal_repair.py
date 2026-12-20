@@ -51,5 +51,5 @@ def propose(previous, path, sheets, candidate, revision, digest):
     if result["sheets"][index]["journal"].get("errors_after"):
         return None
     token = sha256(f"journal-dedup-v1:{revision}:{digest}:{index}:{redundant}".encode()).hexdigest()
-    return dict(token=token, table=sheet["table"], removed=len(redundant), result=result,
+    return dict(strategy="journal_dedup", token=token, table=sheet["table"], removed=len(redundant), result=result,
                 examples=[dict(document=doc, line=line, removed=n) for (doc, line), n in list(examples.items())[:5]])

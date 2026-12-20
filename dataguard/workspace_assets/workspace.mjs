@@ -580,9 +580,12 @@ function resetSelection() {
     const line = document.createElement("li");
     const date = entry.uploaded_at ? new Date(entry.uploaded_at * 1000).toLocaleString("ru") : "Дата неизвестна";
     line.textContent = "№" + entry.number + " · " + entry.filename + " · " + number.format(entry.rows) + " строк · " + date;
-    if (entry.duplicates_removed) {
+    if (entry.duplicates_removed || entry.currencies_filled) {
       const checks = {passed:"успешна", failed:"не пройдена", pending:"ожидается", superseded:"версия сменилась до проверки"};
-      line.textContent += " · удалено повторов " + entry.duplicates_removed + " · первая проверка " + (checks[entry.first_check] ?? "ожидается");
+      const edit = entry.currencies_filled
+        ? `заполнено ${entry.currency} · ${entry.currencies_filled} (${entry.currency_basis === "default" ? "по умолчанию" : "по заголовкам"})`
+        : "удалено повторов " + entry.duplicates_removed;
+      line.textContent += " · " + edit + " · первая проверка " + (checks[entry.first_check] ?? "ожидается");
     }
     return line;
   }));

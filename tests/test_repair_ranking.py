@@ -29,3 +29,26 @@ class RepairRankingTest(unittest.TestCase):
         self.assertEqual(rank(history, ["a", "b"], 1), ["a", "b"])
         self.assertEqual(rank(history, ["a", "b"], 50), ["b", "a"])
         self.assertIsNone(rank(history, ["a", "b"], 50000))
+
+
+class RepairHistoryTest(unittest.TestCase):
+    def test_existing_journal_history_survives_startup_and_has_no_invented_currency(self):
+        import sqlite3
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from dataguard.workspace import State
+
+        with TemporaryDirectory() as root:
+            path = Path(root) / "old.sqlite3"
+            db = sqlite3.connect(path)
+            db.executescript("""
+                CREATE TABLE repair_history (
+                    connection_id INTEGER, version INTEGER, table_name TEXT, strategy TEXT, removed INTEGER,
+                    first_check TEXT, checked_at INTEGER, observed_loss REAL, PRIMARY KEY(connection_id, version));
+                INSERT INTO repair_history VALUES (1, 2, 'book', 'journal_dedup', 3, 'passed', 100, 0);
+            """)
+            db.close()
+            State(path)
+            with State(path).transaction() as db:
+                row = db.execute("SELECT removed,filled,currency,currency_basis,first_check FROM repair_history").fetchone()
+            self.assertEqual(row, (3, 0, None, None, "passed"))

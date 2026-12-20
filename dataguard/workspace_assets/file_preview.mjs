@@ -43,6 +43,16 @@ export function confirmPreview(dialog, canRepair = false) {
   });
 }
 
+export function currencyOffer(repair) {
+  const basis = repair.basis === "default"
+    ? "В денежных заголовках нет валюты. Предлагается RUB по умолчанию. Сверь валюту с выпиской."
+    : "Валюта определена по заголовкам денежных колонок.";
+  return {
+    button: `Заполнить ${repair.currency} и заменить`,
+    explanation: `${basis} Пустых ячеек в колонке валюты · ${repair.filled}. Будет указан код ${repair.currency} без конвертации сумм. Заполненные значения сохранятся.`,
+  };
+}
+
 export async function showPreview(profile, file, preview) {
   const dialog = document.getElementById("file-preview");
   const content = dialog.querySelector("section");
@@ -75,11 +85,19 @@ export async function showPreview(profile, file, preview) {
   const repair = preview.repair;
   if (repair) {
     add("h3", "Предлагаемое исправление · " + repair.table);
-    add("p", `Удалить повторные строки · ${repair.removed}. Совпадают все импортированные поля. Останется по одной копии. Исходный файл на компьютере сохранится.`);
-    for (const e of repair.examples) add("p", `Документ ${e.document} · строка ${e.line} · убрать ${e.removed}`);
     const fixed = repair.result.sheets.find(s => s.table === repair.table);
+    if (repair.strategy === "cashflow_currency") {
+      const offer = currencyOffer(repair);
+      button.textContent = offer.button;
+      add("p", offer.explanation);
+    } else {
+      button.textContent = "Убрать повторы и заменить";
+      add("p", `Удалить повторные строки · ${repair.removed}. Совпадают все импортированные поля. Останется по одной копии. Исходный файл на компьютере сохранится.`);
+      for (const e of repair.examples) add("p", `Документ ${e.document} · строка ${e.line} · убрать ${e.removed}`);
+    }
     add("strong", "После исправления · строк " + fixed.after);
-    for (const line of journalLines(fixed.journal)) add("p", line);
+    const details = fixed.cashflow ? cashflowLines(fixed.cashflow) : journalLines(fixed.journal);
+    for (const line of details) add("p", line);
   }
   button.hidden = !repair;
   replace.textContent = repair ? "Заменить без исправления" : "Заменить файл";
@@ -139,7 +157,7 @@ export function debtLines(d) {
 export function cashflowLines(d) {
   if (d.errors_before || d.errors_after) {
     const labels = {balance:"Расхождение остатков", incomplete:"Неполные остатки",
-      inputs:"Некорректная дата или сумма", currency:"Неверная или противоречивая валюта",
+      inputs:"Некорректная дата или сумма", currency:"Валюта не заполнена или противоречит данным",
       overlap:"Дневные строки и итог за тот же месяц"};
     const lines = [`Нарушения в ДДС · ${d.errors_before} → ${d.errors_after}. Сравнение сумм недоступно.`];
     for (const [code, title] of Object.entries(labels)) {
