@@ -3,7 +3,7 @@ import { setupOneCFiles } from "./one_c_files.mjs";
 import { setupOneC } from "./one_c_demo.mjs";
 import { openSchema, setupRules } from "./custom_rules.mjs";
 import { setupInvestigations } from "./investigations.mjs";
-import { condition, historyStrip, renderBudget, renderDebt, renderSales, renderOverview, tip } from "./monitor_dashboard.mjs";
+import { attemptLabel, condition, historyStrip, renderBudget, renderDebt, renderSales, renderOverview, tip } from "./monitor_dashboard.mjs";
 import { setupAgentPanel } from "./agent_panel.mjs";
 
 const el = (id) => document.getElementById(id);
@@ -307,8 +307,14 @@ function renderMonitorList(items) {
     badge.className = "watch-state " + state;
     badge.textContent = { healthy: "Без сигналов", attention: "Есть сигналы", blocked: "Нужен доступ", paused: "На паузе" }[state];
     const detail = state === "blocked" ? item.credential_env : item.issues.join(", ");
-    row.insertCell().append(tip(badge, [monitorStatuses[item.status], detail,
-      "Последнее чтение · " + monitorTime(item.last_observed_at)].filter(Boolean).join("\n")));
+    const status = row.insertCell();
+    status.append(tip(badge, [monitorStatuses[item.status], detail, attemptLabel(item.last_attempt),
+      "Последнее успешное чтение · " + monitorTime(item.last_observed_at)].filter(Boolean).join("\n")));
+    if (item.last_attempt?.failures) {
+      const failures = document.createElement("small");
+      failures.textContent = "Сбоев подряд · " + item.last_attempt.failures;
+      status.append(failures);
+    }
     row.insertCell().append(historyStrip(item));
     const interval = document.createElement("button");
     interval.type = "button";

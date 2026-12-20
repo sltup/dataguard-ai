@@ -6,6 +6,12 @@ const local = (value) => new Date(value).toLocaleString("ru", { day: "numeric", 
   hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const hour = (value) => new Date(value).toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" });
 
+export function attemptLabel(attempt) {
+  if (!attempt) return "";
+  const time = `Проверка по расписанию · ${local(attempt.at)} · ${attempt.duration_ms} мс`;
+  return attempt.failures ? `${time}\nСбоев подряд · ${attempt.failures}\n${attempt.detail}` : time;
+}
+
 export function condition(item) {
   return item.status === "paused" ? "paused" : item.status === "needs_secret" ? "blocked"
     : item.issues.length ? "attention" : "healthy";

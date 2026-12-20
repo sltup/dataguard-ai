@@ -7,7 +7,7 @@ import sqlite3
 import time
 from threading import Thread
 
-from .table_source import profile_table
+from .table_source import READ_FAILURES, SourceError, profile_table
 
 
 MIN_INTERVAL = 5
@@ -101,7 +101,10 @@ def observation_evidence(code, detected, snapshot, before):
     if code.startswith(("rule_breach:", "rule_unavailable:")):
         return snapshot
     if code == "source_unavailable":
-        return {"source_readable": not detected}
+        evidence = {"source_readable": not detected}
+        if attempt := snapshot.get("last_attempt"):
+            evidence.update(cause=attempt["cause"], duration_ms=attempt["duration_ms"])
+        return evidence
     if code == "budget_variance":
         return {"budget": snapshot["budget_examples"] if detected else [],
                 "outstanding": len(snapshot["budget_open"])}
@@ -143,8 +146,9 @@ def describe_observation(evidence):
             for check in evidence["checks"]
         ]
     if "source_readable" in evidence:
-        return ["Источник снова отвечает на проверку." if evidence["source_readable"]
-                else "Чтение источника завершилось ошибкой."]
+        if evidence["source_readable"]:
+            return ["Источник снова отвечает на проверку."]
+        return [READ_FAILURES.get(evidence.get("cause"), "Чтение источника завершилось ошибкой.")]
     if "columns_matched" in evidence:
         if evidence["columns_matched"]:
             return ["Схема снова совпадает с исходной."]
@@ -253,6 +257,7 @@ class MonitorWorker:
             """, (connection_id, table, due_at, owner, stored_profile)).fetchone():
                 return False
         password = os.environ.get(credential_key(connection_id, owner, stored_profile), "")
+        started = time.monotonic()
         try:
             if requires_secret and not password:
                 return True
@@ -260,10 +265,13 @@ class MonitorWorker:
             if profile["engine"] == "sqlite":
                 profile["_owner"] = username
             report = profile_table(profile, password, table, limit)
+            duration_ms = round((time.monotonic() - started) * 1000)
             self.state.observe_mart(owner, connection_id, table, report, register=False,
-                                    scheduled_source=stored_profile, scheduled_at=due_at)
-        except Exception:
-            self.state.monitor_failed(owner, connection_id, table, stored_profile, due_at)
+                                    scheduled_source=stored_profile, scheduled_at=due_at, duration_ms=duration_ms)
+        except Exception as error:
+            cause = error.code if isinstance(error, SourceError) and error.code in READ_FAILURES else "unavailable"
+            self.state.monitor_failed(owner, connection_id, table, stored_profile, due_at,
+                                      cause=cause, duration_ms=round((time.monotonic() - started) * 1000))
         finally:
             with self.state.transaction() as db:
                 db.execute("""

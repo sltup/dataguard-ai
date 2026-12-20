@@ -34,6 +34,28 @@ class DistributedBudgetTest(unittest.TestCase):
         self.assertNotIn("sample-not-for-errors", str(failure.exception))
         upstream.close.assert_called_once()
 
+    def test_safe_failure_categories_for_distributed_monitors(self):
+        for engine, error, expected in [
+            ("impala", RuntimeError("SCAN_BYTES_LIMIT private"), "scan_limit"),
+            ("impala", TimeoutError("private"), "timeout"),
+            ("impala", RuntimeError("admission timed out private"), "admission"),
+            ("greenplum", TimeoutError("private"), "timeout"),
+            ("greenplum", RuntimeError("private"), "unavailable"),
+        ]:
+            with self.subTest(engine=engine, expected=expected), patch("dataguard.table_source.open_source", side_effect=error):
+                with self.assertRaises(SourceError) as failure:
+                    with source_cursor({**self.profile, "engine": engine}, ""):
+                        self.fail("connection should fail")
+                self.assertEqual(failure.exception.code, expected)
+                self.assertNotIn("private", str(failure.exception))
+        blocked = RuntimeError("private")
+        blocked.pgcode = "55P03"
+        with patch("dataguard.table_source.open_source", side_effect=blocked):
+            with self.assertRaises(SourceError) as failure:
+                with source_cursor({**self.profile, "engine": "greenplum"}, ""):
+                    self.fail("connection should fail")
+            self.assertEqual(failure.exception.code, "lock")
+
     def test_greenplum_sets_read_only_statement_and_lock_limits(self):
         profile = {**self.profile, "engine": "greenplum", "port": 5432, "auth": "PASSWORD"}
         with patch("dataguard.table_source.import_module") as driver:
@@ -99,6 +121,52 @@ class ClusterRuntimeTest(unittest.TestCase):
                                                   "port": port, "label": engine, "schema": "risk"})
             state.observe_mart(owner, source["id"], "large_mart", report, register=True, interval=600)
         return report
+
+    def test_distributed_failures_keep_interval_and_resolve_once_without_leaking_driver_text(self):
+        self.server.monitor_stop.set()
+        self.server.monitor_worker.join()
+        report = self.schedule_clusters()
+        state = self.server.state
+        failure = RuntimeError("private SELECT customer_name FROM bank")
+        failure.pgcode = "55P03"
+
+        def fail(profile, password, *_):
+            err = RuntimeError("SCAN_BYTES_LIMIT private") if profile["engine"] == "impala" else failure
+            with patch("dataguard.table_source.open_source", side_effect=err):
+                with source_cursor({**profile, "auth": "PASSWORD"}, password):
+                    self.fail("source must fail")
+
+        for step in (1, 2, 3):
+            with state.transaction() as db:
+                db.execute("UPDATE mart_watch_settings SET next_at=0")
+            started = time.time()
+            with patch("dataguard.monitoring.profile_table", side_effect=fail if step < 3 else None,
+                       return_value=report) as read:
+                self.server.monitor_worker.check_due()
+                self.server.monitor_worker.check_due()
+                self.server.monitor_worker.check_due()
+                self.assertEqual(read.call_count, 2)
+            finished = time.time()
+            with state.transaction() as db:
+                for interval, due in db.execute("SELECT interval_seconds,next_at FROM mart_watch_settings"):
+                    self.assertEqual(interval, 600)
+                    self.assertTrue(started + 600 <= due <= finished + 600)
+            for cookie, reason in [(self.first, "scan_limit"), (self.second, "lock")]:
+                item, = self.call("monitor/overview", cookie=cookie)[2]["monitors"]
+                attempt = item["last_attempt"]
+                self.assertEqual(attempt["failures"], step if step < 3 else 0)
+                self.assertEqual(attempt["cause"], reason if step < 3 else None)
+                self.assertGreaterEqual(attempt["duration_ms"], 0)
+                self.assertTrue(attempt["at"])
+                events = self.call("monitor/incidents", cookie=cookie)[2]
+                statuses = ["opened"] if step < 3 else ["opened", "resolved"]
+                self.assertEqual([e["status"] for e in events], statuses)
+                detail = self.call(f"monitor/incidents/{events[0]['id']}", cookie=cookie)[2]
+                self.assertEqual(detail["timeline"][0]["evidence"]["cause"], reason)
+                self.assertNotIn("private", json.dumps([item, detail]))
+                if step == 3:
+                    self.assertEqual(events[0]["id"], events[1]["incident_id"])
+                    self.assertTrue(detail["timeline"][-1]["evidence"]["source_readable"])
 
     def test_scheduled_slow_impala_does_not_block_independent_greenplum(self):
         report = self.schedule_clusters()

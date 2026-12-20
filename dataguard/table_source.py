@@ -120,8 +120,23 @@ def open_source(profile, password, *, query_seconds=INTERACTIVE_QUERY_SECONDS):
     )
 
 
+READ_FAILURES = {
+    "permission": "У учётной записи нет права SELECT на таблицу.",
+    "timeout": "Запрос превысил лимит времени. Сузь окно дат или проверь загрузку кластера.",
+    "lock": "Витрина занята блокировкой. Повтори проверку после завершения загрузки.",
+    "memory": "Хранилищу не хватило памяти для считывания. Сузь окно или выбери сегмент.",
+    "scan_limit": "Impala исчерпала лимит чтения. Сузь окно дат или выбери меньшую партицию.",
+    "admission": "Запрос Impala не дождался места в очереди кластера. Проверь загрузку пула.",
+    "unavailable": "Проверь доступ к кластеру, учётные данные, TLS и права чтения.",
+}
+
+
 class SourceError(RuntimeError):
     """Report a source failure without leaking driver diagnostics."""
+
+    def __init__(self, message, *, code="unavailable"):
+        super().__init__(message)
+        self.code = code
 
 
 @contextmanager
@@ -134,27 +149,21 @@ def source_cursor(profile, password, *, query_seconds=INTERACTIVE_QUERY_SECONDS)
     except (ImportError, SourceInputError):
         raise
     except Exception as error:
-        messages = {
-            "42501": "У учётной записи нет права SELECT на таблицу.",
-            "57014": "Запрос превысил лимит времени.",
-            "55P03": "Витрина занята блокировкой. Повтори проверку после завершения загрузки.",
-            "53200": "Хранилищу не хватило памяти для считывания. Сузь окно или выбери сегмент.",
-        }
-        message = messages.get(getattr(error, "pgcode", None))
-        if not message and profile["engine"] == "impala":
-            # Inspect the driver reason for classification. Its text can include sensitive SQL and values.
+        code = {"42501": "permission", "57014": "timeout", "55P03": "lock", "53200": "memory"}.get(
+            getattr(error, "pgcode", None))
+        if not code and profile["engine"] == "impala":
+            # Never include the raw driver message in a response or observation.
             reason = str(error).casefold()
             if "scan bytes limit" in reason or "scan_bytes_limit" in reason:
-                message = "Impala исчерпала лимит чтения. Сузь окно дат или выбери меньшую партицию."
+                code = "scan_limit"
             elif "admission" in reason and ("timed out" in reason or "timeout" in reason):
-                message = "Запрос Impala не дождался места в очереди кластера."
-            elif isinstance(error, TimeoutError) or "execution time limit" in reason or "exec_time_limit_s" in reason:
-                message = "Запрос Impala превысил лимит времени. Сузь окно дат или проверь загрузку кластера."
+                code = "admission"
+            elif "execution time limit" in reason or "exec_time_limit_s" in reason:
+                code = "timeout"
             elif "memory limit exceeded" in reason:
-                message = "Impala исчерпала память запроса. Сузь окно дат или выбери сегмент."
-        if message is None:
-            message = "Проверь доступ к кластеру, учётные данные, TLS и права чтения."
-        raise SourceError(message) from error
+                code = "memory"
+        code = code or ("timeout" if isinstance(error, TimeoutError) else "unavailable")
+        raise SourceError(READ_FAILURES[code], code=code) from error
 
 
 def identifier(value, engine):

@@ -45,3 +45,11 @@ test("sales changes distinguish a missed period and a fall in gross profit", () 
   assert.match(salesChange({revenue_delta:null,profit_delta:null}), /предыдущий месяц/);
   assert.match(salesChange({revenue_delta:"0",profit_delta:"0"}), /0/);
 });
+
+test("monitor attempt explains repeated failures and distinguishes successful recovery", async () => {
+  const {attemptLabel} = await import("../dataguard/workspace_assets/monitor_dashboard.mjs");
+  const attempt = {duration_ms:95, failures:2, cause:"lock", detail:"Блокировка чтения", at:"2026-12-01T10:00:00Z"};
+  assert.match(attemptLabel(attempt), /95 мс.*2.*Блокировка чтения/s);
+  assert.doesNotMatch(attemptLabel({...attempt, failures:0, cause:null, detail:null}), /сбо|Блокировк/i);
+  assert.equal(attemptLabel(null), "");
+});

@@ -39,6 +39,7 @@ from .repair_history import record_first_check
 from .relational import SourceInputError
 from .schema_assistant import ask_column_roles
 from .table_source import (
+    READ_FAILURES,
     SourceError,
     capture_portfolio,
     list_tables,
@@ -289,7 +290,7 @@ class State:
 
     def observe_mart(self, owner, connection_id, table, report, *, register,
                      interval=None, limit=300, requires_secret=False, scheduled_source=None, scheduled_at=None,
-                     source_key=None):
+                     source_key=None, duration_ms=None):
         budget_coverage = report.pop("_budget_coverage", {})
         with self.transaction() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -342,6 +343,8 @@ class State:
                         changes.append(key + "_changed")
             observations = 1 if previous is None else previous[0] + 1
             observed = datetime.now(timezone.utc).isoformat()
+            if duration_ms is not None:
+                snapshot["last_attempt"] = dict(at=observed, duration_ms=duration_ms, failures=0, cause=None)
             if changes:
                 last_change = {"at": observed, "codes": changes}
             snapshot["last_change"] = last_change
@@ -391,7 +394,7 @@ class State:
                 "credential_env": secret_key,
             }
 
-    def monitor_failed(self, owner, connection_id, table, stored_profile, due_at):
+    def monitor_failed(self, owner, connection_id, table, stored_profile, due_at, *, cause, duration_ms):
         with self.transaction() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("""
@@ -404,6 +407,8 @@ class State:
             if row is not None:
                 before = json.loads(row[0])
                 observed = datetime.now(timezone.utc).isoformat()
+                failures = before.get("last_attempt", {}).get("failures", 0) + 1
+                before["last_attempt"] = dict(at=observed, duration_ms=duration_ms, failures=failures, cause=cause)
                 before["active_issues"] = transition(db, owner, connection_id, table, observed, before,
                                                      {"source_unavailable": True}, before)
                 self.record_point(db, connection_id, table, observed, None, before["active_issues"])
@@ -495,7 +500,11 @@ class State:
         key = credential_key(row["connection_id"], owner, row["profile"]) if row["requires_secret"] else None
         status = schedule_status(row["enabled"], key)
         snapshot = json.loads(row["snapshot"])
+        attempt = snapshot.get("last_attempt")
+        if attempt:
+            attempt["detail"] = READ_FAILURES.get(attempt["cause"])
         return {
+            "last_attempt": attempt,
             "id": row["connection_id"], "table": row["table_name"], "label": json.loads(row["profile"])["label"],
             "status": status, "enabled": bool(row["enabled"]), "interval_seconds": row["interval_seconds"],
             "last_observed_at": row["observed_at"], "credential_env": key,
