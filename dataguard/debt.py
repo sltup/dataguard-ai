@@ -55,7 +55,7 @@ def age_bucket(days_late):
     return 4
 
 
-def analyze_debt(data, names, complete, check):
+def analyze_debt(data, names, complete, check, *, preview=False):
     from .accounting import identifier, money, money_string
 
     _, header_currency = name_parts(names["balance"])
@@ -80,6 +80,13 @@ def analyze_debt(data, names, complete, check):
           len(keys) if complete else 0, duplicates if complete else 0)
     output = {"groups": [], "excluded": excluded, "group_count": 0}
     if not complete or invalid or duplicates:
+        return {"debt": output}
+
+    if preview:
+        index = defaultdict(dict)
+        for key, due, balance in parsed:
+            index[key[:3]][key[3:]] = (due, balance)
+        output["groups"] = index
         return {"debt": output}
 
     groups = {}

@@ -54,7 +54,9 @@ export async function showPreview(profile, file, preview) {
   add("p", `${profile.project} · ${profile.label} → ${file.name}`);
   for (const sheet of preview.sheets) {
     add("h3", `${sheet.table} · строк ${sheet.before} → ${sheet.after}`);
-    if (sheet.budget || sheet.sales) {
+    if (sheet.debt) {
+      for (const line of debtLines(sheet.debt)) add("p", line);
+    } else if (sheet.budget || sheet.sales) {
       const lines = sheet.sales ? salesLines(sheet.sales) : previewLines(sheet.budget);
       for (const line of lines) add("p", line);
     } else {
@@ -83,6 +85,31 @@ export function salesLines(s) {
     if (g.drivers.length) lines.push("Вклад в изменение прибыли · " + g.drivers.map(d => d.name + " " + amount(d.change, true)).join(" · "));
     if (g.removed.length) lines.push("Пропали, например · " + g.removed.join(", "));
     if (g.added.length) lines.push("Добавились, например · " + g.added.join(", "));
+  }
+  return lines;
+}
+
+export function debtLines(d) {
+  if (d.excluded_before || d.excluded_after) {
+    return [`Ошибки или дубли в реестре. Исключено строк ${d.excluded_before} → ${d.excluded_after}. Сравнение сумм недоступно.`];
+  }
+  const lines = [];
+  for (const [label, dates] of [["Новые срезы", d.added_dates], ["Пропавшие срезы", d.removed_dates]]) {
+    if (dates.length) lines.push(`${label} · ${dates.length} · ${dates.slice(-6).reverse().join(", ")}${dates.length > 6 ? " …" : ""}`);
+  }
+  if (!d.shared_dates) return [...lines, "Нет общих дат. Остатки и просрочку сравнить нельзя."];
+  lines.push(`Общих дат ${d.shared_dates} · сопоставлено обязательств ${d.matched} · добавлено ${d.added} · пропало ${d.removed}`);
+  if (d.removed) lines.push("Отсутствие обязательства в выгрузке не подтверждает погашение.");
+  if (!d.total_groups) return [...lines, "На общих датах задолженность не изменилась."];
+  lines.push(`Изменения по сопоставленным обязательствам · показано групп ${d.groups.length} из ${d.total_groups}`);
+  for (const g of d.groups) {
+    const title = g.date + " · " + (g.kind === "receivable" ? "Дебиторская" : "Кредиторская") + " · " + g.currency;
+    lines.push(title + ` · добавлено ${g.added} · пропало ${g.removed}`);
+    lines.push(g.balance_delta == null ? "Нет общих обязательств" :
+      `Остаток ${amount(g.balance_delta, true)} · просрочка ${amount(g.overdue_delta, true)} · изменено сроков ${g.due_changes}`);
+    for (const row of g.examples) {
+      lines.push(`${row.counterparty} · ${row.obligation}\nСрок ${row.due_before} → ${row.due_after} · остаток ${amount(row.balance_before)} → ${amount(row.balance_after)}`);
+    }
   }
   return lines;
 }

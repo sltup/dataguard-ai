@@ -38,3 +38,20 @@ test("sales preview shows matched margins without assigning zero to absent month
   assert.match(text, /Service/);
   assert.match(text, /Нет общих групп/);
 });
+
+test("debt preview separates snapshot coverage from obligation changes", async () => {
+  const {debtLines} = await import("../dataguard/workspace_assets/file_preview.mjs");
+  const diff = {added_dates:["2026-12-31"], removed_dates:["2026-10-31"], shared_dates:1,
+    matched:1, added:0, removed:0, total_groups:1,
+    groups:[{date:"2026-11-30", kind:"receivable", currency:"RUB", balance_delta:"-40000.01",
+      overdue_delta:"-160000.01", due_changes:1, added:0, removed:0, examples:[
+        {counterparty:"А", obligation:"01", due_before:"2026-11-01", due_after:"2026-11-30",
+          balance_before:"160000.01", balance_after:"120000"}]}]};
+  const text = debtLines(diff).join(" ");
+  assert.match(text, /Новые срезы.*2026-12-31/);
+  assert.match(text, /Пропавшие срезы.*2026-10-31/);
+  assert.match(text, /2026-11-01 → 2026-11-30/);
+  assert.match(text, /-160 000,01/);
+  assert.match(debtLines({...diff, shared_dates:0, groups:[]}).join(" "), /Нет общих дат/);
+  assert.match(debtLines({excluded_before:0, excluded_after:2}).join(" "), /0 → 2/);
+});

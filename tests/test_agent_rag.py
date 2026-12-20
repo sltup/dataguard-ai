@@ -120,6 +120,21 @@ class AgentRagTest(unittest.TestCase):
         self.assertEqual(result["versions"][-1]["filename"], "new.csv")
         self.assertEqual(len(self.server.state.connections(1)), 1)
 
+    def test_preview_debt_xlsx_distinguishes_due_date_change_from_balance_change(self):
+        columns = ["Дата среза", "Контрагент", "Идентификатор обязательства", "Вид задолженности",
+                   "Дата оплаты по договору", "Остаток задолженности", "Валюта"]
+        original = ["2026-11-30", "Покупатель 1", "AR-001", "Дебиторская", "2026-11-12", 160000, "RUB"]
+        source = self.upload(workbook([columns, original]))
+        headers = {"Content-Type": EXCEL_MIME, "X-DataGuard-Filename": "debt.xlsx",
+                   "X-DataGuard-Replace": f"{source['id']}:{source['revision']}"}
+        edited = [*original[:4], "2026-11-30", 120000, "RUB"]
+        response = self.client.post("/api/excel/preview", headers=headers, content=workbook([columns, edited]))
+        self.assertEqual(response.status_code, 200, response.text)
+        group, = response.json()["sheets"][0]["debt"]["groups"]
+        self.assertEqual((group["balance_delta"], group["overdue_delta"], group["due_changes"]),
+                         ("-40000", "-160000", 1))
+        self.assertEqual(self.server.state.connections(1), [source])
+
     def test_preview_budget_does_not_close_incident_until_confirmed(self):
         csv = ("Месяц;ЦФО;Статья бюджета;Вид статьи;План;Факт;Допуск\n"
                "2026-11;Платёжные сервисы;Комиссии;Доход;800000;760000;\n"

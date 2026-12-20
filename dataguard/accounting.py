@@ -197,7 +197,7 @@ def summarize_cashflow(rows, layout, check):
             for (month, currency), (inflow, outflow) in sorted(by_period.items())]
 
 
-def analyze_sheet(layout, columns, rows, *, complete, budget_limit=120, sales_preview=False):
+def analyze_sheet(layout, columns, rows, *, complete, preview=False):
     names = {role: columns[index][0] for role, index in layout.fields.items()}
     checks = []
 
@@ -226,13 +226,13 @@ def analyze_sheet(layout, columns, rows, *, complete, budget_limit=120, sales_pr
     extra = {}
     if layout.mode == "budget":
         periods = []
-        extra = analyze_budget(data, names, complete, check, limit=budget_limit)
+        extra = analyze_budget(data, names, complete, check, limit=None if preview else 120)
     elif layout.mode == "sales":
         periods = []
-        extra = analyze_sales(data, names, complete, check, preview=sales_preview)
+        extra = analyze_sales(data, names, complete, check, preview=preview)
     elif layout.mode == "debt":
         periods = []
-        extra = analyze_debt(data, names, complete, check)
+        extra = analyze_debt(data, names, complete, check, preview=preview)
     elif layout.kind == "accounting_journal":
         periods = summarize_journal(data, layout, check, complete)
     else:

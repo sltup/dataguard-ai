@@ -10,7 +10,7 @@ from .excel_source import open_sandbox, quoted
 
 def budget_index(db, table, layout, columns):
     rows = db.execute("SELECT * FROM " + quoted(table)).fetchall()
-    report = analyze_sheet(layout, columns, rows, complete=True, budget_limit=None)["budget"]
+    report = analyze_sheet(layout, columns, rows, complete=True, preview=True)["budget"]
     lines = {(i["month"], i["currency"], i["kind"], i["department"], i["item"]):
              (i["plan"], i["actual"], i["tolerance_pct"], i["status"]) for i in report["items"]}
     return lines, report["excluded"]
@@ -62,13 +62,16 @@ def compare_files(previous, path, sheets):
             elif layout and layout.mode == "sales":
                 entry["sales"] = sales_diff(sales_index(old, table, layout, columns),
                                             sales_index(new, table, layout, columns))
+            elif layout and layout.mode == "debt":
+                entry["debt"] = debt_diff(debt_index(old, table, layout, columns),
+                                          debt_index(new, table, layout, columns))
             result.append(entry)
     return {"sheets": result}
 
 
 def sales_index(db, table, layout, columns):
     rows = db.execute("SELECT * FROM " + quoted(table)).fetchall()
-    report = analyze_sheet(layout, columns, rows, complete=True, sales_preview=True)
+    report = analyze_sheet(layout, columns, rows, complete=True, preview=True)
     return report["sales"], sum(check["violations"] for check in report["checks"])
 
 
@@ -112,3 +115,59 @@ def sales_diff(before, after):
                              drivers=[dict(name=k, change=money_string(changes[k])) for k in top])
             groups.append(group)
     return dict(matched=matched, added=added, removed=removed, total_groups=len(groups), groups=groups[:12])
+
+
+def debt_index(db, table, layout, columns):
+    rows = db.execute("SELECT * FROM " + quoted(table)).fetchall()
+    return analyze_sheet(layout, columns, rows, complete=True, preview=True)["debt"]
+
+
+def debt_diff(before, after):
+    if before["excluded"] or after["excluded"]:
+        return dict(excluded_before=before["excluded"], excluded_after=after["excluded"])
+    old, new = before["groups"], after["groups"]
+    dates_old = {key[0] for key in old}
+    dates_new = {key[0] for key in new}
+    shared = dates_old & dates_new
+    result = dict(added_dates=sorted(d.isoformat() for d in dates_new - dates_old),
+                  removed_dates=sorted(d.isoformat() for d in dates_old - dates_new),
+                  shared_dates=len(shared), matched=0, added=0, removed=0, total_groups=0, groups=[])
+    for key in sorted(old.keys() | new.keys(), reverse=True):
+        cutoff, currency, kind = key
+        if cutoff not in shared:
+            continue
+        a, b = old.get(key, {}), new.get(key, {})
+        common = a.keys() & b.keys()
+        added, removed = len(b) - len(common), len(a) - len(common)
+        result["matched"] += len(common)
+        result["added"] += added
+        result["removed"] += removed
+        if a == b:
+            continue
+        result["total_groups"] += 1
+        if len(result["groups"]) >= 12:
+            continue
+        group = dict(date=cutoff.isoformat(), currency=currency, kind=kind, added=added, removed=removed,
+                     balance_delta=None, overdue_delta=None, due_changes=0, examples=[])
+        if common:
+            group.update(debt_changes(cutoff, a, b, common))
+        result["groups"].append(group)
+    return result
+
+
+def debt_changes(cutoff, old, new, common):
+    def overdue(line):
+        due, balance = line
+        return balance if due < cutoff else Decimal(0)
+
+    changed = [key for key in common if old[key] != new[key]]
+    with localcontext() as ctx:
+        ctx.prec = 64
+        balance = sum((new[k][1] - old[k][1] for k in changed), Decimal(0))
+        late = {k: overdue(new[k]) - overdue(old[k]) for k in changed}
+        ranked = sorted(changed, key=lambda k: (-abs(late[k]), -abs(new[k][1] - old[k][1]), k))
+        examples = [dict(counterparty=k[0], obligation=k[1], due_before=old[k][0].isoformat(),
+                         due_after=new[k][0].isoformat(), balance_before=money_string(old[k][1]),
+                         balance_after=money_string(new[k][1])) for k in ranked[:3]]
+        return dict(balance_delta=money_string(balance), overdue_delta=money_string(sum(late.values())),
+                    due_changes=sum(old[k][0] != new[k][0] for k in changed), examples=examples)
