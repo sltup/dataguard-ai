@@ -1328,7 +1328,7 @@ class WorkspaceServer:
         self.socket.close()
         try:
             if self.monitor_worker is not None:
-                self.monitor_worker.thread.join()
+                self.monitor_worker.join()
                 self.monitor_worker = None
             if self.rule_worker is not None:
                 for thread in self.rule_worker.threads:

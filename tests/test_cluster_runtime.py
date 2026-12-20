@@ -87,6 +87,88 @@ class ClusterRuntimeTest(unittest.TestCase):
             "request_id": str(uuid4()), "history_days": 10, "password": "temporary",
         }, cookie)
 
+    def schedule_clusters(self):
+        state = self.server.state
+        with state.transaction() as db:
+            owners = dict(db.execute("SELECT username, id FROM users"))
+        report = {"sample": {"rows": 1, "limited": False}, "columns": [{"name": "a", "type": "int"}],
+                  "columns_limited": False}
+        for user, engine, port in [("analyst-a", "impala", 21050), ("analyst-b", "greenplum", 5432)]:
+            owner = owners[user]
+            source = state.add_connection(owner, {"engine": engine, "host": engine + ".example",
+                                                  "port": port, "label": engine, "schema": "risk"})
+            state.observe_mart(owner, source["id"], "large_mart", report, register=True, interval=600)
+        return report
+
+    def test_scheduled_slow_impala_does_not_block_independent_greenplum(self):
+        report = self.schedule_clusters()
+        started, second, release = threading.Event(), threading.Event(), threading.Event()
+        state = self.server.state
+
+        def read(profile, *args):
+            if profile["engine"] == "impala":
+                started.set()
+                release.wait(8)
+            else:
+                second.set()
+            return report
+
+        with patch("dataguard.monitoring.profile_table", side_effect=read) as mock:
+            try:
+                with state.transaction() as db:
+                    db.execute("UPDATE mart_watch_settings SET next_at=0 WHERE connection_id=1")
+                self.assertTrue(started.wait(3))
+                with state.transaction() as db:
+                    db.execute("UPDATE mart_watch_settings SET next_at=0 WHERE connection_id=2")
+                self.assertTrue(second.wait(2), "Greenplum is waiting behind slow Impala")
+                self.assertEqual(self.call("monitors", cookie=self.second)[0], 200)
+                self.assertEqual(mock.call_count, 2)
+            finally:
+                release.set()
+        for _ in range(60):
+            with state.transaction() as db:
+                counts = db.execute("SELECT observations FROM mart_monitors ORDER BY connection_id").fetchall()
+            if counts == [(2,), (2,)]:
+                break
+            time.sleep(.05)
+        self.assertEqual(counts, [(2,), (2,)])
+
+    def test_scheduled_reads_respect_account_and_coordinator_slots(self):
+        self.server.monitor_stop.set()
+        self.server.monitor_worker.join()
+        report = self.schedule_clusters()
+        with self.server.state.transaction() as db:
+            db.execute("UPDATE mart_watch_settings SET next_at=0")
+            owner, = db.execute("SELECT id FROM users WHERE username='analyst-a'").fetchone()
+        with patch("dataguard.monitoring.profile_table", return_value=report) as read:
+            busy = {"host": "GREENPLUM.example", "port": 5432}
+            with self.server.jobs.monitor_slot(owner, busy, 99) as held:
+                self.assertTrue(held)
+                self.server.monitor_worker.check_due()
+                read.assert_not_called()
+            self.server.monitor_worker.check_due()
+            self.server.monitor_worker.check_due()
+            self.assertEqual(read.call_count, 2)
+
+    def test_scheduled_stale_tasks_do_not_repeat_distributed_queries(self):
+        self.server.monitor_stop.set()
+        self.server.monitor_worker.join()
+        report = self.schedule_clusters()
+        state = self.server.state
+        with state.transaction() as db:
+            db.execute("UPDATE mart_watch_settings SET next_at=0")
+            tasks = db.execute("""
+                SELECT c.user_id, u.username, s.connection_id, s.table_name, s.sample_limit,
+                       s.requires_secret, c.profile, s.next_at
+                FROM mart_watch_settings s JOIN connections c ON c.id=s.connection_id
+                JOIN users u ON u.id=c.user_id
+            """).fetchall()
+        with patch("dataguard.monitoring.profile_table", return_value=report) as read:
+            for task in tasks:
+                self.server.monitor_worker.check(task)
+                self.server.monitor_worker.check(task)
+            self.assertEqual(read.call_count, 2)
+
     def test_workspace_keeps_sqlite_readable_during_a_write(self):
         state = self.server.state
         with state.transaction() as writer, state.transaction() as reader:

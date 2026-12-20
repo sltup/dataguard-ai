@@ -210,8 +210,13 @@ class MonitorWorker:
         self.jobs = jobs
         self.state = state
         self.stop = stop
-        self.thread = Thread(target=self.run, name="dataguard-monitor", daemon=True)
-        self.thread.start()
+        self.threads = [Thread(target=self.run, name=f"dataguard-monitor-{i}", daemon=True) for i in range(2)]
+        for thread in self.threads:
+            thread.start()
+
+    def join(self, timeout=None):
+        for thread in self.threads:
+            thread.join(timeout=timeout)
 
     def run(self):
         while not self.stop.wait(0.35):
@@ -233,15 +238,24 @@ class MonitorWorker:
         for task in tasks:
             with self.jobs.monitor_slot(task[0], json.loads(task[6]), task[2]) as acquired:
                 if acquired:
-                    self.check(task)
-                    return
+                    if self.check(task):
+                        return
 
     def check(self, task):
         owner, username, connection_id, table, limit, requires_secret, stored_profile, due_at = task
+        # A second worker may have finished this schedule between listing and slot acquisition.
+        # Release SQLite before connecting to the remote warehouse.
+        with self.state.transaction() as db:
+            if not db.execute("""
+                SELECT 1 FROM mart_watch_settings s JOIN connections c ON c.id=s.connection_id
+                WHERE s.connection_id=? AND s.table_name=? AND s.enabled=1 AND s.next_at=?
+                    AND c.user_id=? AND c.profile=?
+            """, (connection_id, table, due_at, owner, stored_profile)).fetchone():
+                return False
         password = os.environ.get(credential_key(connection_id, owner, stored_profile), "")
         try:
             if requires_secret and not password:
-                return
+                return True
             profile = self.state.source_profile(owner, json.loads(stored_profile))
             if profile["engine"] == "sqlite":
                 profile["_owner"] = username
@@ -257,3 +271,4 @@ class MonitorWorker:
                     WHERE connection_id = ? AND table_name = ? AND enabled = 1 AND next_at = ?
                       AND EXISTS (SELECT 1 FROM connections c WHERE c.id = ? AND c.user_id = ? AND c.profile = ?)
                 """, (time.time(), connection_id, table, due_at, connection_id, owner, stored_profile))
+        return True

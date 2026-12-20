@@ -331,7 +331,7 @@ class LiveMonitoringTest(unittest.TestCase):
         self.assertEqual(self.call("profile", {**watch, "monitor": True, "interval_seconds": 55}, self.owner)[0], 200)
         state = self.server.state
         self.server.monitor_stop.set()
-        self.server.monitor_worker.thread.join(timeout=3)
+        self.server.monitor_worker.join(timeout=3)
         with state.transaction() as db:
             db.execute("ALTER TABLE mart_watch_settings DROP COLUMN enabled")
         State(state.path)
@@ -345,7 +345,7 @@ class LiveMonitoringTest(unittest.TestCase):
         self.assertEqual(self.call("profile", {**watch, "monitor": True, "interval_seconds": 55}, self.owner)[0], 200)
         self.assertEqual(self.call("monitor-demo/stage", {"id": watch["id"], "stage": "fault"}, self.owner)[0], 200)
         self.server.monitor_stop.set()
-        self.server.monitor_worker.thread.join(timeout=3)
+        self.server.monitor_worker.join(timeout=3)
         for unavailable in (False, True):
             with self.subTest(unavailable=unavailable):
                 with self.server.state.transaction() as db:
