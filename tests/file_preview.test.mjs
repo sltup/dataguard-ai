@@ -74,3 +74,25 @@ test("cashflow errors explain exactly which checks failed", async () => {
   assert.match(text, /Расхождение остатков · 0 → 1/);
   assert.doesNotMatch(text, /пересечение/);
 });
+
+test("journal comparison warns about account aggregation and changed posting at constant total", async () => {
+  const {journalLines} = await import("../dataguard/workspace_assets/file_preview.mjs");
+  const base = {dated:true, matched:1, changed:0, added:0, removed:0, added_dates:[], removed_dates:[], groups:[]};
+  assert.match(journalLines({...base, basis:"accounts"}).join(" "), /Нет номера документа/);
+  const line = {line:"1", debit_account:"26", credit_account:"60", debit:"500", credit:"500"};
+  const group = {date:"2026-11-30", currency:"RUB", document:"001", action:"changed", delta:"0",
+    turnover_before:"500", turnover_after:"500", before:[line], after:[{...line, debit_account:"20"}]};
+  const text = journalLines({...base, basis:"documents", changed:1, groups:[group]}).join(" ");
+  assert.match(text, /001/);
+  assert.match(text, /Дт 26.*Кт 60/);
+  assert.match(text, /Дт 20.*Кт 60/);
+  assert.match(journalLines({basis:"unavailable"}).join(" "), /дат/);
+});
+
+test("journal preview explains unmatched dates and inconsistent currencies", async () => {
+  const {journalLines} = await import("../dataguard/workspace_assets/file_preview.mjs");
+  const diff = {basis:"accounts", dated:true, shared_dates:0, added_dates:["2026-12-01"],
+    removed_dates:["2026-11-30"], added_date_count:1, removed_date_count:20, groups:[]};
+  assert.match(journalLines(diff).join(" "), /Пропавшие даты · 20.*Нет общих дат/);
+  assert.match(journalLines({errors_before:{journal_currency:1}, errors_after:{}}).join(" "), /валют.*1 → 0/i);
+});

@@ -117,7 +117,8 @@ def money_string(value):
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
-def summarize_journal(rows, layout, check, complete):
+def summarize_journal(rows, layout, check, complete, *, preview=False):
+    postings = []
     invalid = duplicates = lines = 0
     seen = set()
     amounts = defaultdict(lambda: (ZERO, ZERO))
@@ -135,7 +136,8 @@ def summarize_journal(rows, layout, check, complete):
             credit = money(row["credit_amount"], blank_zero=True)
             valid = document and debit is not None and credit is not None and (debit == 0) != (credit == 0)
         else:
-            valid = identifier(row["debit_account"]) and identifier(row["credit_account"]) and money(row["amount"]) is not None
+            debit = credit = money(row["amount"])
+            valid = identifier(row["debit_account"]) and identifier(row["credit_account"]) and debit is not None
         if line and document and currency and ("date" not in layout.fields or day is not None):
             lines += 1
             duplicates += (key, line) in seen
@@ -146,6 +148,9 @@ def summarize_journal(rows, layout, check, complete):
             if document and (not currency or ("date" in layout.fields and day is None)):
                 uncertain_documents.add(document)
             continue
+        if preview:
+            postings.append((day.isoformat() if day else "", currency, document, line,
+                             identifier(row.get("debit_account")), identifier(row.get("credit_account")), debit, credit))
         if layout.mode == "split":
             prev_debit, prev_credit = amounts[key]
             amounts[key] = (prev_debit + debit, prev_credit + credit)
@@ -159,7 +164,7 @@ def summarize_journal(rows, layout, check, complete):
         check("journal_balance", "Дебет и кредит расходятся по документу, дате и валюте",
               ("document", "debit_amount", "credit_amount", "date", "currency"),
               len(valid_groups), sum(debit != credit for debit, credit in valid_groups))
-    return []
+    return postings
 
 
 def summarize_cashflow(rows, layout, check, *, preview=False, currencies=None):
@@ -251,7 +256,12 @@ def analyze_sheet(layout, columns, rows, *, complete, preview=False):
         periods = []
         extra = analyze_debt(data, names, complete, check, preview=preview)
     elif layout.kind == "accounting_journal":
-        periods = summarize_journal(data, layout, check, complete)
+        with localcontext() as ctx:
+            ctx.prec = 64
+            periods = summarize_journal(data, layout, check, complete, preview=preview)
+        if preview and headers:
+            check("journal_currency", "Валюта суммы не совпадает с заголовком", names, len(data),
+                  sum(headers != {row["currency"]} for row in data))
     else:
         with localcontext() as ctx:
             ctx.prec = 64

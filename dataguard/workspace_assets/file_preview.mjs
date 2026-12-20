@@ -54,7 +54,9 @@ export async function showPreview(profile, file, preview) {
   add("p", `${profile.project} · ${profile.label} → ${file.name}`);
   for (const sheet of preview.sheets) {
     add("h3", `${sheet.table} · строк ${sheet.before} → ${sheet.after}`);
-    if (sheet.cashflow) {
+    if (sheet.journal) {
+      for (const line of journalLines(sheet.journal)) add("p", line);
+    } else if (sheet.cashflow) {
       for (const line of cashflowLines(sheet.cashflow)) add("p", line);
     } else if (sheet.debt) {
       for (const line of debtLines(sheet.debt)) add("p", line);
@@ -141,5 +143,46 @@ export function cashflowLines(d) {
   if (d.currency_count > d.totals.length) lines.push(`Показано валют ${d.totals.length} из ${d.currency_count}`);
   lines.push(`Изменения по периодам · показано ${d.groups.length} из ${d.total_groups}`);
   for (const g of d.groups) lines.push(`${g.period} · ${movement(g)} · строк ${g.rows_before} → ${g.rows_after}`);
+  return lines;
+}
+
+export function journalLines(d) {
+  if (d.errors_before || d.errors_after) {
+    const labels = {journal_currency:"Валюта суммы не совпадает с заголовком", journal_row_inputs:"Ошибки в проводках", journal_duplicate_line:"Повтор номера строки",
+      journal_balance:"Дебет и кредит расходятся", missing_document:"Не заполнен номер документа"};
+    const lines = ["Сравнение оборотов недоступно. Проверь журнал."];
+    for (const [code, label] of Object.entries(labels)) {
+      const a = d.errors_before[code] ?? 0, b = d.errors_after[code] ?? 0;
+      if (a || b) lines.push(`${label} · ${a} → ${b}`);
+    }
+    return lines;
+  }
+  if (d.basis === "unavailable") return ["Нет номера документа и даты. Добавь дату проводки для сравнения по парам счетов."];
+  const documents = d.basis === "documents";
+  const lines = [];
+  if (!documents) lines.push("Нет номера документа. Сравниваются только обороты по парам счетов на общие даты.");
+  if (!d.dated) lines.push("Нет даты. Документы сопоставлены по номеру и валюте.");
+  for (const [label, dates, count] of [["Новые даты", d.added_dates, d.added_date_count],
+    ["Пропавшие даты", d.removed_dates, d.removed_date_count]]) {
+    if (dates.length) lines.push(`${label} · ${count} · ${dates.join(", ")}${count > dates.length ? " …" : ""}`);
+  }
+  if (d.dated && d.shared_dates === 0) return [...lines, "Нет общих дат. Обороты не сравнивались."];
+  lines.push(`${documents ? "Документы" : "Пары счетов"} · сопоставлено ${d.matched} · изменено ${d.changed} · добавлено ${d.added} · пропало ${d.removed}`);
+  if (d.groups.length) lines.push(`Показано изменений ${d.groups.length} из ${d.changed + d.added + d.removed}`);
+  for (const g of d.groups) {
+    const title = documents ? "Документ " + g.document : `Дт ${g.debit_account} / Кт ${g.credit_account}`;
+    const value = n => n == null ? "—" : amount(n);
+    const delta = g.delta == null ? (g.action === "added" ? "добавлено" : "пропало") : "изменение " + amount(g.delta, true);
+    lines.push([g.date, title, g.currency].filter(Boolean).join(" · ") +
+      `\nОборот ${value(g.turnover_before)} → ${value(g.turnover_after)} · ${delta}`);
+    if (!documents) continue;
+    for (const [label, entries] of [["Было", g.before], ["Стало", g.after]]) {
+      for (const e of entries) {
+        const line = e.line ? " · строка " + e.line : "";
+        const count = e.count > 1 ? " × " + e.count : "";
+        lines.push(`${label}${line} · Дт ${e.debit_account} (${amount(e.debit)}) · Кт ${e.credit_account} (${amount(e.credit)})${count}`);
+      }
+    }
+  }
   return lines;
 }

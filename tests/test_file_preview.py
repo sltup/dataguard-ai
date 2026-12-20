@@ -136,3 +136,73 @@ class CashflowPreviewTest(unittest.TestCase):
                             "2026-11-02;100;20;RUB\n", "2026-11-02;80;20;USD\n")
         self.assertEqual(diff["reasons_before"], {"currency": 1})
         self.assertFalse(diff.get("totals"))
+
+
+class JournalPreviewTest(unittest.TestCase):
+    paired = "posting_date;journal_id;line_id;debit_account;credit_account;amount;currency\n"
+    split = "journal_id;line_id;debit_amount;credit_amount\n"
+
+    def compare(self, header, before, after):
+        with TemporaryDirectory() as folder:
+            old, new = (Path(folder) / name for name in ("old.duckdb", "new.duckdb"))
+            previous = {"_sandbox_path": str(old), "sheets": import_csv((header + before).encode(), old, "book")}
+            sheets = import_csv((header + after).encode(), new, "book")
+            return compare_files(previous, new, sheets)["sheets"][0]["journal"]
+
+    def test_account_reassignment_even_if_total_is_constant(self):
+        old = "2026-11-30;001;1;26;60;40000;RUB\n2026-11-30;001;2;44;60;5000;RUB\n"
+        new = "".join(reversed(old.splitlines(True)))
+        self.assertEqual(self.compare(self.paired, old, new)["changed"], 0)
+        diff = self.compare(self.paired, old, new.replace(";26;", ";20;"))
+        item, = diff["groups"]
+        self.assertEqual((item["document"], item["delta"]), ("001", "0"))
+        self.assertEqual(item["before"][0]["debit_account"], "26")
+        self.assertEqual(item["after"][0]["debit_account"], "20")
+        self.assertEqual(len(item["before"]), 1)
+
+    def test_split_counts_turnover_once_and_rejects_bad_balances_or_duplicates(self):
+        old = "A;1;100;\nA;2;;100\n"
+        new = old.replace("100", "120.01")
+        result = self.compare(self.split, old, new)
+        self.assertFalse(result["dated"])
+        self.assertEqual(result["groups"][0]["delta"], "20.01")
+        for bad, code in [(new.replace(";2;", ";1;"), "journal_duplicate_line"),
+                          (new.replace("120.01", "99", 1), "journal_balance")]:
+            result = self.compare(self.split, old, bad)
+            self.assertEqual(result["errors_after"][code], 1)
+            self.assertFalse(result.get("groups"))
+
+    def test_fallback_groups_by_pair_only_on_common_dates_and_keeps_currencies_separate(self):
+        header = "date;debit_account;credit_account;amount;currency\n"
+        row = "2026-11-30;51;62;100;RUB\n"
+        old = row * 2 + row.replace("11-30", "10-31") + row.replace("RUB", "USD")
+        new = row.replace("100", "201") + row.replace("11-30", "12-01") + row.replace("62", "66")
+        result = self.compare(header, old, new)
+        self.assertEqual(result["basis"], "accounts")
+        self.assertEqual(result["removed_dates"], ["2026-10-31"])
+        self.assertEqual(result["added_dates"], ["2026-12-01"])
+        self.assertEqual((result["matched"], result["added"], result["removed"]), (1, 1, 1))
+        changed, = [g for g in result["groups"] if g["action"] == "changed"]
+        self.assertEqual((changed["debit_account"], changed["credit_account"], changed["delta"]), ("51", "62", "1"))
+
+    def test_no_invented_key_for_missing_dates_or_partial_document_numbers(self):
+        row = "51;62;100\n"
+        result = self.compare("debit_account;credit_account;amount\n", row, row)
+        self.assertEqual(result["basis"], "unavailable")
+        bad = "2026-11-30;;1;51;62;200;RUB\n"
+        result = self.compare(self.paired, bad.replace(";;", ";A;"), bad)
+        self.assertEqual(result["errors_after"]["missing_document"], 1)
+
+    def test_journal_header_currency_cannot_override_conflicting_row(self):
+        row = "2026-11-30;001;1;26;60;40000;RUB\n"
+        result = self.compare(self.paired.replace(";amount;", ";amount_usd;"), row, row.replace("RUB", "USD"))
+        self.assertEqual(result["errors_before"]["journal_currency"], 1)
+        self.assertFalse(result.get("groups"))
+
+    def test_missing_dates_are_bounded_and_do_not_create_removed_postings(self):
+        rows = "".join(f"2026-11-{n:02};001;1;26;60;10;RUB\n" for n in range(1, 21))
+        other = "2026-12-01;001;1;26;60;10;RUB\n"
+        result = self.compare(self.paired, rows, other)
+        self.assertEqual(result["removed_date_count"], 20)
+        self.assertEqual(len(result["removed_dates"]), 6)
+        self.assertEqual((result["removed"], result["added"], result["shared_dates"]), (0, 0, 0))

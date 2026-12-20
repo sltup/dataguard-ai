@@ -120,6 +120,20 @@ class AgentRagTest(unittest.TestCase):
         self.assertEqual(result["versions"][-1]["filename"], "new.csv")
         self.assertEqual(len(self.server.state.connections(1)), 1)
 
+    def test_preview_journal_xlsx_rejects_duplicate_and_preserves_owned_snapshot(self):
+        source = self.upload(demo_workbook("journal"))
+        headers = {"Content-Type": EXCEL_MIME, "X-DataGuard-Filename": "journal.xlsx",
+                   "X-DataGuard-Replace": f"{source['id']}:{source['revision']}"}
+        candidate = demo_workbook("journal", faulty=True)
+        other = self.account("another")
+        self.assertEqual(other.post("/api/excel/preview", headers=headers, content=candidate).status_code, 404)
+        response = self.client.post("/api/excel/preview", headers=headers, content=candidate)
+        self.assertEqual(response.status_code, 200, response.text)
+        diff = response.json()["sheets"][0]["journal"]
+        self.assertEqual(diff["errors_after"], {"journal_balance": 1, "journal_duplicate_line": 1})
+        self.assertFalse(diff.get("groups"))
+        self.assertEqual(self.server.state.connections(1), [source])
+
     def test_preview_cashflow_xlsx_identifies_missing_payment_before_replacement(self):
         source = self.upload(demo_workbook("cashflow"))
         headers = {"Content-Type": EXCEL_MIME, "X-DataGuard-Filename": "flow.xlsx",

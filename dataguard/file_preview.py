@@ -1,6 +1,6 @@
 """Read-only comparison of two bounded imports. No agent or remote calls."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import closing
 from decimal import Decimal, localcontext
 
@@ -68,6 +68,9 @@ def compare_files(previous, path, sheets):
             elif layout and layout.kind == "accounting_cashflow":
                 entry["cashflow"] = cashflow_diff(cashflow_index(old, table, layout, columns),
                                                   cashflow_index(new, table, layout, columns))
+            elif layout and layout.kind == "accounting_journal":
+                entry["journal"] = journal_diff(journal_index(old, table, layout, columns),
+                                                journal_index(new, table, layout, columns), layout)
             result.append(entry)
     return {"sheets": result}
 
@@ -218,3 +221,73 @@ def cashflow_diff(before, after):
     return dict(matched=len(common), added=labels(added), removed=labels(removed),
                 added_count=len(added), removed_count=len(removed), groups=groups, total_groups=changes,
                 totals=summary, currency_count=len(totals))
+
+
+def journal_index(db, table, layout, columns):
+    rows = db.execute("SELECT * FROM " + quoted(table)).fetchall()
+    report = analyze_sheet(layout, columns, rows, complete=True, preview=True)
+    errors = {c["id"]: c["violations"] for c in report["checks"] if c["violations"]}
+    return report["accounting"]["periods"], errors
+
+
+def journal_diff(before, after, layout):
+    old, errors_old = before
+    new, errors_new = after
+    dated = "date" in layout.fields
+    documents = layout.mode == "split" or any(row[2] for rows in (old, new) for row in rows)
+    if documents:
+        for rows, errors in (before, after):
+            missing = sum(not row[2] for row in rows)
+            if missing:
+                errors["missing_document"] = missing
+    if errors_old or errors_new:
+        return dict(errors_before=errors_old, errors_after=errors_new)
+    if not documents and not dated:
+        return {"basis": "unavailable"}
+
+    dates_a, dates_b = {row[0] for row in old}, {row[0] for row in new}
+    shared = dates_a & dates_b
+
+    def aggregate(rows):
+        totals = defaultdict(Decimal)
+        entries = defaultdict(Counter)
+        for day, currency, document, line, dt, kt, debit, credit in rows:
+            if day not in shared:
+                continue
+            key = (day, currency, document) if documents else (day, currency, dt, kt)
+            totals[key] += debit
+            if documents:
+                entries[key][line, dt, kt, debit, credit] += 1
+        return totals, entries
+
+    with localcontext() as ctx:
+        ctx.prec = 64
+        a, rows_a = aggregate(old)
+        b, rows_b = aggregate(new)
+        common = a.keys() & b.keys()
+        added, removed = b.keys() - a.keys(), a.keys() - b.keys()
+        changed = {k for k in common if a[k] != b[k] or documents and rows_a[k] != rows_b[k]}
+        groups = []
+        for key in sorted(changed | added | removed, reverse=True)[:12]:
+            action = "changed" if key in common else "added" if key in added else "removed"
+            group = dict(date=key[0], currency=key[1], action=action,
+                         turnover_before=money_string(a[key]) if key in a else None,
+                         turnover_after=money_string(b[key]) if key in b else None,
+                         delta=money_string(b[key] - a[key]) if key in common else None)
+            if documents:
+                group.update(document=key[2], before=posting_examples(rows_a[key] - rows_b[key]),
+                             after=posting_examples(rows_b[key] - rows_a[key]))
+            else:
+                group.update(debit_account=key[2], credit_account=key[3])
+            groups.append(group)
+    added_dates, removed_dates = dates_b - dates_a, dates_a - dates_b
+    return dict(basis="documents" if documents else "accounts", dated=dated, shared_dates=len(shared) if dated else None,
+                added_dates=sorted(added_dates, reverse=True)[:6], removed_dates=sorted(removed_dates, reverse=True)[:6],
+                added_date_count=len(added_dates), removed_date_count=len(removed_dates),
+                matched=len(common), added=len(added), removed=len(removed), changed=len(changed), groups=groups)
+
+
+def posting_examples(entries):
+    return [dict(line=line, debit_account=dt, credit_account=kt, debit=money_string(debit),
+                 credit=money_string(credit), count=count)
+            for (line, dt, kt, debit, credit), count in sorted(entries.items())[:3]]
