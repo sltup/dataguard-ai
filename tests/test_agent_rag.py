@@ -120,6 +120,23 @@ class AgentRagTest(unittest.TestCase):
         self.assertEqual(result["versions"][-1]["filename"], "new.csv")
         self.assertEqual(len(self.server.state.connections(1)), 1)
 
+    def test_journal_repair_does_not_remove_distinct_historical_lines_with_colliding_ids(self):
+        columns = ["Дата", "Номер операции", "Номер строки", "Счет Дт", "Счет Кт", "Сумма"]
+        first = ["2026-11-30", "A", "01", "26", "60", 500]
+        second = [*first[:2], "02", *first[3:]]
+        source = self.upload(workbook([columns, first, second]))
+        h = {"Content-Type": EXCEL_MIME, "X-DataGuard-Filename": "journal.xlsx",
+             "X-DataGuard-Replace": f"{source['id']}:{source['revision']}"}
+        preview = self.client.post("/api/excel/preview", headers=h, content=workbook([columns, first, first]))
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertNotIn("repair", preview.json())
+        extra = [*first[:2], "03", *first[3:]]
+        candidate = workbook([columns, first, first, extra])
+        result = self.client.post("/api/excel/preview", headers=h, content=candidate).json()
+        self.assertNotIn("repair", result)
+        self.assertEqual(result["sheets"][0]["journal"]["conflicts"][0]["missing_lines"], ["02"])
+        self.assertEqual(self.server.state.connections(1), [source])
+
     def test_confirm_duplicate_repair_rechecks_owned_snapshot_and_rejects_replay(self):
         headers = {"Content-Type": "text/csv", "X-DataGuard-Filename": "book.csv"}
         base = b"date;journal_id;line_id;debit_account;credit_account;amount;note\n"

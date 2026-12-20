@@ -164,6 +164,11 @@ export function cashflowLines(d) {
   return lines;
 }
 
+function postingText(e) {
+  const count = e.count > 1 ? " × " + e.count : "";
+  return `Дт ${e.debit_account} (${amount(e.debit)}) · Кт ${e.credit_account} (${amount(e.credit)})${count}`;
+}
+
 export function journalLines(d) {
   if (d.errors_before || d.errors_after) {
     const labels = {journal_currency:"Валюта суммы не совпадает с заголовком", journal_row_inputs:"Ошибки в проводках", journal_duplicate_line:"Повтор номера строки",
@@ -172,6 +177,22 @@ export function journalLines(d) {
     for (const [code, label] of Object.entries(labels)) {
       const a = d.errors_before[code] ?? 0, b = d.errors_after[code] ?? 0;
       if (a || b) lines.push(`${label} · ${a} → ${b}`);
+    }
+    if (d.conflict_count) {
+      const field = {debit_account:"счёт дебета", credit_account:"счёт кредита", debit:"сумма Дт", credit:"сумма Кт"};
+      lines.push(`Повторяющиеся номера · показано ${d.conflicts.length} из ${d.conflict_count}`);
+      if (d.manual_review) lines.push("Сверь номера вручную с первичным документом. Удаление строк недоступно.");
+      for (const c of d.conflicts) {
+        lines.push([c.date, c.currency, "Документ " + c.document, "строка " + c.line].filter(Boolean).join(" · "));
+        if (c.missing_lines.length) {
+          const missing = c.missing_lines.map(n => n || "без номера").join(", ");
+          lines.push("В предыдущей версии были номера, которых сейчас нет · " + missing +
+            (c.missing_count > c.missing_lines.length ? " …" : ""));
+        }
+        if (c.differences.length) lines.push("Различия · " + c.differences.map(name => field[name]).join(", "));
+        for (const entry of c.postings) lines.push(postingText(entry));
+        if (c.variant_count > c.postings.length) lines.push(`Всего вариантов проводки · ${c.variant_count}`);
+      }
     }
     return lines;
   }
@@ -197,8 +218,7 @@ export function journalLines(d) {
     for (const [label, entries] of [["Было", g.before], ["Стало", g.after]]) {
       for (const e of entries) {
         const line = e.line ? " · строка " + e.line : "";
-        const count = e.count > 1 ? " × " + e.count : "";
-        lines.push(`${label}${line} · Дт ${e.debit_account} (${amount(e.debit)}) · Кт ${e.credit_account} (${amount(e.credit)})${count}`);
+        lines.push(`${label}${line} · ${postingText(e)}`);
       }
     }
   }

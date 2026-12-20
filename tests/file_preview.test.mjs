@@ -119,3 +119,16 @@ test("repair is a separate explicit choice and never the default", async () => {
   assert.equal(await confirmPreview(dialog, true), "repair");
   assert.equal(await confirmPreview(dialog, false), false);
 });
+
+test("conflicting posting numbers show evidence for manual review without renumbering", async () => {
+  const {journalLines} = await import("../dataguard/workspace_assets/file_preview.mjs");
+  const e = {line:"01", debit_account:"26", credit_account:"60", debit:"40000", credit:"40000", count:1};
+  const text = journalLines({errors_before:{}, errors_after:{journal_duplicate_line:1}, manual_review:true,
+    conflict_count:1, conflicts:[{date:"2026-11-30", currency:"RUB", document:"001", line:"01",
+      differences:["debit_account"], missing_lines:["02"], postings:[e, {...e, debit_account:"44"}]}]}).join(" ");
+  assert.match(text, /001.*01/);
+  assert.match(text, /Дт 26.*Дт 44/);
+  assert.match(text, /счёт дебета/i);
+  assert.match(text, /вручную/i);
+  assert.match(text, /02/);
+});

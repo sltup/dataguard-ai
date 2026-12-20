@@ -206,3 +206,26 @@ class JournalPreviewTest(unittest.TestCase):
         self.assertEqual(result["removed_date_count"], 20)
         self.assertEqual(len(result["removed_dates"]), 6)
         self.assertEqual((result["removed"], result["added"], result["shared_dates"]), (0, 0, 0))
+
+    def test_journal_conflicts_compare_postings_by_document_date_currency_without_notes(self):
+        header = self.paired.strip() + ";memo\n"
+        row = "2026-11-30;001;01;26;60;40000;RUB;private memo\n"
+        other = row.replace(";01;26", ";02;44")
+        old = row + other + row.replace("RUB", "USD").replace(";01;", ";03;")
+        new = row + other.replace(";02;", ";01;") + row.replace("11-30", "11-29")
+        diff = self.compare(header, old, new)
+        self.assertEqual(diff["conflict_count"], 1)
+        item, = diff["conflicts"]
+        self.assertEqual((item["document"], item["line"], item["date"], item["currency"]),
+                         ("001", "01", "2026-11-30", "RUB"))
+        self.assertEqual(item["missing_lines"], ["02"])
+        self.assertEqual(item["differences"], ["debit_account"])
+        self.assertEqual([x["debit_account"] for x in item["postings"]], ["26", "44"])
+        self.assertNotIn("private memo", str(diff))
+
+    def test_conflict_details_are_limited_but_missing_line_beyond_limit_blocks_repair(self):
+        old = "".join(f"2026-11-30;{i};1;26;60;500;RUB\n" for i in range(10))
+        new = old + old
+        diff = self.compare(self.paired, old + "2026-11-30;9;2;26;60;500;RUB\n", new)
+        self.assertEqual((diff["conflict_count"], len(diff["conflicts"])), (10, 5))
+        self.assertTrue(diff["manual_review"])

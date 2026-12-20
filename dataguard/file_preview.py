@@ -241,7 +241,10 @@ def journal_diff(before, after, layout):
             if missing:
                 errors["missing_document"] = missing
     if errors_old or errors_new:
-        return dict(errors_before=errors_old, errors_after=errors_new)
+        result = dict(errors_before=errors_old, errors_after=errors_new)
+        if errors_new.get("journal_duplicate_line"):
+            result.update(journal_conflicts(old, new))
+        return result
     if not documents and not dated:
         return {"basis": "unavailable"}
 
@@ -291,3 +294,33 @@ def posting_examples(entries):
     return [dict(line=line, debit_account=dt, credit_account=kt, debit=money_string(debit),
                  credit=money_string(credit), count=count)
             for (line, dt, kt, debit, credit), count in sorted(entries.items())[:3]]
+
+
+def journal_conflicts(old, new):
+    """Bound the displayed evidence, but check every affected document before offering a repair."""
+    counts = Counter(row[:4] for row in new if row[2] and row[3])
+    repeated = {key for key, count in counts.items() if count > 1}
+    affected = {key[:3] for key in repeated}
+    previous, current = defaultdict(set), defaultdict(set)
+    variants = defaultdict(Counter)
+    for row in old:
+        if row[:3] in affected:
+            previous[row[:3]].add(row[3])
+    for row in new:
+        if row[:3] in affected:
+            current[row[:3]].add(row[3])
+        if row[:4] in repeated:
+            variants[row[:4]][row[3:]] += 1
+    missing = {key: previous[key] - current[key] for key in affected}
+    manual = any(missing.values()) or any(len(values) > 1 for values in variants.values())
+    examples = []
+    fields = ("debit_account", "credit_account", "debit", "credit")
+    for key in sorted(repeated, key=lambda k: (not missing[k[:3]], len(variants[k]) == 1, k))[:5]:
+        date, currency, document, line = key
+        values = variants[key]
+        differences = [name for i, name in enumerate(fields, 1) if len({v[i] for v in values}) > 1]
+        lost = sorted(missing[key[:3]])
+        examples.append(dict(document=document, line=line, date=date, currency=currency,
+                             missing_lines=lost[:5], missing_count=len(lost), differences=differences,
+                             postings=posting_examples(values), variant_count=len(values)))
+    return dict(conflict_count=len(repeated), conflicts=examples, manual_review=manual)

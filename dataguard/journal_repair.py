@@ -15,6 +15,8 @@ def propose(previous, path, sheets, candidate, revision, digest):
     if len(targets) != 1:
         return None
     index = targets[0]
+    if candidate["sheets"][index]["journal"].get("manual_review"):
+        return None
     sheet = sheets[index]
     columns = [(name, "") for name in sheet["headers"]]
     fields = detect_sheet(columns).fields
