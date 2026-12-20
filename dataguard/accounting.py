@@ -3,7 +3,7 @@
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, localcontext
 
 from .analytics import number
 from .budget import analyze_budget, budget_fields
@@ -162,12 +162,17 @@ def summarize_journal(rows, layout, check, complete):
     return []
 
 
-def summarize_cashflow(rows, layout, check):
+def summarize_cashflow(rows, layout, check, *, preview=False, currencies=None):
     invalid = compared = mismatches = 0
     by_period = defaultdict(lambda: (ZERO, ZERO))
+    row_counts = Counter()
+    reasons = Counter()
     for row in rows:
         observed = parse_observed_date(row["date"], compact=True)
         currency = row["currency"]
+        if preview and (not currency or currencies and currencies != {currency}):
+            reasons["currency"] += 1
+            continue
         if layout.mode == "signed":
             amount = money(row["cash_amount"])
             inflow, outflow = (None, None) if amount is None else (max(ZERO, amount), -min(ZERO, amount))
@@ -180,18 +185,30 @@ def summarize_cashflow(rows, layout, check):
         if not observed or not currency or inflow is None or outflow is None or inflow < ZERO or outflow < ZERO:
             invalid += 1
             continue
-        key = observed[1].isoformat()[:7], currency
+        period = observed[1].isoformat()
+        if not preview or observed[0] == "month":
+            period = period[:7]
+        key = period, currency
+        if preview:
+            row_counts[key] += 1
         earlier_in, earlier_out = by_period[key]
         by_period[key] = earlier_in + inflow, earlier_out + outflow
         opening, closing = money(row.get("opening")), money(row.get("closing"))
         if opening is not None and closing is not None:
             compared += 1
             mismatches += opening + inflow - outflow != closing
+        elif preview and "opening" in layout.fields and "closing" in layout.fields:
+            reasons["incomplete"] += 1
     check("cashflow_row_inputs", "Неполные или некорректные строки ДДС", ("date", "currency", "inflow", "outflow", "cash_amount"),
           len(rows), invalid)
     if "opening" in layout.fields and "closing" in layout.fields:
         check("cashflow_balance", "Входящий остаток плюс чистый поток расходится с исходящим",
               ("opening", "inflow", "outflow", "cash_amount", "closing"), compared, mismatches)
+    if preview:
+        monthly = {(period, c) for period, c in by_period if len(period) == 7}
+        daily = {(period[:7], c) for period, c in by_period if len(period) == 10}
+        reasons.update(inputs=invalid, balance=mismatches, overlap=len(monthly & daily))
+        return {"values": by_period, "counts": row_counts, "reasons": dict(+reasons)}
     return [{"month": month, "currency": currency, "inflow": money_string(inflow), "outflow": money_string(outflow),
              "net": money_string(inflow - outflow)}
             for (month, currency), (inflow, outflow) in sorted(by_period.items())]
@@ -236,7 +253,9 @@ def analyze_sheet(layout, columns, rows, *, complete, preview=False):
     elif layout.kind == "accounting_journal":
         periods = summarize_journal(data, layout, check, complete)
     else:
-        periods = summarize_cashflow(data, layout, check)
+        with localcontext() as ctx:
+            ctx.prec = 64
+            periods = summarize_cashflow(data, layout, check, preview=preview, currencies=headers)
     product = {"id": layout.kind, "product_id": layout.kind, "label": layout.title,
                "evidence": list(names.values()), "basis": "schema"}
     return {

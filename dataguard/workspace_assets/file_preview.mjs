@@ -54,7 +54,9 @@ export async function showPreview(profile, file, preview) {
   add("p", `${profile.project} · ${profile.label} → ${file.name}`);
   for (const sheet of preview.sheets) {
     add("h3", `${sheet.table} · строк ${sheet.before} → ${sheet.after}`);
-    if (sheet.debt) {
+    if (sheet.cashflow) {
+      for (const line of cashflowLines(sheet.cashflow)) add("p", line);
+    } else if (sheet.debt) {
       for (const line of debtLines(sheet.debt)) add("p", line);
     } else if (sheet.budget || sheet.sales) {
       const lines = sheet.sales ? salesLines(sheet.sales) : previewLines(sheet.budget);
@@ -111,5 +113,33 @@ export function debtLines(d) {
       lines.push(`${row.counterparty} · ${row.obligation}\nСрок ${row.due_before} → ${row.due_after} · остаток ${amount(row.balance_before)} → ${amount(row.balance_after)}`);
     }
   }
+  return lines;
+}
+
+export function cashflowLines(d) {
+  if (d.errors_before || d.errors_after) {
+    const labels = {balance:"Расхождение остатков", incomplete:"Неполные остатки",
+      inputs:"Некорректная дата или сумма", currency:"Неверная или противоречивая валюта",
+      overlap:"Дневные строки и итог за тот же месяц"};
+    const lines = [`Нарушения в ДДС · ${d.errors_before} → ${d.errors_after}. Сравнение сумм недоступно.`];
+    for (const [code, title] of Object.entries(labels)) {
+      const before = d.reasons_before?.[code] ?? 0;
+      const after = d.reasons_after?.[code] ?? 0;
+      if (before || after) lines.push(`${title} · ${before} → ${after}`);
+    }
+    return lines;
+  }
+  const lines = [];
+  for (const [label, periods, count] of [["Новые периоды", d.added, d.added_count], ["Пропавшие периоды", d.removed, d.removed_count]]) {
+    if (periods.length) lines.push(`${label} · ${count} · ${periods.join(", ")}${count > periods.length ? " …" : ""}`);
+  }
+  if (!d.matched) return [...lines, "Нет общих периодов в одной валюте. Суммы не сравнивались."];
+  lines.push(`Совпадений по периоду и валюте · ${d.matched}. Новые и пропавшие периоды исключены из расчёта.`);
+  if (!d.total_groups) return [...lines, "На общих периодах обороты и число строк не изменились."];
+  const movement = g => `${g.currency} · поступления ${amount(g.inflow_delta, true)} · выплаты ${amount(g.outflow_delta, true)} · чистый поток ${amount(g.net_delta, true)}`;
+  for (const g of d.totals) lines.push("Итого · " + movement(g));
+  if (d.currency_count > d.totals.length) lines.push(`Показано валют ${d.totals.length} из ${d.currency_count}`);
+  lines.push(`Изменения по периодам · показано ${d.groups.length} из ${d.total_groups}`);
+  for (const g of d.groups) lines.push(`${g.period} · ${movement(g)} · строк ${g.rows_before} → ${g.rows_after}`);
   return lines;
 }

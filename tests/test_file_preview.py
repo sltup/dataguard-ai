@@ -85,3 +85,54 @@ class DebtPreviewTest(unittest.TestCase):
         diff = self.compare(row + row, row.replace(";10;", ";-1;"))
         self.assertEqual((diff["excluded_before"], diff["excluded_after"]), (2, 1))
         self.assertFalse(diff.get("groups"))
+
+
+class CashflowPreviewTest(unittest.TestCase):
+    def compare(self, header, before, after):
+        with TemporaryDirectory() as folder:
+            old, new = (Path(folder) / name for name in ("old.duckdb", "new.duckdb"))
+            previous = {"_sandbox_path": str(old), "sheets": import_csv((header + before).encode(), old, "flow")}
+            sheets = import_csv((header + after).encode(), new, "flow")
+            return compare_files(previous, new, sheets)["sheets"][0]["cashflow"]
+
+    def test_equal_net_does_not_hide_movements_or_lost_currency(self):
+        diff = self.compare("date;cashflow_amount;currency\n",
+                            "2026-11-02;100;RUB\n2026-11-02;-75;RUB\n2026-11-02;500;USD\n",
+                            "02.11.2026;110.01;RUB\n02.11.2026;-85.01;RUB\n2026-11-03;500;USD\n")
+        self.assertEqual(diff["matched"], 1)
+        self.assertEqual(diff["removed"], ["2026-11-02 USD"])
+        self.assertEqual(diff["added"], ["2026-11-03 USD"])
+        group, = diff["groups"]
+        self.assertEqual((group["inflow_delta"], group["outflow_delta"], group["net_delta"]), ("10.01", "10.01", "0"))
+
+    def test_month_is_not_a_day_and_missing_period_is_not_zero(self):
+        diff = self.compare("date;inflow;outflow\n", "2026-11;30;0\n", "2026-11-01;50;0\n")
+        self.assertEqual((diff["matched"], diff["groups"], diff["removed"]), (0, [], ["2026-11 RUB"]))
+
+    def test_partial_balance_and_invalid_rows_withhold_comparison(self):
+        header = "date;inflow;outflow;opening_balance;closing_balance\n"
+        for bad in ("50;20;0;29", "50;20;0;", "-20;20;0;-40", "bad;20;0;10"):
+            diff = self.compare(header, "2026-11-01;" + bad + "\n", "2026-11-01;50;20;0;30\n")
+            self.assertEqual((diff["errors_before"], diff["errors_after"]), (1, 0))
+            self.assertFalse(diff.get("groups"))
+
+    def test_changed_row_count_and_exact_totals_survive_display_limit(self):
+        old = "".join(f"2026-11-{i:02};10;2\n" for i in range(1, 22))
+        new = old.replace(";10;", ";20;") + "2026-11-21;0;0\n"
+        diff = self.compare("date;inflow;outflow\n", old, new)
+        self.assertEqual((diff["total_groups"], len(diff["groups"])), (21, 12))
+        self.assertEqual(diff["totals"], [{"currency": "RUB", "inflow_delta": "210",
+                                          "outflow_delta": "0", "net_delta": "210"}])
+        self.assertEqual((diff["groups"][0]["rows_before"], diff["groups"][0]["rows_after"]), (1, 2))
+
+    def test_overlapping_monthly_and_daily_rows_cannot_be_added(self):
+        rows = "2026-11;30;0\n2026-11-02;10;0\n"
+        diff = self.compare("date;inflow;outflow\n", rows, rows)
+        self.assertEqual(diff["errors_before"], 1)
+        self.assertFalse(diff.get("totals"))
+
+    def test_explicit_currency_must_agree_with_the_amount_header(self):
+        diff = self.compare("date;inflow_usd;outflow_usd;currency\n",
+                            "2026-11-02;100;20;RUB\n", "2026-11-02;80;20;USD\n")
+        self.assertEqual(diff["reasons_before"], {"currency": 1})
+        self.assertFalse(diff.get("totals"))

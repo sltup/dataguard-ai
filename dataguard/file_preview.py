@@ -65,6 +65,9 @@ def compare_files(previous, path, sheets):
             elif layout and layout.mode == "debt":
                 entry["debt"] = debt_diff(debt_index(old, table, layout, columns),
                                           debt_index(new, table, layout, columns))
+            elif layout and layout.kind == "accounting_cashflow":
+                entry["cashflow"] = cashflow_diff(cashflow_index(old, table, layout, columns),
+                                                  cashflow_index(new, table, layout, columns))
             result.append(entry)
     return {"sheets": result}
 
@@ -171,3 +174,47 @@ def debt_changes(cutoff, old, new, common):
                          balance_after=money_string(new[k][1])) for k in ranked[:3]]
         return dict(balance_delta=money_string(balance), overdue_delta=money_string(sum(late.values())),
                     due_changes=sum(old[k][0] != new[k][0] for k in changed), examples=examples)
+
+
+def cashflow_index(db, table, layout, columns):
+    rows = db.execute("SELECT * FROM " + quoted(table)).fetchall()
+    return analyze_sheet(layout, columns, rows, complete=True, preview=True)["accounting"]["periods"]
+
+
+def cashflow_diff(before, after):
+    if before["reasons"] or after["reasons"]:
+        return dict(errors_before=sum(before["reasons"].values()), errors_after=sum(after["reasons"].values()),
+                    reasons_before=before["reasons"], reasons_after=after["reasons"])
+    old, new = before["values"], after["values"]
+    common = old.keys() & new.keys()
+    added, removed = new.keys() - old.keys(), old.keys() - new.keys()
+
+    def labels(keys):
+        return [f"{date} {currency}" for date, currency in sorted(keys, reverse=True)[:6]]
+
+    def deltas(currency, incoming, outgoing):
+        return dict(currency=currency, inflow_delta=money_string(incoming), outflow_delta=money_string(outgoing),
+                    net_delta=money_string(incoming - outgoing))
+
+    groups = []
+    changes = 0
+    totals = defaultdict(lambda: [Decimal(0), Decimal(0)])
+    with localcontext() as ctx:
+        ctx.prec = 64
+        for key in sorted(common, reverse=True):
+            count_a, count_b = before["counts"][key], after["counts"][key]
+            if old[key] == new[key] and count_a == count_b:
+                continue
+            period, currency = key
+            changes += 1
+            incoming = new[key][0] - old[key][0]
+            outgoing = new[key][1] - old[key][1]
+            totals[currency][0] += incoming
+            totals[currency][1] += outgoing
+            if len(groups) < 12:
+                groups.append(dict(period=period, rows_before=count_a, rows_after=count_b,
+                                   **deltas(currency, incoming, outgoing)))
+        summary = [deltas(c, *totals[c]) for c in sorted(totals)[:12]]
+    return dict(matched=len(common), added=labels(added), removed=labels(removed),
+                added_count=len(added), removed_count=len(removed), groups=groups, total_groups=changes,
+                totals=summary, currency_count=len(totals))

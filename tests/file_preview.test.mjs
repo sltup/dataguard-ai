@@ -55,3 +55,22 @@ test("debt preview separates snapshot coverage from obligation changes", async (
   assert.match(debtLines({...diff, shared_dates:0, groups:[]}).join(" "), /Нет общих дат/);
   assert.match(debtLines({excluded_before:0, excluded_after:2}).join(" "), /0 → 2/);
 });
+
+test("cashflow preview explains equal net and separates dates outside coverage", async () => {
+  const {cashflowLines} = await import("../dataguard/workspace_assets/file_preview.mjs");
+  const totals = {currency:"RUB", inflow_delta:"25000", outflow_delta:"25000", net_delta:"0"};
+  const diff = {matched:1, added:[], removed:["2026-11-02 USD"], total_groups:1, totals:[totals],
+    groups:[{...totals, period:"2026-11-01", rows_before:1, rows_after:2}]};
+  const text = cashflowLines(diff).join(" ");
+  assert.match(text, /поступления \+25 000.*выплаты \+25 000.*чистый поток 0/i);
+  assert.match(text, /2026-11-02 USD/);
+  assert.match(text, /1 → 2/);
+  assert.match(cashflowLines({errors_before:1, errors_after:0}).join(" "), /1 → 0/);
+});
+
+test("cashflow errors explain exactly which checks failed", async () => {
+  const {cashflowLines} = await import("../dataguard/workspace_assets/file_preview.mjs");
+  const text = cashflowLines({errors_before:0, errors_after:1, reasons_before:{}, reasons_after:{balance:1}}).join(" ");
+  assert.match(text, /Расхождение остатков · 0 → 1/);
+  assert.doesNotMatch(text, /пересечение/);
+});

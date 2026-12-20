@@ -120,6 +120,18 @@ class AgentRagTest(unittest.TestCase):
         self.assertEqual(result["versions"][-1]["filename"], "new.csv")
         self.assertEqual(len(self.server.state.connections(1)), 1)
 
+    def test_preview_cashflow_xlsx_identifies_missing_payment_before_replacement(self):
+        source = self.upload(demo_workbook("cashflow"))
+        headers = {"Content-Type": EXCEL_MIME, "X-DataGuard-Filename": "flow.xlsx",
+                   "X-DataGuard-Replace": f"{source['id']}:{source['revision']}"}
+        response = self.client.post("/api/excel/preview", headers=headers, content=demo_workbook("cashflow", faulty=True))
+        self.assertEqual(response.status_code, 200, response.text)
+        diff = response.json()["sheets"][0]["cashflow"]
+        self.assertEqual(diff["reasons_after"], {"balance": 1})
+        self.assertEqual(diff["errors_before"], 0)
+        self.assertFalse(diff.get("totals"))
+        self.assertEqual(self.server.state.connections(1), [source])
+
     def test_preview_debt_xlsx_distinguishes_due_date_change_from_balance_change(self):
         columns = ["Дата среза", "Контрагент", "Идентификатор обязательства", "Вид задолженности",
                    "Дата оплаты по договору", "Остаток задолженности", "Валюта"]
