@@ -59,5 +59,56 @@ def compare_files(previous, path, sheets):
             if layout and layout.mode == "budget":
                 entry["budget"] = budget_diff(budget_index(old, table, layout, columns),
                                               budget_index(new, table, layout, columns))
+            elif layout and layout.mode == "sales":
+                entry["sales"] = sales_diff(sales_index(old, table, layout, columns),
+                                            sales_index(new, table, layout, columns))
             result.append(entry)
     return {"sheets": result}
+
+
+def sales_index(db, table, layout, columns):
+    rows = db.execute("SELECT * FROM " + quoted(table)).fetchall()
+    report = analyze_sheet(layout, columns, rows, complete=True, sales_preview=True)
+    return report["sales"], sum(check["violations"] for check in report["checks"])
+
+
+def sales_diff(before, after):
+    old, errors_before = before
+    new, errors_after = after
+    if errors_before or errors_after:
+        return dict(errors_before=errors_before, errors_after=errors_after)
+    groups = []
+    matched = added = removed = 0
+
+    def margin(profit, revenue):
+        if revenue > 0:
+            return money_string((profit * 100 / revenue).quantize(Decimal("0.01")))
+        return None
+
+    with localcontext() as ctx:
+        ctx.prec = 64
+        for period in sorted(old.keys() | new.keys(), reverse=True):
+            a, b = old.get(period, {}), new.get(period, {})
+            common = a.keys() & b.keys()
+            extra, lost = b.keys() - a.keys(), a.keys() - b.keys()
+            matched += len(common)
+            added += len(extra)
+            removed += len(lost)
+            if a == b:
+                continue
+            month, currency = period
+            group = dict(month=month.isoformat()[:7], currency=currency, added=sorted(extra)[:4],
+                         removed=sorted(lost)[:4], revenue_delta=None, profit_delta=None,
+                         margin_before=None, margin_after=None, drivers=[])
+            if common:
+                def totals(lines):
+                    return tuple(sum(lines[k][i] for k in common) for i in (0, 1))
+                rev_a, profit_a = totals(a)
+                rev_b, profit_b = totals(b)
+                changes = {k: b[k][1] - a[k][1] for k in common if b[k][1] != a[k][1]}
+                top = sorted(changes, key=lambda k: (-abs(changes[k]), k))[:3]
+                group.update(revenue_delta=money_string(rev_b-rev_a), profit_delta=money_string(profit_b-profit_a),
+                             margin_before=margin(profit_a, rev_a), margin_after=margin(profit_b, rev_b),
+                             drivers=[dict(name=k, change=money_string(changes[k])) for k in top])
+            groups.append(group)
+    return dict(matched=matched, added=added, removed=removed, total_groups=len(groups), groups=groups[:12])

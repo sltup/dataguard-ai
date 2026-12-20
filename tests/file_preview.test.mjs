@@ -24,3 +24,17 @@ test("cancel after approval cannot reuse a previous dialog result", async () => 
   dialog.showModal = () => { dialog.returnValue = "replace"; dialog.dispatchEvent(new Event("close")); };
   assert.equal(await confirmPreview(dialog), true);
 });
+
+test("sales preview shows matched margins without assigning zero to absent months", async () => {
+  const {salesLines} = await import("../dataguard/workspace_assets/file_preview.mjs");
+  const text = salesLines({matched:2, added:0, removed:1, total_groups:2, groups:[
+    {month:"2026-12", currency:"RUB", revenue_delta:"100", profit_delta:"-10", margin_before:"40",
+      margin_after:"30", drivers:[{name:"B", change:"-30"}], added:[], removed:[]},
+    {month:"2026-11", currency:"USD", revenue_delta:null, profit_delta:null, margin_before:null,
+      margin_after:null, drivers:[], added:[], removed:["Service"]},
+  ]}).join(" ");
+  assert.match(text, /40% → 30%/);
+  assert.match(text, /B.*-30/);
+  assert.match(text, /Service/);
+  assert.match(text, /Нет общих групп/);
+});

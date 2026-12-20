@@ -54,8 +54,9 @@ export async function showPreview(profile, file, preview) {
   add("p", `${profile.project} · ${profile.label} → ${file.name}`);
   for (const sheet of preview.sheets) {
     add("h3", `${sheet.table} · строк ${sheet.before} → ${sheet.after}`);
-    if (sheet.budget) {
-      for (const line of previewLines(sheet.budget)) add("p", line);
+    if (sheet.budget || sheet.sales) {
+      const lines = sheet.sales ? salesLines(sheet.sales) : previewLines(sheet.budget);
+      for (const line of lines) add("p", line);
     } else {
       add("p", "Для этого листа сравнили только структуру и число строк.");
     }
@@ -65,4 +66,23 @@ export async function showPreview(profile, file, preview) {
   } finally {
     content.replaceChildren();
   }
+}
+
+export function salesLines(s) {
+  if (s.errors_before || s.errors_after) {
+    return [`Нарушений в отчёте о продажах ${s.errors_before} → ${s.errors_after}. Сравнение сумм недоступно.`];
+  }
+  const lines = [`Группы продукции за месяц · сопоставлено ${s.matched} · добавлено ${s.added} · пропало ${s.removed}`];
+  if (!s.total_groups) return [...lines, "Показатели продаж не изменились."];
+  lines.push(`Только по общим группам · показано изменений по месяцам и валютам ${s.groups.length} из ${s.total_groups}`);
+  const percent = value => value == null ? "—" : amount(value) + "%";
+  for (const g of s.groups) {
+    const title = g.month + " · " + g.currency;
+    lines.push(g.profit_delta == null ? title + " · Нет общих групп" :
+      `${title} · выручка ${amount(g.revenue_delta, true)} · валовая прибыль ${amount(g.profit_delta, true)} · маржа ${percent(g.margin_before)} → ${percent(g.margin_after)}`);
+    if (g.drivers.length) lines.push("Вклад в изменение прибыли · " + g.drivers.map(d => d.name + " " + amount(d.change, true)).join(" · "));
+    if (g.removed.length) lines.push("Пропали, например · " + g.removed.join(", "));
+    if (g.added.length) lines.push("Добавились, например · " + g.added.join(", "));
+  }
+  return lines;
 }

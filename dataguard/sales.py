@@ -35,7 +35,7 @@ def sales_fields(columns):
         return fields
 
 
-def analyze_sales(data, names, complete, check):
+def analyze_sales(data, names, complete, check, *, preview=False):
     from .accounting import identifier, money, money_string
 
     currencies = {name_parts(names[k])[1] for k in ("revenue", "cost", "profit") if k in names} - {None}
@@ -68,6 +68,8 @@ def analyze_sales(data, names, complete, check):
         if "profit" in names:
             check("sales_profit", "Валовая прибыль расходится с выручкой за вычетом себестоимости",
                   ("revenue", "cost", "profit"), len(data)-invalid, mismatches)
+        if preview:
+            return {"sales": periods}
         result = {"periods": [], "period_count": len(periods), "reported": "profit" in names}
         if complete and not (invalid or mismatches or duplicates):
             for month, currency in sorted(periods, reverse=True)[:120]:
