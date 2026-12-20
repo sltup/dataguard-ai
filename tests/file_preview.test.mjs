@@ -96,3 +96,26 @@ test("journal preview explains unmatched dates and inconsistent currencies", asy
   assert.match(journalLines(diff).join(" "), /Пропавшие даты · 20.*Нет общих дат/);
   assert.match(journalLines({errors_before:{journal_currency:1}, errors_after:{}}).join(" "), /валют.*1 → 0/i);
 });
+
+test("repair guidance follows candidate failures and never treats a fixed issue as active", async () => {
+  const {repairOptions} = await import("../dataguard/workspace_assets/file_preview.mjs");
+  const journal = {errors_after:{journal_duplicate_line:1, journal_balance:1}};
+  const tips = repairOptions({journal}).join(" ");
+  assert.match(tips, /номер строки/i);
+  assert.match(tips, /первичн/i);
+  assert.match(tips, /дебет/i);
+  assert.deepEqual(repairOptions({journal:{errors_before:journal.errors_after, errors_after:{}}}), []);
+  assert.match(repairOptions({cashflow:{reasons_after:{balance:1}}}).join(" "), /выписк/i);
+  assert.match(repairOptions({cashflow:{reasons_after:{overlap:1}}}).join(" "), /месячн/i);
+  for (const sheet of [{sales:{errors_after:1}}, {budget:{excluded_after:1}}, {debt:{excluded_after:2}}]) {
+    assert.ok(repairOptions(sheet).length);
+  }
+  assert.deepEqual(repairOptions({}), []);
+});
+
+test("repair is a separate explicit choice and never the default", async () => {
+  const dialog = new EventTarget();
+  dialog.showModal = () => { dialog.returnValue = "repair"; dialog.dispatchEvent(new Event("close")); };
+  assert.equal(await confirmPreview(dialog, true), "repair");
+  assert.equal(await confirmPreview(dialog, false), false);
+});

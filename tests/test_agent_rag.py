@@ -120,6 +120,62 @@ class AgentRagTest(unittest.TestCase):
         self.assertEqual(result["versions"][-1]["filename"], "new.csv")
         self.assertEqual(len(self.server.state.connections(1)), 1)
 
+    def test_confirm_duplicate_repair_rechecks_owned_snapshot_and_rejects_replay(self):
+        headers = {"Content-Type": "text/csv", "X-DataGuard-Filename": "book.csv"}
+        base = b"date;journal_id;line_id;debit_account;credit_account;amount;note\n"
+        line = b"2026-11-30;001;01;26;60;40000;contract\n"
+        source = self.client.post("/api/excel", headers=headers, content=base + line).json()
+        watch = dict(id=source["id"], table="book", monitor=True, interval_seconds=600)
+        self.assertEqual(self.client.post("/api/profile", json=watch).status_code, 200)
+        headers["X-DataGuard-Replace"] = f"{source['id']}:{source['revision']}"
+        candidate = base + line * 2
+        preview = self.client.post("/api/excel/preview", headers=headers, content=candidate).json()
+        repair = preview["repair"]
+        self.assertEqual(repair["removed"], 1)
+        self.assertEqual(repair["examples"][0]["document"], "001")
+        self.assertEqual(repair["result"]["sheets"][0]["after"], 1)
+        self.assertNotIn("contract", json.dumps(repair))
+        self.assertEqual(self.server.state.connections(1), [source])
+        self.assertEqual(self.client.post("/api/excel/repair", headers=headers, content=candidate).status_code, 400)
+        headers["X-DataGuard-Repair"] = repair["token"]
+        for changed in (candidate.replace(b"40000", b"41000"), candidate.replace(b"contract", b"other", 1)):
+            self.assertEqual(self.client.post("/api/excel/repair", headers=headers, content=changed).status_code, 409)
+        other = self.account("outsider")
+        self.assertEqual(other.post("/api/excel/repair", headers=headers, content=candidate).status_code, 404)
+        result = self.client.post("/api/excel/repair", headers=headers, content=candidate)
+        self.assertEqual(result.status_code, 201, result.text)
+        self.assertEqual(result.json()["versions"][-1]["duplicates_removed"], 1)
+        self.assertEqual(result.json()["sheets"][0]["rows"], 1)
+        self.assertEqual(self.client.post("/api/excel/repair", headers=headers, content=candidate).status_code, 409)
+        for _ in range(50):
+            with self.server.state.transaction() as db:
+                observations, snapshot = db.execute("SELECT observations, snapshot FROM mart_monitors").fetchone()
+            if observations > 1:
+                break
+            time.sleep(.1)
+        self.assertEqual(observations, 2)
+        self.assertEqual(json.loads(snapshot)["accounting_findings"]["journal_duplicate_line"], 0)
+        version = self.server.state.connections(1)[0]["versions"][-1]
+        self.assertEqual(version["first_check"], "passed")
+        with self.server.state.transaction() as db:
+            from dataguard.repair_history import record_first_check
+            record_first_check(db, source["id"], "book", False)
+            self.assertEqual(db.execute("SELECT observed_loss FROM repair_history").fetchone()[0], 0)
+        self.assertEqual(self.server.state.connections(1)[0]["versions"][-1]["first_check"], "passed")
+
+    def test_journal_repair_requires_full_row_equality_and_balanced_result(self):
+        columns = ["Дата", "Номер операции", "Номер строки", "Сумма Дт", "Сумма Кт", "Примечание"]
+        debit = ["2026-11-30", "A", "1", 500, None, "invoice"]
+        credit = ["2026-11-30", "A", "2", None, 500, "invoice"]
+        source = self.upload(workbook([columns, debit, credit]))
+        h = {"Content-Type": EXCEL_MIME, "X-DataGuard-Filename": "fixed.xlsx",
+             "X-DataGuard-Replace": f"{source['id']}:{source['revision']}"}
+        def preview(rows):
+            return self.client.post("/api/excel/preview", headers=h, content=workbook([columns, *rows])).json()
+        self.assertNotIn("repair", preview([debit, credit, [*debit[:-1], "another"]]))
+        self.assertNotIn("repair", preview([debit, debit]))
+        self.assertIn("repair", preview([debit, debit, credit]))
+
     def test_preview_journal_xlsx_rejects_duplicate_and_preserves_owned_snapshot(self):
         source = self.upload(demo_workbook("journal"))
         headers = {"Content-Type": EXCEL_MIME, "X-DataGuard-Filename": "journal.xlsx",

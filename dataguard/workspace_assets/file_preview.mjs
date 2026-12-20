@@ -35,10 +35,10 @@ export function previewLines(b) {
   return lines;
 }
 
-export function confirmPreview(dialog) {
+export function confirmPreview(dialog, canRepair = false) {
   dialog.returnValue = "";
   return new Promise(resolve => {
-    dialog.addEventListener("close", () => resolve(dialog.returnValue === "replace"), { once: true });
+    dialog.addEventListener("close", () => resolve(canRepair && dialog.returnValue === "repair" ? "repair" : dialog.returnValue === "replace"), { once: true });
     dialog.showModal();
   });
 }
@@ -66,10 +66,28 @@ export async function showPreview(profile, file, preview) {
     } else {
       add("p", "Для этого листа сравнили только структуру и число строк.");
     }
+    const options = repairOptions(sheet);
+    if (options.length) add("strong", "Как исправить");
+    for (const option of options) add("p", option);
   }
+  const button = dialog.querySelector('[value="repair"]');
+  const replace = dialog.querySelector('[value="replace"]');
+  const repair = preview.repair;
+  if (repair) {
+    add("h3", "Предлагаемое исправление · " + repair.table);
+    add("p", `Удалить повторные строки · ${repair.removed}. Совпадают все импортированные поля. Останется по одной копии. Исходный файл на компьютере сохранится.`);
+    for (const e of repair.examples) add("p", `Документ ${e.document} · строка ${e.line} · убрать ${e.removed}`);
+    const fixed = repair.result.sheets.find(s => s.table === repair.table);
+    add("strong", "После исправления · строк " + fixed.after);
+    for (const line of journalLines(fixed.journal)) add("p", line);
+  }
+  button.hidden = !repair;
+  replace.textContent = repair ? "Заменить без исправления" : "Заменить файл";
+  replace.className = repair ? "secondary" : "primary";
   try {
-    return await confirmPreview(dialog);
+    return await confirmPreview(dialog, Boolean(repair));
   } finally {
+    button.hidden = true;
     content.replaceChildren();
   }
 }
@@ -185,4 +203,21 @@ export function journalLines(d) {
     }
   }
   return lines;
+}
+
+export function repairOptions(sheet) {
+  const hints = [];
+  const j = sheet.journal?.errors_after ?? {};
+  if (j.journal_duplicate_line) hints.push("Сверь номер строки с первичным документом. Исключи повтор выгрузки или восстанови правильный номер у разных проводок.");
+  if (j.journal_balance) hints.push("Сопоставь дебет и кредит с первичным документом. Восстанови пропущенную проводку или исправь неверную сторону.");
+  if (j.journal_row_inputs || j.missing_document) hints.push("Проверь номер документа, дату, счета и сумму. Повтори выгрузку из учётной системы.");
+  if (j.journal_currency) hints.push("Сверь валюту документа с заголовком. Исправь код в строке или заголовке без пересчёта сумм, если ошибка только в подписи.");
+  const c = sheet.cashflow?.reasons_after ?? {};
+  if (c.balance || c.incomplete) hints.push("Сверь остатки и движения с выпиской. Восстанови пропущенный платёж или исправь остаток по данным выписки.");
+  if (c.overlap) hints.push("Оставь дневные движения или месячный итог за период, чтобы исключить повторный учёт.");
+  if (c.inputs || c.currency) hints.push("Проверь даты, суммы и коды валют по выписке. Для отрицательных выплат используй колонку «Сумма ДДС» со знаком.");
+  if (sheet.sales?.errors_after) hints.push("Сверь выручку и себестоимость по группе за месяц. Проверь повторы и расчёт валовой прибыли.");
+  if (sheet.budget?.excluded_after) hints.push("Сверь месяц, ЦФО и статью. Удали подтверждённые повторы или собери детализацию в итог статьи.");
+  if (sheet.debt?.excluded_after) hints.push("Сверь номер обязательства, срок и остаток с реестром. Проверь, не выгружен ли один долг дважды.");
+  return hints;
 }

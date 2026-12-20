@@ -35,6 +35,7 @@ from .monitoring import (
 from .monitor_demo import SCENARIOS, demo_workbook, publish_demo
 from .parquet_reports import PARQUET_MIME, report_folder, saved_parquet, write_cohort_parquet
 from .reconciliation import reconcile
+from .repair_history import record_first_check
 from .relational import SourceInputError
 from .schema_assistant import ask_column_roles
 from .table_source import (
@@ -192,6 +193,17 @@ class State:
                     profile TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS user_connections ON connections(user_id, id);
+                CREATE TABLE IF NOT EXISTS repair_history (
+                    connection_id INTEGER NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+                    version INTEGER NOT NULL,
+                    table_name TEXT NOT NULL,
+                    strategy TEXT NOT NULL,
+                    removed INTEGER NOT NULL,
+                    first_check TEXT NOT NULL DEFAULT 'pending',
+                    checked_at INTEGER,
+                    observed_loss REAL,
+                    PRIMARY KEY(connection_id, version)
+                );
                 CREATE TABLE IF NOT EXISTS mart_monitors (
                     connection_id INTEGER NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
                     table_name TEXT NOT NULL,
@@ -356,6 +368,11 @@ class State:
                 conditions = observation_conditions(snapshot, before)
                 snapshot["active_issues"] = transition(db, owner, connection_id, table, observed, before, conditions, snapshot)
                 self.record_point(db, connection_id, table, observed, row_count, snapshot["active_issues"])
+                if scheduled_source is not None or source_key:
+                    findings = snapshot.get("accounting_findings") or {}
+                    passed = ("journal_row_inputs" in findings and not any(findings.values())
+                              and not snapshot["active_issues"])
+                    record_first_check(db, connection_id, table, passed, sum(findings.values()))
                 db.execute("UPDATE mart_monitors SET snapshot = ? WHERE connection_id = ? AND table_name = ?",
                            (json.dumps(snapshot, ensure_ascii=False), connection_id, table))
             return {
@@ -383,6 +400,7 @@ class State:
                 before["active_issues"] = transition(db, owner, connection_id, table, observed, before,
                                                      {"source_unavailable": True}, before)
                 self.record_point(db, connection_id, table, observed, None, before["active_issues"])
+                record_first_check(db, connection_id, table, False)
                 db.execute("UPDATE mart_monitors SET snapshot = ? WHERE connection_id = ? AND table_name = ?",
                            (json.dumps(before, ensure_ascii=False), connection_id, table))
 
@@ -564,7 +582,18 @@ class State:
     def connections(self, owner):
         with self.transaction() as db:
             rows = db.execute("SELECT id, profile FROM connections WHERE user_id = ? ORDER BY id", (owner,))
-            return [self.public_connection(key, json.loads(profile)) for key, profile in rows]
+            outcomes = {(cid, version): status for cid, version, status in db.execute("""
+                SELECT h.connection_id,h.version,h.first_check FROM repair_history h
+                JOIN connections c ON c.id=h.connection_id WHERE c.user_id=?
+            """, (owner,))}
+            result = []
+            for key, raw in rows:
+                profile = json.loads(raw)
+                for version in profile.get("versions", []):
+                    if (key, version["number"]) in outcomes:
+                        version["first_check"] = outcomes[key, version["number"]]
+                result.append(self.public_connection(key, profile))
+            return result
 
     @staticmethod
     def public_connection(key, profile):
@@ -668,8 +697,12 @@ class State:
             return {**profile, "_sandbox_path": str(self.sandbox_file(owner, profile["_sandbox_key"]))}
         return profile
 
-    def import_excel(self, owner, filename, content, *, demo_scenario=None, project="Личное", replace=None, preview=False):
-        if preview and replace is None:
+    def import_excel(self, owner, filename, content, *, demo_scenario=None, project="Личное", replace=None,
+                     preview=False, repair_token=None):
+        repair = None
+        if repair_token is not None and not re.fullmatch(r"[a-f0-9]{64}", repair_token):
+            raise ValueError("Сначала выбери исправление в предпросмотре.")
+        if (preview or repair_token is not None) and replace is None:
             raise ValueError("Выбери исходное подключение.")
         key = uuid4().hex
         path = self.sandbox_file(owner, key)
@@ -702,17 +735,26 @@ class State:
                     return {item["table"]: item.get("headers") for item in items}
                 if layout(previous["sheets"]) != layout(sheets):
                     raise RequestError(409, "Сохрани названия листов, заголовки и порядок столбцов.")
-                if preview:
+                if preview or repair_token is not None:
                     from .file_preview import compare_files
-                    try:
-                        return compare_files(previous, path, sheets)
-                    finally:
+                    from .journal_repair import propose
+                    comparison = compare_files(previous, path, sheets)
+                    repair = propose(previous, path, sheets, comparison, replace, profile["_excel_sha256"])
+                    if preview:
                         path.unlink(missing_ok=True)
+                        if repair:
+                            comparison["repair"] = repair
+                        return comparison
+                    if not repair or not hmac.compare_digest(repair_token, repair["token"]):
+                        raise RequestError(409, "Предложение изменилось. Повтори сравнение версий.")
+                    profile["_excel_import_version"] += ":journal-dedup-v1"
                 for field in ("project", "label", "database"):
                     profile[field] = previous.get(field, profile[field])
                 history = previous.get("versions") or [file_version(previous["label"], previous["sheets"], 1, None)]
             number = history[-1]["number"] + 1 if history else 1
             version = file_version(filename, sheets, number, int(time.time()))
+            if repair:
+                version["duplicates_removed"] = repair["removed"]
             profile["versions"] = history[-19:] + [version]
             with self.transaction() as db:
                 if previous:
@@ -724,6 +766,12 @@ class State:
                     """, (json.dumps(profile), connection_id, owner, previous["_sandbox_key"]))
                     if not changed.rowcount:
                         raise RequestError(409, "Файл уже изменился. Обнови страницу.")
+                    db.execute("""UPDATE repair_history SET first_check='superseded'
+                                  WHERE connection_id=? AND first_check='pending'""", (connection_id,))
+                    if repair:
+                        db.execute("""INSERT INTO repair_history(connection_id, version, table_name, strategy, removed)
+                                      VALUES (?,?,?,'journal_dedup',?)""",
+                                   (connection_id, number, repair["table"], repair["removed"]))
                     for table in ("mart_watch_settings", "custom_rules"):
                         db.execute(f"UPDATE {table} SET next_at=? WHERE connection_id=? AND enabled=1",
                                    (time.time(), connection_id))
@@ -820,8 +868,8 @@ class WorkspaceRequest:
         path = self.request.url.path
         if path == "/api/v1/lineage":
             return self.accept_lineage()
-        if path in ("/api/excel", "/api/excel/preview"):
-            return self.excel_upload(preview=path.endswith("/preview"))
+        if path in ("/api/excel", "/api/excel/preview", "/api/excel/repair"):
+            return self.excel_upload(preview=path.endswith("/preview"), repair=path.endswith("/repair"))
         if path == "/api/dbt/import":
             return self.dbt_upload()
         if path == "/api/investigations/events" and not self.server.state.user(self.token()):
@@ -971,7 +1019,7 @@ class WorkspaceRequest:
             "invocation_id": snapshot["invocation_id"], "generated_at": snapshot["generated_at"],
         })
 
-    def excel_upload(self, *, preview):
+    def excel_upload(self, *, preview, repair):
         state = self.server.state
         user = state.user(self.token())
         if not user:
@@ -989,6 +1037,7 @@ class WorkspaceRequest:
         if len(project) > 128 or any(ord(char) < 32 for char in project):
             raise ValueError("Укажи название проекта длиной до 128 символов.")
         result = state.import_excel(user[0], filename, content, project=project, preview=preview,
+                                    repair_token=self.headers.get("X-DataGuard-Repair", "") if repair else None,
                                     replace=self.headers.get("X-DataGuard-Replace"))
         return self.json(200 if preview else 201, result)
 

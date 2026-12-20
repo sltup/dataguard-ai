@@ -105,11 +105,12 @@ function message(text, error = false) {
   el("banner").classList.toggle("error", error);
 }
 
-async function api(path, body, signal, replace) {
+async function api(path, body, signal, replace, repairToken) {
   const options = body === undefined ? {} : {
     method: "POST",
     headers: body instanceof File ? {
       "Content-Type": /\.csv$/i.test(body.name) ? "text/csv" : excelMime, "X-DataGuard-Filename": encodeURIComponent(body.name),
+      ...(repairToken ? { "X-DataGuard-Repair": repairToken } : {}),
       ...(replace ? { "X-DataGuard-Replace": replace } :
         { "X-DataGuard-Project": encodeURIComponent(excelForm.elements.project.value.trim()) }),
     } : { "Content-Type": "application/json" },
@@ -579,6 +580,10 @@ function resetSelection() {
     const line = document.createElement("li");
     const date = entry.uploaded_at ? new Date(entry.uploaded_at * 1000).toLocaleString("ru") : "Дата неизвестна";
     line.textContent = "№" + entry.number + " · " + entry.filename + " · " + number.format(entry.rows) + " строк · " + date;
+    if (entry.duplicates_removed) {
+      const checks = {passed:"успешна", failed:"не пройдена", pending:"ожидается", superseded:"версия сменилась до проверки"};
+      line.textContent += " · удалено повторов " + entry.duplicates_removed + " · первая проверка " + (checks[entry.first_check] ?? "ожидается");
+    }
     return line;
   }));
   el("remove-connection").textContent = sandbox ? "Удалить импорт" : "Удалить подключение";
@@ -1497,13 +1502,16 @@ el("replace-file").addEventListener("submit", (event) => {
     const target = profile.id + ":" + profile.revision;
     const candidate = new File([await file.arrayBuffer()], file.name);
     const preview = await api("excel/preview", candidate, undefined, target);
-    if (!await showPreview(profile, candidate, preview)) {
+    const choice = await showPreview(profile, candidate, preview);
+    if (!choice) {
       message("Замена отменена. Данные не изменились.");
       return;
     }
     message("Обновляю файл…");
     try {
-      const updated = await api("excel", candidate, undefined, target);
+      const updated = choice === "repair"
+        ? await api("excel/repair", candidate, undefined, target, preview.repair.token)
+        : await api("excel", candidate, undefined, target);
       await refreshConnections(updated.id);
       message("Загружена версия " + updated.versions.at(-1).number + ". Активные проверки поставлены в очередь.");
     } finally {
