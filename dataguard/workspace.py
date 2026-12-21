@@ -385,6 +385,8 @@ class State:
                     record_first_check(db, connection_id, table, passed, findings)
                 db.execute("UPDATE mart_monitors SET snapshot = ? WHERE connection_id = ? AND table_name = ?",
                            (json.dumps(snapshot, ensure_ascii=False), connection_id, table))
+            if scheduled_source is not None:
+                self.finish_schedule(db, connection_id, table)
             return {
                 "observations": observations, "observed_at": observed,
                 "previous_at": previous[1] if previous is not None else None, "changes": changes,
@@ -415,6 +417,13 @@ class State:
                 record_first_check(db, connection_id, table, False)
                 db.execute("UPDATE mart_monitors SET snapshot = ? WHERE connection_id = ? AND table_name = ?",
                            (json.dumps(before, ensure_ascii=False), connection_id, table))
+                self.finish_schedule(db, connection_id, table)
+
+    @staticmethod
+    def finish_schedule(db, connection_id, table):
+        # Both callers verified the attempt under BEGIN IMMEDIATE.
+        db.execute("""UPDATE mart_watch_settings SET next_at = ? + interval_seconds
+                      WHERE connection_id = ? AND table_name = ?""", (time.time(), connection_id, table))
 
     @staticmethod
     def record_point(db, connection_id, table, observed, rows, issues):

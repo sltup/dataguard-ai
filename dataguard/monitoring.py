@@ -226,7 +226,7 @@ class MonitorWorker:
         while not self.stop.wait(0.35):
             try:
                 self.check_due()
-            except sqlite3.OperationalError:
+            except sqlite3.DatabaseError:
                 continue
 
     def check_due(self):
@@ -247,36 +247,39 @@ class MonitorWorker:
 
     def check(self, task):
         owner, username, connection_id, table, limit, requires_secret, stored_profile, due_at = task
-        # A second worker may have finished this schedule between listing and slot acquisition.
-        # Release SQLite before connecting to the remote warehouse.
+        # Commit a fallback deadline before remote I/O. It also identifies this
+        # attempt, so a pause or reschedule invalidates the in-flight result.
         with self.state.transaction() as db:
-            if not db.execute("""
-                SELECT 1 FROM mart_watch_settings s JOIN connections c ON c.id=s.connection_id
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT s.interval_seconds FROM mart_watch_settings s JOIN connections c ON c.id=s.connection_id
                 WHERE s.connection_id=? AND s.table_name=? AND s.enabled=1 AND s.next_at=?
                     AND c.user_id=? AND c.profile=?
-            """, (connection_id, table, due_at, owner, stored_profile)).fetchone():
+            """, (connection_id, table, due_at, owner, stored_profile)).fetchone()
+            if not row:
                 return False
+            deadline = time.time() + row[0]
+            db.execute("UPDATE mart_watch_settings SET next_at=? WHERE connection_id=? AND table_name=?",
+                       (deadline, connection_id, table))
         password = os.environ.get(credential_key(connection_id, owner, stored_profile), "")
+        if requires_secret and not password:
+            return True
         started = time.monotonic()
         try:
-            if requires_secret and not password:
-                return True
             profile = self.state.source_profile(owner, json.loads(stored_profile))
             if profile["engine"] == "sqlite":
                 profile["_owner"] = username
             report = profile_table(profile, password, table, limit)
-            duration_ms = round((time.monotonic() - started) * 1000)
-            self.state.observe_mart(owner, connection_id, table, report, register=False,
-                                    scheduled_source=stored_profile, scheduled_at=due_at, duration_ms=duration_ms)
         except Exception as error:
             cause = error.code if isinstance(error, SourceError) and error.code in READ_FAILURES else "unavailable"
-            self.state.monitor_failed(owner, connection_id, table, stored_profile, due_at,
-                                      cause=cause, duration_ms=round((time.monotonic() - started) * 1000))
-        finally:
-            with self.state.transaction() as db:
-                db.execute("""
-                    UPDATE mart_watch_settings SET next_at = ? + interval_seconds
-                    WHERE connection_id = ? AND table_name = ? AND enabled = 1 AND next_at = ?
-                      AND EXISTS (SELECT 1 FROM connections c WHERE c.id = ? AND c.user_id = ? AND c.profile = ?)
-                """, (time.time(), connection_id, table, due_at, connection_id, owner, stored_profile))
+        else:
+            try:
+                self.state.observe_mart(owner, connection_id, table, report, register=False,
+                                        scheduled_source=stored_profile, scheduled_at=deadline,
+                                        duration_ms=round((time.monotonic() - started) * 1000))
+                return True
+            except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+                cause = "unavailable"
+        self.state.monitor_failed(owner, connection_id, table, stored_profile, deadline,
+                                  cause=cause, duration_ms=round((time.monotonic() - started) * 1000))
         return True

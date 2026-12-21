@@ -1,5 +1,6 @@
 import http.client
 import json
+import sqlite3
 import threading
 import time
 import unittest
@@ -217,6 +218,64 @@ class ClusterRuntimeTest(unittest.TestCase):
             self.server.monitor_worker.check_due()
             self.server.monitor_worker.check_due()
             self.assertEqual(read.call_count, 2)
+
+    def test_checkpoint_incomplete_report_does_not_stop_next_check(self):
+        self.server.monitor_stop.set()
+        worker = self.server.monitor_worker
+        worker.join()
+        report = self.schedule_clusters()
+        with self.server.state.transaction() as db:
+            db.execute("UPDATE mart_watch_settings SET next_at=0")
+        with patch("dataguard.monitoring.profile_table", side_effect=[{}, report]):
+            worker.check_due()
+            worker.check_due()
+        for owner, failures in [(self.first, 1), (self.second, 0)]:
+            item, = self.call("monitor/overview", cookie=owner)[2]["monitors"]
+            self.assertEqual(item["last_attempt"]["failures"], failures)
+
+    def test_checkpoint_survives_failed_commit_without_partial_results(self):
+        self.server.monitor_stop.set()
+        worker = self.server.monitor_worker
+        worker.join()
+        report = self.schedule_clusters()
+        state = self.server.state
+
+        def snapshot(db):
+            return [db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
+                    for table in ("mart_monitors", "monitor_points", "monitor_incidents")]
+
+        with state.transaction() as db:
+            db.execute("UPDATE mart_watch_settings SET next_at=0")
+            db.execute("""
+                CREATE TRIGGER fail_finish BEFORE UPDATE OF next_at ON mart_watch_settings
+                WHEN OLD.next_at > 0
+                BEGIN SELECT RAISE(ABORT, 'failed schedule commit'); END
+            """)
+            initial = snapshot(db)
+        deadlines = []
+
+        def read(profile, *_):
+            connection = 1 if profile["engine"] == "impala" else 2
+            with state.transaction() as other:
+                deadlines.append(other.execute(
+                    "SELECT next_at FROM mart_watch_settings WHERE connection_id=?", (connection,)
+                ).fetchone()[0])
+            if connection == 2:
+                raise TimeoutError()
+            return report
+
+        start = time.time()
+        with patch("dataguard.monitoring.profile_table", side_effect=read) as source:
+            for _ in range(2):
+                with self.assertRaisesRegex(sqlite3.IntegrityError, "failed schedule commit"):
+                    worker.check_due()
+            worker.check_due()
+            self.assertEqual(source.call_count, 2)
+        self.assertGreaterEqual(min(deadlines), start + 600)
+        with state.transaction() as db:
+            self.assertEqual(snapshot(db), initial)
+            self.assertEqual([row[0] for row in db.execute(
+                "SELECT next_at FROM mart_watch_settings ORDER BY connection_id")], deadlines)
 
     def test_scheduled_stale_tasks_do_not_repeat_distributed_queries(self):
         self.server.monitor_stop.set()
