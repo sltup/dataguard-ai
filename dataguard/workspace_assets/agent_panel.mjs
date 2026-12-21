@@ -87,7 +87,7 @@ export function setupAgentPanel({ search, openSource, view = document }) {
     el("agent-project").hidden = Boolean(incident || regulation.value);
     el("agent-regulation-help").hidden = !regulation.value;
     el("agent-regulation-help").textContent = library
-      ? "Введи код, например Н6 или LCR, либо слова из публикации. Проверяй редакцию и применимость."
+      ? "Введи Н6, LCR, номер акта или «Изменения 590-П». Проверяй редакцию и применимость."
       : !sources.size ? "Сначала загрузи отчёт Excel или CSV в «Мои подключения»."
       : "Одна строка на дату. Значения в процентах, например 8 для 8%. Период с 01.01 по 18.12.2026.";
     submit.textContent = check ? "Проверить нормативы" : "Найти ответ";
@@ -175,20 +175,31 @@ export function setupAgentPanel({ search, openSource, view = document }) {
       title.textContent = fact.kind === "monitor_event"
         ? fact.title + " · " + new Date(fact.observed_at).toLocaleString("ru")
         : fact.project + " · " + fact.title;
+      const category = { data_quality: "Качество данных", regulatory_threshold: "Отклонение от норматива",
+        benchmark: "Отклонение от ориентира Basel", review: "Уточнить условия" }[fact.signal];
+      if (category) title.textContent = category + " · " + fact.title;
       item.append(title);
       if (fact.summary !== response.answer || response.decision === "unknown") {
         const body = view.createElement("p");
         body.textContent = fact.summary;
         item.append(body);
       }
-      if (["regulation", "publication"].includes(fact.kind) && /^https:\/\/www\.(cbr\.ru|bis\.org)\//.test(fact.url)) {
+      if (["regulation", "publication"].includes(fact.kind) && /^https:\/\/((?:www\.)?cbr\.ru|www\.bis\.org)\//.test(fact.url)) {
         const link = view.createElement("a");
         link.href = fact.url;
         link.target = "_blank";
         link.rel = "noopener noreferrer";
         link.textContent = fact.document ? fact.document + " · " + fact.clause + " ↗" : fact.clause + " ↗";
         item.setAttribute("data-check", fact.status || "reference");
-        if (fact.local_pdf && Number.isInteger(fact.page)) {
+        if (/^(?:official)?[0-9]+$/.test(fact.cbr_pdf) && /^[a-f0-9]{64}$/.test(fact.sha256)) {
+          const local = view.createElement("a");
+          const page = Number.isInteger(fact.page) && fact.page > 0 ? fact.page : null;
+          local.href = `/api/agent/cbr/${fact.cbr_pdf}/${fact.sha256}.pdf` + (page ? "#page=" + page : "");
+          local.target = "_blank";
+          local.rel = "noopener noreferrer";
+          local.textContent = "Открыть локальный PDF" + (page ? " · с. " + page : "");
+          item.append(local, " · ");
+        } else if (fact.local_pdf && Number.isInteger(fact.page)) {
           const local = view.createElement("a");
           local.href = "/api/agent/basel.pdf#page=" + fact.page;
           local.target = "_blank";

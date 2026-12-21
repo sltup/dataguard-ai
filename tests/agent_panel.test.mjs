@@ -261,3 +261,21 @@ test("regulatory mode binds scope and date to the selected import and clears sta
   agent.setAccount(null);
   assert.equal(scope.value, "");
 });
+
+test("CBR publication opens its own local version and the official source", async () => {
+  const { view, el, submit } = workspace();
+  const sha256 = "a".repeat(64);
+  const url = "https://cbr.ru/Crosscut/LawActs/File/42#page=2";
+  const agent = setupAgentPanel({ view, search: async () => ({answer:"Акт",
+    evidence:[{kind:"publication", title:"112-П", clause:"с. 2", page:2, summary:"Акт",
+      cbr_pdf:"42", sha256, url}]}) });
+  agent.setAccount("owner");
+  const scope = el("agent-regulation");
+  scope.value = "library";
+  scope.dispatchEvent(new Event("change"));
+  el("agent-question").value = "112-П";
+  submit();
+  await setImmediate();
+  const links = el("agent-search-results").children[0].children.map(x => x.href).filter(Boolean);
+  assert.deepEqual(links, ["/api/agent/cbr/42/" + sha256 + ".pdf#page=2", url]);
+});

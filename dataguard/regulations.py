@@ -1,6 +1,7 @@
 """Deterministic screening of reported ratios in percentage points, independent of any LLM."""
 
 import re
+from statistics import median
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import date
@@ -8,6 +9,7 @@ from decimal import Decimal, localcontext
 
 from .agent_memory import project_name
 from .excel_source import open_sandbox, quoted
+from . import cbr
 from .regulatory_index import DOCUMENTS, search_pages
 from .basel import REFERENCE, search_basel
 from .basel_updates import update_facts
@@ -89,7 +91,7 @@ BASEL = (
 )
 RULES = {"basic": BASIC, "universal": UNIVERSAL, "group": GROUP, "systemic": UNIVERSAL + SINGLE_LIQUIDITY,
          "systemic_group": GROUP + GROUP_LIQUIDITY, "basel": BASEL}
-PRIORITY = {"outside": 0, "review": 1, "invalid": 2, "within": 3, "missing": 4}
+PRIORITY = {"outside": 0, "suspect": 1, "review": 1, "invalid": 2, "within": 3, "missing": 4}
 
 
 def canonical(value):
@@ -109,6 +111,8 @@ BASEL_TOPICS = (
 
 
 def lookup(question):
+    if re.fullmatch(r"(?:обновления|изменения) ЦБ(?: РФ)?[?]?", question.strip(), re.I):
+        return cbr.search(question)
     if re.search(r"\b(?:изменени|изменил|обновил|обновлен|обновлён)", question, re.I) and re.search(r"\b(?:BIS|Basel|Базел\w*)\b", question, re.I):
         return update_facts()
     if REFERENCE.search(question) and re.search(r"\b(?:текст|PDF|BIS)\b", question, re.I):
@@ -132,6 +136,10 @@ def lookup(question):
         return cards
     if REFERENCE.search(question):
         return search_basel(question)
+    if cbr.CODE.search(question.replace("‑", "-").replace("–", "-")):
+        focused = re.search(r"поправк|изменен|отмен|текст|ликвидност|капитал", question, re.I)
+        if focused or not any(doc.title.split()[0] in documents for doc in DOCUMENTS.values()):
+            return cbr.search(question)
     if documents:
         matches = [doc for doc in DOCUMENTS.values() if doc.title.split()[0] in documents]
     elif question.casefold().strip() in {"базель", "basel", "basel framework"}:
@@ -142,7 +150,9 @@ def lookup(question):
         if re.search(r"\b(?:BIS|Basel|Базел\w*)\b", question, re.I) and re.search("[а-яё]", question, re.I):
             topics = [ref for pattern, ref in BASEL_TOPICS if re.search(pattern, question, re.I)]
             return search_basel(" ".join(topics)) if topics else []
-        return search_basel(question) or search_pages(question)
+        if re.search(r"\bЦБР?\b|Банка России", question, re.I):
+            return cbr.search(question) or search_pages(question)
+        return search_basel(question) or cbr.search(question) or search_pages(question)
     return [dict(kind="publication", project="Архив публикаций", title=doc.title, page=doc.first,
                  clause=f"PDF, с. {doc.first}", url=doc.url + f"#page={doc.first}",
                  summary=f"{doc.title} · страницы {doc.first}–{doc.last}. Проверь редакцию на отчётную дату.")
@@ -159,15 +169,14 @@ def number(value):
 def compare(rule, fields):
     card = rule.card()
     candidates = [v for k, v in fields.items() if re.sub(r"_\d+$", "", canonical(k)) == rule.code]
-    summary = f"Порог {rule.bound}%"
     if not candidates or len(candidates) == 1 and candidates[0] in (None, ""):
-        return dict(**card, status="missing", summary=summary + " · нет значения")
+        return dict(**card, status="missing", signal="data_quality", summary="Нет оценки · нет значения на дату")
     try:
         if len(candidates) != 1 or not any(canonical(k) == rule.code for k in fields):
-            raise ValueError("Ambiguous input")
+            return dict(**card, status="invalid", signal="data_quality", summary="Неоднозначный столбец · проверь дубли названий")
         value = number(candidates[0])
     except ValueError:
-        return dict(**card, status="invalid", summary=summary + " · проверь число и дубли столбца")
+        return dict(**card, status="invalid", signal="data_quality", summary="Неверный формат · ожидается число в процентах")
     with localcontext() as context:
         context.prec = 48
         margin = value - Decimal(card["limit_pct"])
@@ -179,14 +188,51 @@ def compare(rule, fields):
     if rule.code == "LCR" and margin < 0:
         status = "review"
     label = {"outside": "Отклонение", "within": "В пределах порога", "review": "Уточни условия стресса"}[status]
-    return dict(**card, status=status, value_pct=str(value), margin_pp=str(margin),
+    signal = ("benchmark" if rule.source == "basel" else "regulatory_threshold") if status == "outside" else status
+    return dict(**card, status=status, signal=signal, value_pct=str(value), margin_pp=str(margin),
                 summary=f"{label} · факт {value:f}% · порог {rule.bound}% · запас {margin:+f} п.п.")
 
 
-def assess(scope, day, fields):
+def historical_warning(rule, current, history):
+    if "value_pct" not in current:
+        return None
+    values = []
+    for fields in history:
+        prior = compare(rule, fields)
+        if "value_pct" in prior:
+            values.append(Decimal(prior["value_pct"]))
+    if len(values) < 6:
+        return None
+    value = Decimal(current["value_pct"])
+    center = median(values)
+    mad = median(abs(v - center) for v in values)
+    # A relative floor keeps small rounding changes quiet even if MAD is zero.
+    if abs(value - center) <= max(9 * mad, abs(center) / 2, Decimal("0.5")):
+        return None
+    reason = "Резкий сдвиг. Сверь исходные суммы и полноту загрузки."
+    if value == 0:
+        reason = "Обнуление. Проверь замену пропусков нулями."
+    elif center and (95 <= value / center <= 105 or 95 <= center / value <= 105):
+        reason = "Масштаб изменился примерно в 100 раз. Сверь проценты и доли."
+    return dict(**rule.card(), status="suspect", signal="data_quality", history_count=len(values),
+                value_pct=current["value_pct"], median_pct=str(center), mad_pp=str(mad),
+                summary=f"Возможная ошибка данных · {value:f}% при медиане {center:f}% за {len(values)} срезов. {reason}")
+
+
+def assess(scope, day, fields, *, history=()):
     if scope not in RULES or not START <= date.fromisoformat(day) <= SNAPSHOT:
         raise ValueError("Unsupported scope or date")
-    return sorted((compare(rule, fields) for rule in RULES[scope]), key=lambda f: PRIORITY[f["status"]])
+    checks = []
+    for rule in RULES[scope]:
+        result = compare(rule, fields)
+        warning = historical_warning(rule, result, history)
+        if not warning or result["status"] != "within":
+            if warning:
+                result["summary"] += " Подтверди исходные данные."
+            checks.append(result)
+        if warning:
+            checks.append(warning)
+    return sorted(checks, key=lambda f: PRIORITY[f["status"]])
 
 
 def check_sheet(profile, table, scope, day):
@@ -200,7 +246,7 @@ def check_sheet(profile, table, scope, day):
                     "WHERE table_schema='main' AND table_name=?", [table]).fetchall()]
             dates = [c for c in cols if re.fullmatch(r"(?:date|report_date|отчетная дата|отчётная дата|дата)(?:_\d+)?", c, re.I)]
             if len(dates) != 1:
-                return [], "Нужен один столбец отчётной даты, например date."
+                return [], "Качество данных · нужен один столбец отчётной даты, например date."
             codes = {rule.code for rule in RULES[scope]}
             metrics = [c for c in cols if re.sub(r"_\d+$", "", canonical(c)) in codes]
             if not metrics:
@@ -208,15 +254,28 @@ def check_sheet(profile, table, scope, day):
             fields = ", ".join(quoted(c) for c in metrics)
             rows = db.execute(f"SELECT {fields} FROM {quoted(table)} WHERE CAST({quoted(dates[0])} AS VARCHAR)=? LIMIT 2",
                               [day]).fetchall()
+            previous = []
+            if len(rows) == 1:
+                stamp = quoted(dates[0])
+                # Keep at most one observation per strictly earlier business date.
+                previous = db.execute(f"""
+                    SELECT {fields} FROM {quoted(table)}
+                    WHERE TRY_CAST({stamp} AS DATE) < CAST(? AS DATE)
+                    QUALIFY count(*) OVER (PARTITION BY TRY_CAST({stamp} AS DATE)) = 1
+                    ORDER BY TRY_CAST({stamp} AS DATE) DESC LIMIT 12
+                """, [day]).fetchall()
     except duckdb.Error:
         return [], "Не удалось прочитать отчёт."
     if len(rows) != 1:
-        return [], "Нужна ровно одна строка на выбранную дату в формате ГГГГ-ММ-ДД."
-    checks = assess(scope, day, dict(zip(metrics, rows[0], strict=True)))
+        issue = "дубли отчётной даты" if rows else "нет строки на выбранную дату"
+        return [], f"Качество данных · {issue}. Для сверки нужна одна строка на {day}."
+    checks = assess(scope, day, dict(zip(metrics, rows[0], strict=True)),
+                    history=[dict(zip(metrics, row, strict=True)) for row in previous])
     states = [f["status"] for f in checks]
     gaps = states.count("missing") + states.count("invalid")
     summary = (f"{SCOPES[scope]} · {day}\nЗа порогом — {states.count('outside')} · уточнить — {states.count('review')} · "
-               f"в пределах — {states.count('within')} · без оценки — {gaps}.\n"
+               f"в пределах — {states.count('within')}.\n"
+               f"Качество данных · без оценки — {gaps}, подозрительных сдвигов — {states.count('suspect')}.\n"
                "Сверка готовых коэффициентов без надбавок и исключений. Не заключение о соответствии.")
     source = dict(kind="sheet", ref=profile["id"], table=table, project=project_name(profile),
                   title=f'{profile["label"]} · {table}', operation="regulations", scope=scope,

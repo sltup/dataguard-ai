@@ -3,7 +3,7 @@ import { setupOneCFiles } from "./one_c_files.mjs";
 import { setupOneC } from "./one_c_demo.mjs";
 import { openSchema, setupRules } from "./custom_rules.mjs";
 import { setupInvestigations } from "./investigations.mjs";
-import { attemptLabel, condition, historyStrip, renderBudget, renderDebt, renderSales, renderOverview, tip } from "./monitor_dashboard.mjs";
+import { incidentCategory, attemptLabel, condition, historyStrip, renderBudget, renderDebt, renderSales, renderOverview, tip } from "./monitor_dashboard.mjs";
 import { setupAgentPanel } from "./agent_panel.mjs";
 
 const el = (id) => document.getElementById(id);
@@ -403,7 +403,7 @@ function addIncident(event, live) {
   const open = document.createElement("a");
   open.className = "source-link";
   open.href = "#incident-details";
-  open.textContent = event.label;
+  open.textContent = incidentCategory(event.code) + " · " + event.label;
   open.addEventListener("click", e => {
     e.preventDefault();
     void openIncidentDetails(event.incident_id);

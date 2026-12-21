@@ -11,6 +11,33 @@ class RegulationsTest(unittest.TestCase):
     def results(self, scope, fields, day="2026-11-30"):
         return {f["code"]: f for f in assess(scope, day, fields)}
 
+    def test_separate_signals_for_quality_threshold_and_guidance(self):
+        rows = self.results("basic", {"Н6":23, "Н3":"ошибка", "Н1.0":3, "N1.0":4, "Н1.2":6})
+        self.assertEqual(rows["Н6"]["signal"], "regulatory_threshold")
+        self.assertIn("221-И", rows["Н6"]["document"])
+        self.assertEqual(rows["Н1.2"]["signal"], "within")
+        for code, reason in [("Н1.0","дубл"), ("Н3","число"), ("Н25","нет значения")]:
+            self.assertEqual(rows[code]["signal"], "data_quality")
+            self.assertIn(reason, rows[code]["summary"].lower())
+            self.assertNotIn("margin_pp", rows[code])
+        self.assertEqual(self.results("basel", {"CET1":3})["CET1"]["signal"], "benchmark")
+        self.assertEqual(self.results("basel", {"LCR":92})["LCR"]["signal"], "review")
+
+    def test_separate_signals_scale_shift_and_robust_history(self):
+        history = [{"Н6":v} for v in [18, 19, 18, 17, 18, 18, 19]]
+        def risk(value, prior):
+            return {row["signal"]:row for row in assess("basic", "2026-11-30", {"Н6":value}, history=prior)
+                    if row["code"] == "Н6"}
+        scale = risk(1800, history)
+        self.assertEqual(set(scale), {"data_quality", "regulatory_threshold"})
+        self.assertIn("100", scale["data_quality"]["summary"])
+        self.assertEqual(scale["regulatory_threshold"]["value_pct"], "1800")
+        self.assertEqual(set(risk(65, history)), set(scale))
+        self.assertEqual(set(risk(21, history)), {"regulatory_threshold"})
+        self.assertEqual(set(risk(65, history[:1])), {"regulatory_threshold"})
+        for value in ("Н/Д", 0.18, 0):
+            self.assertEqual(set(risk(value, history)), {"data_quality"})
+
     def test_license_is_material_and_no_rounding_before_comparison(self):
         fields = {"H6": "23", "Н1.0": "7,99999", "Н1.2": "6", "N3": 50}
         basic = self.results("basic", fields)

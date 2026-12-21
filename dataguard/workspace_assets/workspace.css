@@ -129,7 +129,8 @@
 #agent-search-results li[data-check="outside"] { border-color: #e19c87; background: #fff7f3; }
 #agent-search-results li[data-check="outside"] p { color: #962e11; }
 #agent-search-results li[data-check="within"] { border-left: 3px solid var(--accent); }
-#agent-search-results li[data-check="review"], #agent-search-results li[data-check="invalid"] { border-color: #d3a043; }
+#agent-search-results li:is([data-check="invalid"], [data-check="missing"], [data-check="suspect"]) { border-left: 3px solid #b67708; background: #fffaeb; }
+#agent-search-results li[data-check="review"] { border-color: #d3a043; }
 #agent-search-results button { display: block; margin-top: 6px; }
 #agent-search-results details { margin-top: 8px; }
 #agent-search-results summary { color: var(--accent); cursor: pointer; }

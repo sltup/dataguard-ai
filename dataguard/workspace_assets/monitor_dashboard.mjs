@@ -365,3 +365,12 @@ export function renderSales(sales, accounting) {
   select.onchange = draw;
   draw();
 }
+
+export function incidentCategory(code) {
+  return ({
+    schema_changed: "Качество данных", empty_mart: "Качество данных",
+    accounting_findings: "Бухгалтерская сверка", budget_variance: "План-факт",
+    source_unavailable: "Доступность", rule_unavailable: "Доступность",
+    rule_breach: "Правило пользователя",
+  })[String(code).split(":")[0]] || "Мониторинг";
+}

@@ -367,6 +367,22 @@ class AgentRagTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
+    def test_offline_cbr_pdf_requires_login_and_matching_version(self):
+        digest = "a" * 64
+        url = "/api/agent/cbr/42/" + digest + ".pdf"
+        with patch("dataguard.cbr.pdf", return_value=b"%PDF-1.6 test") as get_pdf:
+            self.assertEqual(httpx.get(self.server.origin + url, trust_env=False).status_code, 401)
+            get_pdf.assert_not_called()
+            self.assertEqual(self.client.get(url).content, b"%PDF-1.6 test")
+            get_pdf.assert_called_once_with("42", digest)
+            get_pdf.side_effect = ValueError()
+            self.assertEqual(self.client.get(url).status_code, 404)
+        with patch("dataguard.cbr.search", return_value=[dict(kind="publication", project="Архив Банка России", title="112-П",
+                   summary="Проверь применимость", cbr_pdf="42", sha256=digest, page=2)]), \
+                patch("dataguard.agent_graph.external_selection", side_effect=AssertionError):
+            result = self.ask(question="112-П", regulation="library", provider="external")
+            self.assertEqual(result["evidence"][0]["cbr_pdf"], "42")
+
     def test_offline_basel_lookup_and_authorized_local_pdf(self):
         from dataguard import basel
         import hashlib
@@ -395,6 +411,16 @@ class AgentRagTest(unittest.TestCase):
                 basel.SNAPSHOT.write_bytes(b"%PDF-incorrect")
                 self.assertEqual(self.client.get(url).status_code, 503)
 
+    def test_regulation_scope_separates_historical_jump_and_breach_without_future_data(self):
+        rows = [[f"2026-{n:02}-01", 18 if n < 7 else 1800] for n in range(1, 13)]
+        book = self.upload(workbook([["date", "Н6"], *rows]))
+        result = self.ask(question="Сверка", connection_id=book["id"], table="Платежи",
+                          regulation="basic", report_date="2026-07-01")
+        signs = [r for r in result["evidence"] if r.get("code") == "Н6"]
+        self.assertEqual([r["signal"] for r in signs], ["regulatory_threshold", "data_quality"])
+        self.assertIn("100", signs[1]["summary"])
+        self.assertIn("221-И", signs[0]["document"])
+
     def test_regulation_scope_is_explicit_private_and_date_specific(self):
         book = self.upload(workbook([["date", "Н6", "Н3", "Клиент"], ["2026-11-30", 23, 50, "private-row"],
                                      ["2026-12-01", 14, 88, "x"], ["2026-12-01", 15, 89, "y"]]))
@@ -413,6 +439,9 @@ class AgentRagTest(unittest.TestCase):
         history = self.ask(question="Что я считал?", project="Казначейство")
         self.assertEqual(history["evidence"][0]["ref"], book["id"])
         self.assertIn("2026-11-30", history["answer"])
+        self.assertIn("Качество данных", result["answer"])
+        self.assertIn("дубл", self.ask(**{**body, "report_date":"2026-12-01"})["hint"].lower())
+        self.assertIn("нет строки", self.ask(**{**body, "report_date":"2026-12-02"})["hint"].lower())
         for day in ("2026-12-01", "2026-12-02", "2025-11-30"):
             self.assertEqual(self.ask(**{**body, "report_date": day})["decision"], "unknown")
         path = "/api/agent/search"

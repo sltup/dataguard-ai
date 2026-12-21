@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+import sqlite3
 import time
 from urllib.parse import parse_qs
 
@@ -138,6 +139,19 @@ def create_workspace_app(server, handler, files, request_error, cookie):
     install_rule_routes(app, server, owner, request_error)
     install_one_c_demo(app, server.state, owner, request_error)
     install_file_routes(app, server.state, owner, request_error)
+
+    @app.get("/api/agent/cbr/{doc}/{digest}.pdf")
+    def cbr_snapshot(request: Request, doc: str, digest: str):
+        from .cbr import pdf
+        owner(request)
+        try:
+            data = pdf(doc, digest)
+        except (OSError, ValueError, sqlite3.Error):
+            raise request_error(404, "Версия публикации ЦБ отсутствует или повреждена.") from None
+        return Response(data, media_type="application/pdf", headers={
+            "Content-Disposition": f'inline; filename="cbr-{doc}.pdf"',
+            "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox",
+        })
 
     @app.get("/api/agent/basel.pdf")
     def basel_snapshot(request: Request):

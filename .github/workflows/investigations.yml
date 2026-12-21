@@ -36,6 +36,7 @@ jobs:
         run: pg_virtualenv env DATAGUARD_TEST_ONE_C_PG=dbname=postgres python -m unittest discover -s tests -p test_one_c_demo.py
       - run: python -m unittest discover -s tests -p test_agent_rag.py
       - run: python -m unittest discover -s tests -p test_analysis_cache.py
+      - run: python -m unittest discover -s tests -p test_cbr.py
       - run: python -m unittest discover -s tests -p test_regulations.py
       - run: node --test tests/file_preview.test.mjs tests/agent_panel.test.mjs tests/monitor_dashboard.test.mjs tests/custom_rules.test.mjs tests/one_c_demo.test.mjs
       - run: python -m dataguard.investigations

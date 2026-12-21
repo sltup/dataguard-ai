@@ -53,3 +53,11 @@ test("monitor attempt explains repeated failures and distinguishes successful re
   assert.doesNotMatch(attemptLabel({...attempt, failures:0, cause:null, detail:null}), /сбо|Блокировк/i);
   assert.equal(attemptLabel(null), "");
 });
+
+test("monitor feed separates data issues, service failures and user rules", async () => {
+  const { incidentCategory } = await import("../dataguard/workspace_assets/monitor_dashboard.mjs");
+  assert.equal(incidentCategory("schema_changed"), "Качество данных");
+  assert.equal(incidentCategory("source_unavailable"), "Доступность");
+  assert.equal(incidentCategory("rule_breach:12"), "Правило пользователя");
+  assert.equal(incidentCategory("budget_variance"), "План-факт");
+});
