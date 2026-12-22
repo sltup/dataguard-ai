@@ -37,10 +37,10 @@
 
 Выполняй команды из корня проекта после [установки приложения](../README.md#быстрый-старт). Для извлечения текста нужен Poppler с командой `pdftotext`. Для старых DOC установи antiword, на macOS также поддерживается textutil. Предусмотри место для оригиналов, временного индекса и скачанного архива.
 
-**Восстановление без сети.** Скачай все части выпуска, включая `sources.zip`, `verified.zip` и `SHA256SUMS`, в одну папку. Ни один ZIP не нужно распаковывать вручную. В чистом рабочем пространстве выполни команды ниже. Вместо `./cbr-release` укажи свою папку.
+**Восстановление без сети.** Скачай все части [выпуска 21.12.2026](https://github.com/sltup/dataguard-ai/releases/tag/cbr-2026-12-21), включая `sources.zip`, `verified.zip` и `SHA256SUMS`, в одну папку. Ни один ZIP не нужно распаковывать вручную. В чистом рабочем пространстве выполни команды ниже. Вместо `./var/cbr-release` укажи свою папку. Для загрузки всех частей одной командой на компьютере с доступом к GitHub используй `gh release download cbr-2026-12-21 --repo sltup/dataguard-ai --dir ./var/cbr-release`.
 
 ```bash
-.venv/bin/python -m dataguard.cbr restore --release ./cbr-release
+.venv/bin/python -m dataguard.cbr restore --release ./var/cbr-release
 .venv/bin/python -m dataguard.cbr report
 ```
 
