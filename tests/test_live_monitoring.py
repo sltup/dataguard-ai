@@ -40,6 +40,169 @@ class LiveMonitoringTest(unittest.TestCase):
         self.assertEqual(status, 201)
         return headers["Set-Cookie"].split(";", 1)[0]
 
+    def schema_source(self):
+        import os
+        root = Path(self.server.state.path).parent
+        directory = root / "monitor_demo"
+        directory.mkdir()
+        self.source = directory / "test.sqlite3"
+        with closing(sqlite3.connect(self.source)) as db, db:
+            db.executescript("""
+                CREATE TABLE raw (product_type TEXT, outstanding_principal NUMERIC, client TEXT);
+                INSERT INTO raw VALUES ('mortgage', -5, 'private-name'), ('mortgage', 4, 'private-name');
+                CREATE VIEW credit AS SELECT * FROM raw;
+                CREATE TABLE other (x TEXT);
+            """)
+        env = patch.dict(os.environ, {"DATAGUARD_SQLITE_ROOT": str(root)})
+        env.start()
+        self.addCleanup(env.stop)
+        status, _, info = self.call("connections", {"label": "Test", "engine": "sqlite",
+                                                    "database": self.source.name}, self.owner)
+        self.assertEqual(status, 201)
+        return {"id": info["id"]}
+
+    def schema_post(self, part, values, status=200, cookie=None):
+        code, _, data = self.call("monitor/schema/" + part, values, cookie or self.owner)
+        self.assertEqual(code, status, data)
+        return data
+
+    def test_schema_review_and_apply_with_per_mart_controls(self):
+        source = self.schema_source()
+        catalog = self.schema_post("catalog", source)
+        items = {i["table"]: i for i in catalog["items"]}
+        self.assertEqual(set(items), {"credit", "raw", "other"})
+        self.assertFalse(catalog["limited"])
+        plans = {}
+        for name, item in items.items():
+            body = {**source, "table": name, "ticket": item["ticket"]}
+            plan = self.schema_post("preview", body)
+            self.assertNotIn("private-name", str(plan))
+            plans[name] = {**body, "plan": plan["plan"], "interval_seconds": 7200, "mode": "auto"}
+            if name == "other":
+                self.assertEqual(plan["product"], "Тип не определён")
+                self.assertEqual(plan["checks"], [])
+            else:
+                self.assertIn("Отрицательный основной долг", plan["checks"])
+        self.assertEqual(self.call("monitors", cookie=self.owner)[2], [])
+        self.schema_post("apply", plans["credit"])
+        self.schema_post("apply", dict(plans["raw"], mode="basic"))
+        watches = {i["table"]: i for i in self.call("monitors", cookie=self.owner)[2]}
+        self.assertEqual(set(watches), {"credit", "raw"})
+        self.assertEqual(watches["credit"]["interval_seconds"], 7200)
+        self.assertEqual(len(watches["credit"]["issues"]), 1)
+        self.assertFalse(watches["raw"]["issues"])
+        for table in watches:
+            self.call("profile", dict(source, table=table), self.owner)
+        refreshed = {i["table"]: i for i in self.call("monitors", cookie=self.owner)[2]}
+        self.assertFalse(refreshed["raw"]["issues"])
+        self.assertEqual(len(refreshed["credit"]["issues"]), 1)
+        self.call("monitor/settings", dict(source, table="credit", enabled=False), self.owner)
+        self.schema_post("apply", plans["credit"], 409)
+        updated = self.schema_post("catalog", source)
+        existing = next(i["existing"] for i in updated["items"] if i["table"] == "credit")
+        self.assertFalse(existing["enabled"])
+        self.assertEqual(existing["interval_seconds"], 7200)
+        self.assertFalse(self.call("monitors", cookie=self.other)[2])
+
+    def test_schema_rejects_foreign_tampered_expired_changed_and_busy_requests(self):
+        source = self.schema_source()
+        self.schema_post("catalog", source, 404, self.other)
+        item = self.schema_post("catalog", source)["items"][0]
+        body = dict(source, table=item["table"], ticket=item["ticket"])
+        self.schema_post("preview", body, 404, self.other)
+        self.schema_post("preview", dict(body, table="raw; DROP TABLE other"), 409)
+        self.schema_post("preview", dict(body, ticket="invalid"), 409)
+        plan = self.schema_post("preview", body)
+        apply = dict(body, plan=plan["plan"], mode="auto", interval_seconds=3600)
+        self.schema_post("apply", apply, 404, self.other)
+        for key, value in (("mode", "execute"), ("interval_seconds", True), ("sql", "select *")):
+            self.schema_post("apply", dict(apply, **{key: value}), 400)
+        self.schema_post("apply", dict(apply, plan="wrong"), 409)
+        with patch("dataguard.schema_monitor.now", return_value=2**40):
+            self.schema_post("apply", apply, 409)
+        with self.server.jobs.monitor_slot(1, self.server.state.connection(1, source["id"]), source["id"]):
+            self.schema_post("preview", body, 429)
+        with closing(sqlite3.connect(self.source)) as db, db:
+            db.execute("ALTER TABLE raw ADD COLUMN new_field TEXT")
+        self.schema_post("apply", apply, 409)
+        self.assertEqual(self.call("monitors", cookie=self.owner)[2], [])
+
+    def test_schema_large_catalog_does_not_stop_at_picker_limit_or_query_rows(self):
+        source = self.schema_source()
+        with closing(sqlite3.connect(self.source)) as db, db:
+            for index in range(250):
+                db.execute(f"CREATE TABLE t{index} (x TEXT)")
+        with patch("dataguard.table_source.NativeReader.sample", side_effect=AssertionError):
+            data = self.schema_post("catalog", source)
+        self.assertEqual(len(data["items"]), 253)
+        self.assertFalse(data["limited"])
+
+    def test_schema_edit_policy_stale_write_and_unresolved_incident(self):
+        source = self.schema_source()
+        item = self.schema_post("catalog", source)["items"][0]
+        body = dict(source, table=item["table"], ticket=item["ticket"])
+        plan = self.schema_post("preview", body)
+        self.schema_post("apply", dict(body, plan=plan["plan"], mode="basic", interval_seconds=3600))
+        watch = self.schema_post("catalog", source)["items"][0]["existing"]
+        self.assertIn("Отрицательный основной долг", watch["checks"])
+        request = dict(source, table=item["table"], mode="auto", revision=watch["revision"])
+        status, _, changed = self.call("monitor/settings", request, self.owner)
+        self.assertEqual(status, 200)
+        self.assertEqual(changed["mode"], "auto")
+        self.assertEqual(self.call("monitor/settings", dict(request, enabled=False), self.owner)[0], 409)
+        self.assertEqual(self.call("profile", dict(source, table=item["table"]), self.owner)[0], 200)
+        self.assertEqual(self.call("monitor/settings", dict(request, mode="basic",
+                         revision=changed["revision"]), self.owner)[0], 409)
+        self.assertTrue(self.call("monitors", cookie=self.owner)[2][0]["issues"])
+
+    def test_schema_logout_during_read_cancels_registration_and_session_reuse(self):
+        source = self.schema_source()
+        item = self.schema_post("catalog", source)["items"][0]
+        body = dict(source, table=item["table"], ticket=item["ticket"])
+        plan = self.schema_post("preview", body)
+        apply = dict(body, plan=plan["plan"], mode="auto", interval_seconds=3600)
+
+        def logout_after_read(*args):
+            result = profile_table(*args)
+            self.server.state.logout(self.owner.split("=", 1)[1])
+            return result
+
+        with patch("dataguard.schema_monitor.profile_table", side_effect=logout_after_read):
+            self.schema_post("apply", apply, 401)
+        _, headers, _ = self.call("login", {"username": "monitor_demo", "password": "test-monitor-passphrase"})
+        fresh = headers["Set-Cookie"].split(";", 1)[0]
+        self.assertEqual(self.call("monitors", cookie=fresh)[2], [])
+        self.schema_post("apply", apply, 409, fresh)
+
+    def test_schema_remote_sources_require_tls_and_use_small_samples_without_an_advisor(self):
+        for engine in ("impala", "greenplum"):
+            config = dict(label=engine, engine=engine, host="warehouse.example", database="db",
+                          schema="sales", username="reader")
+            unsafe = self.call("connections", dict(config, tls=False), self.owner)[2]
+            self.schema_post("catalog", {"id": unsafe["id"]}, 400)
+            saved = self.call("connections", dict(config, tls=True), self.owner)[2]
+            source = {"id": saved["id"], "password": "synthetic-only"}
+            with patch("dataguard.schema_monitor.source_reader") as reader:
+                reader.return_value.__enter__.return_value.tables.return_value = [("daily",)]
+                catalog = self.schema_post("catalog", source)
+            self.assertEqual(catalog["interval_seconds"], 3600)
+            item = catalog["items"][0]
+            report = dict(product={"id": "unknown"}, columns=[], columns_limited=False,
+                          sample={"limited": True}, checks=[])
+            with patch("dataguard.schema_monitor.profile_table", return_value=report) as read:
+                result = self.schema_post("preview", dict(source, **item))
+                self.assertEqual(read.call_args.args[2:], ("daily", 300))
+                self.assertEqual(read.call_args.kwargs, {})
+            self.assertNotIn("synthetic-only", str((catalog, result)))
+
+    def test_schema_product_signal_does_not_close_on_incomplete_or_unmeasured_data(self):
+        check = {"id": "zero_payment", "evaluated": 10, "violations": 0}
+        before = {"active_issues": ["product_findings"], "product_open_checks": {"zero_payment": 10}}
+        for count, measured, expected in [(None, 10, None), (1, 1, None), (10, 0, None), (10, 10, False)]:
+            snapshot = dict(schema=[], row_count=count, sample_has_rows=True,
+                            product_checks=[dict(check, evaluated=measured)])
+            self.assertIs(observation_conditions(snapshot, before).get("product_findings"), expected)
+
     def test_workspace_is_one_fastapi_application_including_stream_files_and_jobs(self):
         from fastapi import FastAPI
         import asyncio

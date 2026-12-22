@@ -369,6 +369,7 @@ export function renderSales(sales, accounting) {
 export function incidentCategory(code) {
   return ({
     schema_changed: "Качество данных", empty_mart: "Качество данных",
+    product_findings: "Проверка продукта",
     accounting_findings: "Бухгалтерская сверка", budget_variance: "План-факт",
     source_unavailable: "Доступность", rule_unavailable: "Доступность",
     rule_breach: "Правило пользователя",

@@ -15,6 +15,7 @@ MAX_INTERVAL = 86400
 LABELS = {
     "rule_breach": "Нарушено пользовательское правило",
     "rule_unavailable": "Нет результата пользовательской проверки",
+    "product_findings": "Отклонение в выборке продукта",
     "schema_changed": "Изменилась схема витрины",
     "empty_mart": "Витрина опустела",
     "accounting_findings": "Финансовая проверка выявила нарушения",
@@ -77,23 +78,28 @@ def observation_conditions(snapshot, before):
     snapshot["budget_open"] = sorted(pending)
     if coverage:
         conditions["budget_variance"] = bool(pending)
-    outstanding = {}
-    if "accounting_findings" in before.get("active_issues", ()):
-        outstanding.update(before.get("accounting_open_checks") or {
-            check: 1 for check, count in (before.get("accounting_findings") or {}).items() if count
-        })
-    measured = {check["id"]: check for check in snapshot.get("accounting_checks", ())
-                if check["evaluated"] > 0}
-    failed = {key: check["evaluated"] for key, check in measured.items() if check["violations"]}
-    if failed:
-        conditions["accounting_findings"] = True
-        for key, coverage in failed.items():
-            outstanding[key] = max(outstanding.get(key, 0), coverage)
-    elif measured and all(key in measured and measured[key]["evaluated"] >= coverage
-                          for key, coverage in outstanding.items()):
-        conditions["accounting_findings"] = False
-        outstanding.clear()
-    snapshot["accounting_open_checks"] = outstanding
+    for kind in ("accounting", "product"):
+        code = kind + "_findings"
+        checks = kind + "_checks"
+        pending_key = kind + "_open_checks"
+        outstanding = {}
+        if code in before.get("active_issues", ()):
+            outstanding.update(before.get(pending_key) or {
+                check: 1 for check, count in (before.get(code) or {}).items() if count
+            })
+        measured = {check["id"]: check for check in snapshot.get(checks, []) if check["evaluated"] > 0}
+        failed = {key: check["evaluated"] for key, check in measured.items() if check["violations"]}
+        if failed:
+            conditions[code] = True
+            for key, coverage in failed.items():
+                outstanding[key] = max(outstanding.get(key, 0), coverage)
+        elif measured and all(key in measured and measured[key]["evaluated"] >= coverage
+                              for key, coverage in outstanding.items()):
+            # A different LIMIT sample cannot prove a previous anomaly disappeared.
+            if kind != "product" or snapshot["row_count"] is not None:
+                conditions[code] = False
+                outstanding.clear()
+        snapshot[pending_key] = outstanding
     return conditions
 
 
@@ -108,9 +114,10 @@ def observation_evidence(code, detected, snapshot, before):
     if code == "budget_variance":
         return {"budget": snapshot["budget_examples"] if detected else [],
                 "outstanding": len(snapshot["budget_open"])}
-    if code == "accounting_findings":
-        check_ids = set(snapshot["accounting_open_checks"] if detected else before.get("accounting_open_checks", ()))
-        return {"checks": [check for check in snapshot["accounting_checks"]
+    if code in ("accounting_findings", "product_findings"):
+        kind = code.split("_")[0]
+        check_ids = set((snapshot if detected else before).get(kind + "_open_checks", ()))
+        return {"checks": [check for check in snapshot[kind + "_checks"]
                            if check["evaluated"] > 0 and (not check_ids or check["id"] in check_ids)]}
     if code == "schema_changed":
         baseline = dict(snapshot["baseline_schema"] or [])

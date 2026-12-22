@@ -1,3 +1,4 @@
+import { setupSchemaMonitor } from "./schema_monitor.mjs";
 import { showPreview } from "./file_preview.mjs";
 import { setupOneCFiles } from "./one_c_files.mjs";
 import { setupOneC } from "./one_c_demo.mjs";
@@ -61,6 +62,7 @@ const agentPanel = setupAgentPanel({
   }),
 });
 const sourcePassword = analysis.elements.namedItem("password");
+const schemaMonitor = setupSchemaMonitor(api, selectedProfile, () => sourcePassword.value, refreshMonitorList);
 const tableName = analysis.elements.namedItem("table");
 const number = new Intl.NumberFormat("ru");
 const percent = new Intl.NumberFormat("ru", { style: "percent", maximumFractionDigits: 1 });
@@ -121,7 +123,7 @@ async function api(path, body, signal, replace, repairToken) {
   const result = await response.json();
   if (!response.ok) {
     if (response.status === 401 && !signal?.aborted && !["login", "signup"].includes(path)) showAccount(null);
-    throw new Error(result.error);
+    throw Object.assign(new Error(result.error), {status:response.status});
   }
   return result;
 }
@@ -134,7 +136,7 @@ function controlState() {
   const selected = selection.value !== "";
   selection.disabled = busy || !connections.length;
   el("replace-file").querySelector("button").disabled = busy;
-  for (const id of ["show-tables", "remove-connection", "analyze"]) el(id).disabled = busy || !selected;
+  for (const id of ["schema-open", "show-tables", "remove-connection", "analyze"]) el(id).disabled = busy || !selected;
   el("compare-history").disabled = busy || !activeMart || !historyForm.elements.day_column.value;
   el("track-mart").disabled = busy || !activeMart;
   el("pause-mart").disabled = busy || !activeMart;
@@ -188,6 +190,7 @@ function showAccount(username) {
   el("account-name").textContent = username || "";
   if (!username) {
     for (const id of ["stat-connections", "stat-watches", "stat-alerts"]) el(id).textContent = "—";
+    schemaMonitor.clear();
     oneC.clear();
     oneCFiles.clear();
     rules.clear();

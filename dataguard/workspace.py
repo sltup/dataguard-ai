@@ -290,10 +290,19 @@ class State:
 
     def observe_mart(self, owner, connection_id, table, report, *, register,
                      interval=None, limit=300, requires_secret=False, scheduled_source=None, scheduled_at=None,
-                     source_key=None, duration_ms=None):
+                     source_key=None, duration_ms=None, schema_source=None, watch_mode=None, schema_session=None):
         budget_coverage = report.pop("_budget_coverage", {})
         with self.transaction() as db:
             db.execute("BEGIN IMMEDIATE")
+            if schema_source is not None and not db.execute("""
+                SELECT 1 FROM sessions WHERE token_hash=? AND user_id=? AND expires_at>?
+            """, (schema_session, owner, int(time.time()))).fetchone():
+                raise RequestError(401, "Сессия завершена. Войди снова.")
+            if schema_source is not None and not db.execute("""
+                SELECT 1 FROM connections c WHERE c.id=? AND c.user_id=? AND c.profile=?
+                AND NOT EXISTS (SELECT 1 FROM mart_watch_settings s WHERE s.connection_id=c.id AND s.table_name=?)
+            """, (connection_id, owner, schema_source, table)).fetchone():
+                raise RequestError(409, "Источник или расписание изменились. Обнови обзор схемы.")
             if source_key and not db.execute("""
                 SELECT 1 FROM connections WHERE id=? AND user_id=? AND json_extract(profile,'$._sandbox_key')=?
             """, (connection_id, owner, source_key)).fetchone():
@@ -312,6 +321,8 @@ class State:
                 """, (connection_id, table, scheduled_at)).fetchone()
                 if previous is None or previous[3] != scheduled_source or due is None:
                     return None
+            before = json.loads(previous[2]) if previous else {}
+            mode = watch_mode or before.get("watch_mode", "standard")
             accounting = report.get("accounting")
             full_accounting = accounting is not None and accounting["complete"]
             sample = report["sample"]
@@ -331,9 +342,22 @@ class State:
             }
             changes = []
             last_change = None
-            before = {}
+            product = report.get("product", {})
+            specific = mode == "auto" and not accounting and product.get("id") not in (None, "unknown", "mixed")
+            snapshot["watch_mode"] = mode
+            snapshot["product"] = product.get("label")
+            snapshot["available_checks"] = [c["label"] for c in report.get("checks", [])
+                                            if full_accounting or (not accounting and product.get("id")
+                                               not in (None, "unknown", "mixed"))]
+            snapshot["edit_revision"] = before.get("edit_revision") or secrets.token_hex(16)
+            snapshot["product_checks"] = [
+                {key: item[key] for key in ("id", "label", "evaluated", "violations")}
+                for item in report.get("checks", []) if specific
+            ]
+            if mode == "basic":
+                snapshot["accounting_checks"] = []
+                snapshot["accounting_findings"] = None
             if previous is not None:
-                before = json.loads(previous[2])
                 for key in ("baseline_schema", "has_had_rows", "active_issues", "accounting_open_checks", "budget_open"):
                     if key in before:
                         snapshot[key] = before[key]
@@ -373,7 +397,7 @@ class State:
             """, (connection_id, table)).fetchone()
             secret_key = credential_key(connection_id, owner, schedule[2]) if schedule and schedule[1] else None
             if schedule and schedule[3]:
-                if full_accounting and "budget" in report:
+                if mode != "basic" and full_accounting and "budget" in report:
                     snapshot["budget_coverage"] = budget_coverage
                     snapshot["budget_examples"] = [i for i in report["budget"]["items"] if i["status"] == "breach"][:3]
                 conditions = observation_conditions(snapshot, before)
@@ -387,6 +411,8 @@ class State:
                            (json.dumps(snapshot, ensure_ascii=False), connection_id, table))
             if scheduled_source is not None:
                 self.finish_schedule(db, connection_id, table)
+            if schema_source is not None:
+                return self.monitor_item(owner, self.monitor_rows(db, owner, connection_id, table)[0])
             return {
                 "observations": observations, "observed_at": observed,
                 "previous_at": previous[1] if previous is not None else None, "changes": changes,
@@ -512,8 +538,17 @@ class State:
         attempt = snapshot.get("last_attempt")
         if attempt:
             attempt["detail"] = READ_FAILURES.get(attempt["cause"])
+        mode = snapshot.get("watch_mode", "standard")
+        if mode == "standard":
+            mode = "auto" if snapshot.get("accounting_checks") else "basic"
+        checks = snapshot.get("available_checks", [item["label"] for item in snapshot.get("accounting_checks", [])])
+        revision = hashlib.sha256(json.dumps([
+            owner, row["connection_id"], row["table_name"], row["profile"], row["enabled"], row["interval_seconds"],
+            mode, checks, snapshot.get("product"), snapshot.get("edit_revision"),
+        ]).encode()).hexdigest()
         return {
-            "last_attempt": attempt,
+            "last_attempt": attempt, "revision": revision,
+            "mode": mode, "product": snapshot.get("product"), "checks": checks,
             "id": row["connection_id"], "table": row["table_name"], "label": json.loads(row["profile"])["label"],
             "status": status, "enabled": bool(row["enabled"]), "interval_seconds": row["interval_seconds"],
             "last_observed_at": row["observed_at"], "credential_env": key,
@@ -527,7 +562,8 @@ class State:
             rows = self.monitor_rows(db, owner)
         return [self.monitor_item(owner, row) for row in rows]
 
-    def edit_monitor(self, owner, connection_id, table, *, interval=None, enabled=None, required=True):
+    def edit_monitor(self, owner, connection_id, table, *, interval=None, enabled=None, required=True,
+                     revision=None, mode=None):
         with self.transaction() as db:
             db.execute("BEGIN IMMEDIATE")
             rows = self.monitor_rows(db, owner, connection_id, table)
@@ -538,8 +574,22 @@ class State:
             current = rows[0]
             interval = current["interval_seconds"] if interval is None else interval
             enabled = current["enabled"] if enabled is None else int(enabled)
-            if (interval, enabled) == (current["interval_seconds"], current["enabled"]):
-                return self.monitor_item(owner, current)
+            settings = self.monitor_item(owner, current)
+            if revision is not None and revision != settings["revision"]:
+                raise RequestError(409, "Настройки или продукт изменились. Обнови обзор схемы.")
+            snapshot = json.loads(current["snapshot"])
+            if mode is not None and mode != settings["mode"]:
+                if mode == "basic" and {"accounting_findings", "budget_variance", "product_findings"}.intersection(
+                        snapshot.get("active_issues", ())):
+                    raise RequestError(409, "Сначала проверь открытые сигналы продукта. Можно поставить витрину на паузу.")
+                if mode == "auto" and not settings["checks"]:
+                    raise ValueError("Для этой витрины доступны базовые проверки.")
+                snapshot["watch_mode"] = mode
+            elif (interval, enabled) == (current["interval_seconds"], current["enabled"]):
+                return settings
+            snapshot["edit_revision"] = secrets.token_hex(16)
+            db.execute("UPDATE mart_monitors SET snapshot=? WHERE connection_id=? AND table_name=?",
+                       (json.dumps(snapshot, ensure_ascii=False), connection_id, table))
             db.execute("""
                 UPDATE mart_watch_settings SET interval_seconds = ?, enabled = ?, next_at = ?
                 WHERE connection_id = ? AND table_name = ?
@@ -861,6 +911,7 @@ FILES = {
     "/one_c_demo.mjs": (STATIC / "one_c_demo.mjs", "text/javascript; charset=utf-8"),
     "/custom_rules.mjs": (STATIC / "custom_rules.mjs", "text/javascript; charset=utf-8"),
     "/monitor_dashboard.mjs": (STATIC / "monitor_dashboard.mjs", "text/javascript; charset=utf-8"),
+    "/schema_monitor.mjs": (STATIC / "schema_monitor.mjs", "text/javascript; charset=utf-8"),
     "/agent_panel.mjs": (STATIC / "agent_panel.mjs", "text/javascript; charset=utf-8"),
     "/investigations.mjs": (STATIC / "investigations.mjs", "text/javascript; charset=utf-8"),
     "/workspace.css": (STATIC / "workspace.css", "text/css; charset=utf-8"),
@@ -1125,6 +1176,13 @@ class WorkspaceRequest:
         if not user:
             raise RequestError(401, "Войди в рабочее пространство.")
         owner = user[0]
+        if path.startswith("/api/monitor/schema/") and body is not None:
+            from .schema_monitor import schema_action
+            result = schema_action(self.server, user, path.rsplit("/", 1)[1], body, RequestError,
+                                   source_password(body), session_hash(token))
+            if state.user(token) != user:
+                raise RequestError(401, "Сессия завершена. Войди снова.")
+            return self.json(200, result)
         if path == "/api/monitors" and body is None:
             return self.json(200, state.list_monitors(owner))
         if path == "/api/monitor/settings" and body is not None:
@@ -1134,9 +1192,13 @@ class WorkspaceRequest:
             enabled = body.get("enabled")
             if "interval_seconds" in body and (type(interval) is not int or not MIN_INTERVAL <= interval <= MAX_INTERVAL):
                 raise ValueError(f"Укажи интервал от {MIN_INTERVAL} до {MAX_INTERVAL} секунд.")
-            if ("enabled" in body and type(enabled) is not bool) or (interval is None and enabled is None):
+            mode, revision = body.get("mode"), body.get("revision")
+            if "mode" in body and (mode not in ("auto", "basic") or not isinstance(revision, str)):
+                raise ValueError("Проверь выбранный набор проверок и обнови обзор.")
+            if ("enabled" in body and type(enabled) is not bool) or (interval is None and enabled is None and mode is None):
                 raise ValueError("Укажи интервал или состояние мониторинга.")
-            return self.json(200, state.edit_monitor(owner, profile["id"], table, interval=interval, enabled=enabled))
+            return self.json(200, state.edit_monitor(owner, profile["id"], table, interval=interval, enabled=enabled,
+                                                     mode=mode, revision=revision))
         if path == "/api/monitor/incidents" and body is None:
             query = parse_qs(self.request.url.query, max_num_fields=4)
             after = query.get("after", [None])[0]
@@ -1315,6 +1377,7 @@ class WorkspaceServer:
     http = None
 
     def __init__(self):
+        self.schema_key = secrets.token_bytes(32)
         self.request_slots = BoundedSemaphore(24)
         self.stream_slots = BoundedSemaphore(8)
         self.monitor_stop = Event()

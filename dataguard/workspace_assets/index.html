@@ -294,6 +294,7 @@
                 <label>Подключение<select id="pick-connection" name="id" required></select></label>
                 <label id="source-password-label">Пароль кластера<input name="password" type="password" autocomplete="off" placeholder="Для этой сессии"></label>
                 <div class="actions">
+                  <button type="button" class="secondary" id="schema-open" aria-haspopup="dialog" aria-controls="schema-dialog">Мониторинг схемы</button>
                   <button type="button" class="secondary" id="show-tables">Найти витрины</button>
                   <button type="button" class="secondary quiet" id="remove-connection">Удалить подключение</button>
                 </div>
@@ -783,6 +784,31 @@
       </div>
     </main>
   </div>
+  <dialog id="schema-dialog" aria-labelledby="schema-title">
+    <div class="schema-top">
+      <div><small id="schema-name"></small><h2 id="schema-title">Мониторинг схемы</h2></div>
+      <button id="schema-close" class="secondary" type="button">Закрыть</button>
+    </div>
+    <div class="schema-help">
+      <p>Распознавание читает витрины по очереди, до 300 строк из каждой SQL-витрины. Результат останется в DataGuard.</p>
+      <p>Базовые проверки следят за доступностью, структурой и исчезновением данных. Для знакомых продуктов добавим проверки по смыслу полей. Интервал указан в секундах, 3 600 — один час.</p>
+      <p id="schema-warning" hidden>Обзор неполный. Показаны первые 5 000 объектов схемы.</p>
+    </div>
+    <div class="schema-tools">
+      <label><input id="schema-all" type="checkbox"> Все новые</label>
+      <span role="status" id="schema-status"></span>
+      <button class="secondary" id="schema-scan" type="button">Распознать витрины</button>
+      <button class="secondary" id="schema-stop" type="button" hidden>Остановить</button>
+    </div>
+    <fieldset id="schema-fields">
+      <div class="schema-row schema-head"><span>Витрина</span><span>Продукт и сигналы</span><span>Проверки</span><span>Интервал, с</span></div>
+      <div id="schema-rows"></div>
+    </fieldset>
+    <div class="schema-bottom">
+      <div><strong id="schema-summary"></strong><small>Новые витрины подключаются после подтверждения. Снятая отметка у действующей витрины ставит её на паузу.</small></div>
+      <button class="primary" id="schema-apply" type="button" disabled>Подтвердить</button>
+    </div>
+  </dialog>
   <button type="button" id="agent-launcher" aria-label="Мой агент" class="primary" aria-controls="workspace-agent" aria-expanded="false" aria-haspopup="dialog" hidden><svg class="ui-icon" aria-hidden="true"><use href="#i-star"/></svg>Мой агент</button>
   <section id="workspace-agent" class="card" role="dialog" aria-labelledby="agent-title" hidden>
     <header class="panel-header">

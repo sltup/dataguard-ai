@@ -56,8 +56,29 @@ test("monitor attempt explains repeated failures and distinguishes successful re
 
 test("monitor feed separates data issues, service failures and user rules", async () => {
   const { incidentCategory } = await import("../dataguard/workspace_assets/monitor_dashboard.mjs");
+  assert.equal(incidentCategory("product_findings"), "Проверка продукта");
   assert.equal(incidentCategory("schema_changed"), "Качество данных");
   assert.equal(incidentCategory("source_unavailable"), "Доступность");
   assert.equal(incidentCategory("rule_breach:12"), "Правило пользователя");
   assert.equal(incidentCategory("budget_variance"), "План-факт");
+});
+
+test("schema review never enrolls unchecked, failed or unchanged rows", async () => {
+  const { actionFor } = await import("../dataguard/workspace_assets/schema_monitor.mjs");
+  const row = {table:"credit", ticket:"catalog", plan:"preview", password:"ignored"};
+  assert.equal(actionFor(row, false, 3600, "auto"), null);
+  assert.equal(actionFor({table:"error"}, true, 3600, "auto"), null);
+  assert.deepEqual(actionFor(row, true, 7200, "basic"), {route:"monitor/schema/apply",
+    body:{table:"credit", ticket:"catalog", plan:"preview", mode:"basic", interval_seconds:7200}});
+  const existing = {table:"old", existing:{interval_seconds:120,enabled:false}};
+  assert.equal(actionFor(existing, false, 120, "auto"), null);
+  assert.deepEqual(actionFor(existing, true, 3600, "auto"),
+    {route:"monitor/settings",body:{table:"old", interval_seconds:3600, enabled:true}});
+});
+
+test("changing only the product policy preserves a pause and guards against stale edits", async () => {
+  const { actionFor } = await import("../dataguard/workspace_assets/schema_monitor.mjs");
+  const existing = {interval_seconds:3600,enabled:false,mode:"basic",revision:"stamp"};
+  assert.deepEqual(actionFor({existing,table:"raw"}, false, 3600, "auto"),
+    {route:"monitor/settings",body:{table:"raw",enabled:false,interval_seconds:3600,mode:"auto",revision:"stamp"}});
 });

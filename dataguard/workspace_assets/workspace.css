@@ -493,7 +493,7 @@ body:has(#signed-in:not([hidden])) .workspace { max-width: 1800px; padding: 26px
     display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); column-gap:16px;
   }
   #signed-in>* { grid-column:1/-1; min-width:0; }
-  #signed-in>#monitoring { grid-row:1/3; display:grid; grid-template-columns:subgrid; grid-template-rows:subgrid; }
+  #signed-in:has(#monitor-charts[hidden]):has(#rule-list-panel[hidden]):has(#monitor-incidents-table[hidden]):has(#monitor-list-table[hidden])>#monitoring { grid-row:1/3; display:grid; grid-template-columns:subgrid; grid-template-rows:subgrid; }
   #monitoring>* { grid-column:1/-1; }
   #signed-in:has(#monitor-charts[hidden]):has(#rule-list-panel[hidden]):has(#monitor-incidents-table[hidden]):has(#monitor-list-table[hidden]) #monitoring .watch-card { grid-column:1; }
   #signed-in:has(#monitor-charts[hidden]):has(#rule-list-panel[hidden]):has(#monitor-incidents-table[hidden]):has(#monitor-list-table[hidden]) #live-incidents { grid-column:2; grid-row:2; z-index:1; }
@@ -582,3 +582,43 @@ body:has(#signed-in:not([hidden])) .workspace { max-width: 1800px; padding: 26px
 @media (max-width:530px) {
   #agent-launcher { width:48px; height:48px; padding:0; gap:0; font-size:0 }
 }
+
+#schema-open { color:#00674d; background:#e4f6ed; border-color:#c3e8d7 }
+#schema-dialog { padding:0; border:0; color:#163830; width:min(990px,95vw); max-width:95vw; border-radius:22px; box-shadow:0 28px 98px #062d2744; }
+#schema-dialog[open] { display:flex; flex-direction:column; max-height:92dvh }
+#schema-dialog::backdrop { background:#06292085; backdrop-filter:blur(4px) }
+#schema-dialog small { display:block; font-size:12px; line-height:1.55; color:#53756b; overflow-wrap:anywhere }
+.schema-top,.schema-bottom,.schema-tools { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:16px 24px }
+.schema-top { background:linear-gradient(115deg,#073b34,#096849); color:white }
+#schema-dialog #schema-name { color:#a0efd1; letter-spacing:.04em }
+.schema-top h2 { color:inherit; font-size:23px; margin:4px 0 }
+.schema-help { padding:12px 24px; background:#eff9f4; font-size:13px; line-height:1.48 }
+.schema-help p { margin:2px 0 }
+#schema-warning { color:#a55005; font-weight:650 }
+.schema-tools { flex-wrap:wrap; font-size:14px; padding-block:12px }
+#schema-dialog label { display:flex; align-items:center; gap:10px; min-width:0; color:inherit; font-size:14px }
+#schema-dialog input[type=checkbox] { width:17px; height:17px; margin:0; accent-color:#007d5c; flex:none }
+#schema-status { flex:1; color:#41685d; overflow-wrap:anywhere }
+#schema-fields { overflow:auto; min-width:0; min-height:80px; padding:0; margin:0; border:0; font-size:14px }
+.schema-row { display:grid; grid-template-columns:1fr 1.15fr 170px 106px; gap:16px; padding:14px 24px; align-items:center; border-top:1px solid #e3ede8; overflow-wrap:anywhere }
+.schema-row:hover { background:#f7fcfa }
+.schema-row b { font-weight:550 }
+.schema-head,.schema-head:hover { position:sticky; top:0; z-index:1; background:#f4f8f6; color:#567569; font-size:12px; font-weight:600 }
+.schema-row input,.schema-row select { width:100%; min-width:0; font-size:14px; padding:8px; border-radius:10px; border:1px solid #cfe0d9 }
+.schema-bottom { border-top:1px solid #dfece5; font-size:14px }
+#schema-apply { flex:none }
+@media(max-width:760px) {
+  #schema-dialog[open] { display:block; overflow:auto }
+  .schema-row { grid-template-columns:minmax(0,1fr) 100px; gap:8px; padding:12px 16px }
+  .schema-row label,.schema-row>div { grid-column:1/-1 }
+  .schema-head { display:none }
+  .schema-top,.schema-tools,.schema-bottom,.schema-help { padding:12px 16px; gap:8px }
+  .schema-top h2 { font-size:18px }
+  .schema-bottom { flex-wrap:wrap; background:white }
+  #schema-fields { overflow:visible }
+  #schema-status { min-width:130px; font-size:12px }
+}
+
+#schema-dialog .schema-title { justify-content:flex-start; text-align:left }
+#schema-dialog .schema-title span { margin:0; text-align:left }
+#schema-dialog .schema-row input[type=number] { height:39px; padding:8px; border-radius:10px; font-size:14px }
