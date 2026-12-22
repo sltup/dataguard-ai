@@ -106,6 +106,7 @@ test("full matches are collapsed text and the external API is a per-question cho
   const { view, el, question, submit } = workspace();
   const requests = [];
   const agent = setupAgentPanel({
+    loadModels: async () => ({models:[{provider:"external",model:"custom-mini"}]}),
     view, search: async (data) => {
       requests.push(data);
       return { answer: "1 строка", evidence: [{ project: "Мой", title: "Импорт", summary: "1 строка",
@@ -113,13 +114,15 @@ test("full matches are collapsed text and the external API is a per-question cho
     },
   });
   agent.setAccount("owner");
-  el("agent-external").checked = true;
-  el("agent-external").dispatchEvent(new Event("change"));
+  await setImmediate();
+  el("agent-choice").value = "external/custom-mini";
+  el("agent-choice").dispatchEvent(new Event("change"));
   question.value = "Покажи запуски";
   submit();
   await setImmediate();
   assert.equal(requests[0].provider, "external");
-  assert.equal(el("agent-external").checked, false);
+  assert.equal(requests[0].model,"custom-mini");
+  assert.equal(el("agent-choice").value,"index");
   const card = el("agent-search-results").children[0];
   const details = card.children[1];
   assert.equal(Boolean(details.open), false);
@@ -325,7 +328,7 @@ test("product checks bind confirmation to scope, date and sheet and never reques
   await setImmediate();
   assert.equal(requests.length,0);
   confirm.checked = true;
-  el("agent-external").checked = true;
+  el("agent-choice").value = "gemini/gemini-3.1-flash-lite";
   submit();
   await setImmediate();
   assert.equal(requests[0].product_confirmed,true);
@@ -369,4 +372,33 @@ test("Russian critical checks and Basel comparisons have distinct labels and col
   assert.equal(ru.attributes.get("data-check"),"outside");
   assert.match(international.children[0].textContent,/Basel/);
   assert.equal(international.attributes.get("data-check"),"advisory");
+});
+
+test("model picker explains tradeoffs and never sends an unlisted model", async () => {
+  const {view,el,submit,question}=workspace();
+  const calls=[];
+  const agent=setupAgentPanel({view,loadModels:async()=>({models:[
+    {provider:"gemini",model:"gemini-3.1-flash-lite"},{provider:"ollama",model:"local:1b"}]}),
+    search:async data=>{calls.push(data);return {answer:"Есть",evidence:[]};}});
+  agent.setAccount("owner");
+  await setImmediate();
+  const select=el("agent-choice");
+  assert.equal(select.value,"index");
+  assert.match(select.children[1].textContent,/Gemini 3\.1 Flash Lite/);
+  question.value="Платежи";
+  for(const name of ["gemini/gemini-3.1-flash-lite","ollama/local:1b","external/unknown"]){
+    select.value=name;
+    select.dispatchEvent(new Event("change"));
+    if (name.startsWith("gemini")) {
+      assert.equal(el("agent-disclosure").hidden,false);
+      assert.match(el("agent-tradeoff").textContent,/квот/);
+    }
+    submit();
+    await setImmediate();
+  }
+  assert.equal(calls[0].provider,"gemini");
+  assert.equal(calls[0].model,"gemini-3.1-flash-lite");
+  assert.equal(calls[1].use_model,true);
+  assert.equal(calls[2].provider,undefined);
+  assert.equal(calls[2].model,undefined);
 });

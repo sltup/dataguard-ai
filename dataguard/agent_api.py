@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from .agent_graph import build_graph
+from .agent_provider import available_models
 from .agent_history import remember, setup_history
 from .product_controls import PRODUCT_SCOPES
 
@@ -22,7 +23,8 @@ class AgentQuery(BaseModel):
     question: str = Field(min_length=1, max_length=700)
     project: str | None = Field(default=None, max_length=256)
     use_model: bool = False
-    provider: Literal["local", "external"] = "local"
+    provider: Literal["local", "external", "gemini"] = "local"
+    model: str | None = Field(default=None, min_length=1, max_length=96)
     incident_id: int | None = Field(default=None, gt=0, lt=10**18)
     connection_id: int | None = Field(default=None, gt=0, lt=2**63)
     table: str | None = Field(default=None, min_length=1, max_length=120)
@@ -48,8 +50,11 @@ class AgentQuery(BaseModel):
             date.fromisoformat(self.report_date)
         elif self.report_date is not None:
             raise ValueError("Select a regulatory scope.")
-        if self.provider == "external" and self.use_model:
+        if self.provider != "local" and self.use_model:
             raise ValueError("Select exactly one provider.")
+        if self.model is not None or self.provider == "gemini":
+            if {"provider":self.provider, "model":self.model} not in available_models():
+                raise ValueError("Select an enabled model.")
         if any("\0" in text for text in (self.question, self.project or "", self.table or "")):
             raise ValueError("Invalid input.")
         return self
@@ -68,6 +73,12 @@ def create_agent_app(server, error_type, cookie_name):
     @app.exception_handler(error_type)
     async def error_response(request, error):
         return JSONResponse({"error": str(error)}, error.status)
+
+    @app.get("/api/agent/models")
+    def models(request: Request):
+        if not server.state.user(request.cookies.get(cookie_name)):
+            raise error_type(401, "Войди в рабочее пространство.")
+        return JSONResponse({"models":available_models()},headers={"Cache-Control":"no-store"})
 
     @app.post("/api/agent/search")
     async def search(query: AgentQuery, request: Request):

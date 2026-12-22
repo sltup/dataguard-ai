@@ -3,7 +3,7 @@ import { setupOneCFiles } from "./one_c_files.mjs";
 import { setupOneC } from "./one_c_demo.mjs";
 import { openSchema, setupRules } from "./custom_rules.mjs";
 import { setupInvestigations } from "./investigations.mjs";
-import { incidentCategory, attemptLabel, condition, historyStrip, renderBudget, renderDebt, renderSales, renderOverview, tip } from "./monitor_dashboard.mjs";
+import { incidentCategory, attemptLabel, condition, historyStrip, renderBudget, renderDebt, renderSales, renderOverview, overviewStats, tip } from "./monitor_dashboard.mjs";
 import { setupAgentPanel } from "./agent_panel.mjs";
 
 const el = (id) => document.getElementById(id);
@@ -22,6 +22,7 @@ const oneCFiles = setupOneCFiles(api);
 const rules = setupRules({ api, sourceLink, monitorTime, refreshMonitorList, message });
 const investigations = setupInvestigations({ api, perform, message, submitAnalysis });
 const agentPanel = setupAgentPanel({
+  loadModels: () => api("agent/models"),
   search: (data, signal) => api("agent/search", data, signal),
   openSource: (fact) => perform(async () => {
     if (fact.kind === "sheet") {
@@ -186,6 +187,7 @@ function showAccount(username) {
   agentPanel.setAccount(username);
   el("account-name").textContent = username || "";
   if (!username) {
+    for (const id of ["stat-connections", "stat-watches", "stat-alerts"]) el(id).textContent = "—";
     oneC.clear();
     oneCFiles.clear();
     rules.clear();
@@ -349,6 +351,9 @@ async function refreshMonitorList() {
     const rendered = JSON.stringify(overview);
     if (rendered !== renderedMonitors) {
       renderOverview(overview);
+      const counts = overviewStats(items);
+      el("stat-watches").textContent = String(items.length);
+      el("stat-alerts").textContent = String(counts.attention);
       renderMonitorList(items);
       renderedMonitors = rendered;
     }
@@ -605,6 +610,7 @@ function resetSelection() {
 
 async function refreshConnections(preferred) {
   connections = await api("connections");
+  el("stat-connections").textContent = String(connections.length);
   investigations.sources(connections);
   agentPanel.setSources(connections);
   selection.replaceChildren(...connections.map((item) =>

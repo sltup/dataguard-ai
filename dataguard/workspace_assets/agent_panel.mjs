@@ -1,4 +1,4 @@
-export function setupAgentPanel({ search, openSource, view = document }) {
+export function setupAgentPanel({ search, openSource, loadModels, view = document }) {
   const el = (id) => view.getElementById(id);
   const panel = el("workspace-agent");
   const launcher = el("agent-launcher");
@@ -14,16 +14,57 @@ export function setupAgentPanel({ search, openSource, view = document }) {
   const confirmed = el("agent-product-confirm");
   const productCheck = () => ["payment_days", "mpl_universal", "mpl_mfo"].includes(regulation.value);
   const checking = () => Boolean(regulation.value && regulation.value !== "library");
-  const external = el("agent-external");
-  function resetExternal() {
-    external.checked = false;
-    el("agent-disclosure").hidden = true;
+  const choice = el("agent-choice");
+  const models = new Map();
+  let menuRevision = 0;
+  const hints = {
+    index: "Без отправки данных и расхода квоты. Сложные формулировки могут потребовать уточнения.",
+    gemini: "Gemini выбирает факты без нагрузки на твой компьютер. Нужны сеть и квота. Получает обезличенные карточки.",
+    external: "Можно выбрать другую модель. Качество зависит от сервиса, возможны задержки и расходы по тарифу.",
+    ollama: "Вопрос и факты остаются на сервере. Нужна память для модели, ответ может занять больше времени.",
+  };
+  function explainChoice() {
+    const provider = models.get(choice.value)?.provider || "index";
+    el("agent-tradeoff").textContent = hints[provider];
+    el("agent-disclosure").hidden = !["gemini","external"].includes(provider);
   }
-  external.addEventListener("change", () => {
-    if (external.checked) form.elements.use_model.checked = false;
-    el("agent-disclosure").hidden = !external.checked;
-  });
-  form.elements.use_model.addEventListener("change", resetExternal);
+  function resetExternal() {
+    choice.value = "index";
+    explainChoice();
+  }
+  choice.addEventListener("change", explainChoice);
+  function renderModels() {
+    const options = [option("index","Локальный поиск · без LLM")];
+    for (const [provider,label] of [["gemini","Gemini"],["external","Другой API"],["ollama","На сервере"]]) {
+      if (incident && provider !== "ollama") continue;
+      const entries = [...models].filter(([,m]) => m.provider === provider);
+      for (const [key,m] of entries) {
+        const name = provider === "gemini" && /^gemini-[0-9.]+-flash(-lite)?$/.test(m.model)
+          ? m.model.split("-").map(word => word[0].toUpperCase()+word.slice(1)).join(" ")
+          : label+" · "+m.model;
+        options.push(option(key,name));
+      }
+      if (!entries.length) {
+        const missing = option("",label+" · не настроено");
+        missing.disabled = true;
+        options.push(missing);
+      }
+    }
+    choice.replaceChildren(...options);
+    resetExternal();
+  }
+  async function refreshModels(username) {
+    const revision = ++menuRevision;
+    models.clear();
+    renderModels();
+    if (!username || !loadModels) return;
+    try {
+      const data = await loadModels();
+      if (revision !== menuRevision) return;
+      for (const m of data.models) models.set(m.provider+"/"+m.model,m);
+      renderModels();
+    } catch { /* Local search remains available. */ }
+  }
   const sources = new Map();
   let account = null;
   let incident = null;
@@ -113,7 +154,6 @@ export function setupAgentPanel({ search, openSource, view = document }) {
     el("agent-examples").hidden = !source || Boolean(regulation.value);
     form.elements.project.readOnly = Boolean(source);
     if (source) form.elements.project.value = source.project;
-    el("agent-external-field").hidden = Boolean(source || incident || regulation.value);
     el("agent-history-help").hidden = Boolean(source || incident || regulation.value);
     el("agent-question-label").textContent = library ? "Код норматива или ключевые слова" : source ? "Вопрос по таблице"
       : incident ? "Вопрос об инциденте" : "Вопрос по проектам и ETL";
@@ -174,6 +214,7 @@ export function setupAgentPanel({ search, openSource, view = document }) {
     clearAnswer();
     incident = next;
     form.reset();
+    renderModels();
     report.value = regulation.value = "";
     sheet.value = "";
     sheetState();
@@ -187,7 +228,7 @@ export function setupAgentPanel({ search, openSource, view = document }) {
     status.textContent = response.status === "indexing"
       ? "Обновляю индекс проектов. Повтори поиск через несколько секунд."
       : response.decision === "unknown" ? "Не знаю. " + (response.hint || "Недостаточно фактов для ответа.")
-      : response.evidence.length ? (response.mode === "ollama" ? "Ollama · " : response.mode === "external" ? "Внешний API · " : "") + response.answer
+      : response.evidence.length ? ({ollama:"Локальная модель · ",gemini:"Gemini · ",external:"Внешний API · "}[response.mode] || "") + response.answer
         : "По этому вопросу в твоих проектах пока нет подходящих материалов.";
     for (const fact of response.evidence) {
       const item = view.createElement("li");
@@ -288,8 +329,9 @@ export function setupAgentPanel({ search, openSource, view = document }) {
       : incident ? "Сверяюсь с историей инцидента…" : "Ищу в контексте твоих проектов…";
     results.replaceChildren();
     results.hidden = true;
-    const { question, project, use_model } = form.elements;
-    const sendExternal = !regulation.value && !source && !incident && external.checked;
+    const { question, project } = form.elements;
+    const model = !regulation.value && !source && models.get(choice.value);
+    const sendExternal = !incident && ["gemini","external"].includes(model?.provider);
     resetExternal();
     try {
       const response = await search({
@@ -298,8 +340,8 @@ export function setupAgentPanel({ search, openSource, view = document }) {
         ...(checking() ? { report_date: report.value } : {}),
         ...(productCheck() ? { product_confirmed: true } : {}),
         ...(regulation.value === "library" ? {} : incident ? { incident_id: incident.id } : source || { project: project.value }),
-        use_model: !regulation.value && !source && !sendExternal && use_model.checked,
-        ...(sendExternal ? { provider: "external" } : {}),
+        use_model: model?.provider === "ollama",
+        ...(sendExternal ? { provider: model.provider, model: model.model } : {}),
       }, request.signal);
       if (pending === request) showAnswer(response);
     } catch (error) {
@@ -326,6 +368,7 @@ export function setupAgentPanel({ search, openSource, view = document }) {
         close();
         setContext(null);
         setSources([]);
+        void refreshModels(next);
       }
       account = next;
       launcher.hidden = !account;

@@ -10,6 +10,19 @@
   <script type="module" src="/workspace.mjs"></script>
 </head>
 <body>
+  <svg width="0" height="0" aria-hidden="true" class="ui-symbols">
+    <symbol id="i-watch" viewBox="0 0 24 24"><path d="M3 4h18v13H3z M9 21h6m-3-4v4M5 11h3l2-4 3 7 2-4h4"/></symbol>
+    <symbol id="i-db" viewBox="0 0 24 24"><path d="M3 6a9 3.5 0 1 0 18 0 9 3.5 0 1 0-18 0v12c0 4.7 18 4.7 18 0V6M3 12c0 4.7 18 4.7 18 0"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3 2 8l10 5 10-5z M2 12l10 5 10-5M2 16l10 5 10-5"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M5 17h14l-2-3V9a5 5 0 1 0-10 0v5zM10 20q2 2 4 0M12 2v2"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><path d="M18 10.5a7.5 7.5 0 1 0-15 0 7.5 7.5 0 1 0 15 0ZM16 16l5 5M7 11h2l2-3 2 4h1"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="M10 3Q10 11 2 12Q10 13 10 21Q11 13 18 12Q11 11 10 3ZM19 2v6m-3-3h6"/></symbol>
+    <symbol id="i-lab" viewBox="0 0 24 24"><path d="M9 3h6m-5 0v7l-6 9q-1 2 2 2h12q3 0 2-2l-6-9V3M8 14h8"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 0-18 0 9 9 0 1 0 18 0ZM10 8l6 4-6 4z"/></symbol>
+    <symbol id="i-swap" viewBox="0 0 24 24"><path d="M3 8h17l-4-4M21 16H4l4 4"/></symbol>
+    <symbol id="i-bars" viewBox="0 0 24 24"><path d="M4 20V10h3v10zM11 20V4h3v16zM18 20v-7h3v7z"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5M4 14v6h16v-6"/></symbol>
+  </svg>
   <dialog id="file-preview" aria-labelledby="preview-title">
     <h2 id="preview-title">Что изменится в отчёте</h2>
     <section></section>
@@ -28,13 +41,13 @@
         <span>DataGuard<span class="brand-ai"> AI</span></span>
       </a>
       <nav aria-label="Навигация">
-        <a class="nav-link" href="#connections">Мои подключения</a>
-        <a class="nav-link" id="jobs-link" href="#analysis-jobs" hidden>Фоновые расчёты</a>
-        <a class="nav-link" id="monitors-link" href="#monitoring" hidden>Мониторинг</a>
-        <a class="nav-link" id="incidents-link" href="#live-incidents" hidden>Инциденты</a>
-        <a class="nav-link" id="investigations-link" href="#investigations" hidden>Расследования</a>
-        <button type="button" class="nav-link" id="agent-link" aria-controls="workspace-agent" aria-expanded="false" aria-haspopup="dialog" hidden>Мой агент</button>
-        <a class="nav-link" href="/demo/">Демо моделей</a>
+        <a class="nav-link" href="#connections"><svg class="ui-icon" aria-hidden="true"><use href="#i-db"/></svg>Мои подключения</a>
+        <a class="nav-link" id="jobs-link" href="#analysis-jobs" hidden><svg class="ui-icon" aria-hidden="true"><use href="#i-layers"/></svg>Фоновые расчёты</a>
+        <a class="nav-link" id="monitors-link" href="#monitoring" hidden><svg class="ui-icon" aria-hidden="true"><use href="#i-watch"/></svg>Мониторинг</a>
+        <a class="nav-link" id="incidents-link" href="#live-incidents" hidden><svg class="ui-icon" aria-hidden="true"><use href="#i-alert"/></svg>Инциденты</a>
+        <a class="nav-link" id="investigations-link" href="#investigations" hidden><svg class="ui-icon" aria-hidden="true"><use href="#i-search"/></svg>Расследования</a>
+        <button type="button" class="nav-link" id="agent-link" aria-controls="workspace-agent" aria-expanded="false" aria-haspopup="dialog" hidden><svg class="ui-icon" aria-hidden="true"><use href="#i-star"/></svg>Мой агент</button>
+        <a class="nav-link" href="/demo/"><svg class="ui-icon" aria-hidden="true"><use href="#i-lab"/></svg>Демо моделей</a>
       </nav>
       <div class="sidebar-footer">
         <span class="workspace-icon" aria-hidden="true">DG</span>
@@ -54,8 +67,9 @@
         </aside>
 
         <section id="signed-out" class="card auth-card" hidden>
-          <h1>Вход в DataGuard</h1>
-          <p>Сверяй бюджеты, платежи и финансовую отчётность из файлов и хранилищ.</p>
+          <div class="auth-cover"><span class="auth-kicker">DataGuard AI</span><h1>Все витрины<br>под контролем</h1><p>Сверяй данные, следи за обновлениями и разбирай инциденты в одном месте.</p></div>
+          <div class="auth-fields"><h2>Вход в DataGuard</h2>
+          <p>Войди или создай рабочее пространство</p>
           <form id="auth" method="post">
             <label>Логин<input name="username" autocomplete="username" required minlength="3" maxlength="32"></label>
             <label>Пароль аккаунта<input name="password" type="password" autocomplete="current-password" required maxlength="160"></label>
@@ -65,12 +79,20 @@
               <button class="secondary" id="signup-button" type="submit" value="signup">Создать аккаунт</button>
             </div>
           </form>
+          </div>
         </section>
 
         <div id="signed-in" hidden>
           <section id="monitoring" aria-labelledby="monitoring-title">
             <div class="monitor-heading">
-              <h1 id="monitoring-title">Мониторинг витрин</h1>
+              <div class="overview-copy"><div class="overview-kicker">Обзор пространства</div>
+                <h1 id="monitoring-title">Мониторинг витрин</h1>
+                <dl class="overview-figures">
+                  <div><dt>Подключения</dt><dd id="stat-connections">—</dd></div>
+                  <div><dt>На мониторинге</dt><dd id="stat-watches">—</dd></div>
+                  <div><dt>С сигналами</dt><dd id="stat-alerts">—</dd></div>
+                </dl>
+              </div>
               <a href="#live-incidents" id="monitor-feed-status">Подключаю ленту</a>
             </div>
             <div id="monitor-charts" hidden>
@@ -147,13 +169,15 @@
 
           <div class="intro" id="connections">
             <div>
-              <h1>Мои подключения</h1>
-              <p class="subtitle">Загрузи Excel или CSV либо подключи витрину. DataGuard определит тип отчёта и предложит проверки.</p>
+              <h2>Мои подключения</h2>
+              <p class="subtitle">Выбери источник данных или начни с учебного примера.</p>
             </div>
+            <a class="primary upload-link" href="#excel-sandbox"><svg class="ui-icon" aria-hidden="true"><use href="#i-upload"/></svg>Загрузить файл</a>
           </div>
 
+          <div class="launch-cards">
           <details class="card panel-demo">
-            <summary>Пройти сквозной сценарий</summary>
+            <summary><svg class="ui-icon" aria-hidden="true"><use href="#i-play"/></svg><span>Сквозной сценарий<small>От импорта до инцидента</small></span></summary>
             <form id="monitor-demo-form" class="workspace-form">
               <label>Сценарий<select name="scenario">
                 <option value="budget">Перерасход при выполненном бюджете</option>
@@ -167,7 +191,7 @@
           </details>
 
           <details class="card panel-demo" id="oc-panel">
-            <summary>Бухгалтерия предприятия · сверка выписки, 1С и DWH</summary>
+            <summary><svg class="ui-icon" aria-hidden="true"><use href="#i-swap"/></svg><span>Сверка с 1С<small>Выписка, 1С и DWH</small></span></summary>
             <div class="onec-body">
               <p class="hint">Сравни выписку по счёту компании, проведённые документы 1С и движения в отчётной витрине. Один рублёвый счёт за день, только обезличенные данные.</p>
               <div id="oc-clients" class="actions" role="group" aria-label="Клиенты интегратора"></div>
@@ -213,7 +237,7 @@
           </details>
 
           <details class="card panel-demo" id="onec">
-            <summary>Бухгалтерия предприятия · демо сверки 1С</summary>
+            <summary><svg class="ui-icon" aria-hidden="true"><use href="#i-bars"/></svg><span>Демо бухгалтерии<small>Две компании в 1С</small></span></summary>
             <div class="onec-body">
               <p class="hint">Две учебные компании · документы 1С, выписки по счетам и отчётная витрина DuckDB</p>
               <p id="onec-note" role="status"></p>
@@ -253,6 +277,7 @@
             </div>
           </details>
 
+          </div>
           <div class="connection-grid">
             <section class="card connection-panel">
               <div class="panel-header"><div><h2>Проверить витрину</h2><p id="connection-recap">Добавь подключение для начала.</p></div></div>
@@ -758,10 +783,10 @@
       </div>
     </main>
   </div>
-  <button type="button" id="agent-launcher" class="primary" aria-controls="workspace-agent" aria-expanded="false" aria-haspopup="dialog" hidden>Мой агент</button>
+  <button type="button" id="agent-launcher" aria-label="Мой агент" class="primary" aria-controls="workspace-agent" aria-expanded="false" aria-haspopup="dialog" hidden><svg class="ui-icon" aria-hidden="true"><use href="#i-star"/></svg>Мой агент</button>
   <section id="workspace-agent" class="card" role="dialog" aria-labelledby="agent-title" hidden>
     <header class="panel-header">
-      <div><h2 id="agent-title">Мой агент</h2></div>
+      <div class="agent-name"><svg class="ui-icon" aria-hidden="true"><use href="#i-star"/></svg><div><h2 id="agent-title">Мой агент</h2><small>Поиск с опорой на источники</small></div></div>
       <button type="button" class="secondary quiet" id="agent-close" aria-label="Свернуть панель агента">Свернуть</button>
     </header>
     <div class="agent-content">
@@ -806,8 +831,17 @@
         <label class="checkbox" id="agent-product-field" hidden><input type="checkbox" id="agent-product-confirm"> Сверил применимость правила, состав выборки и единицы измерения</label>
         <p id="agent-examples" class="hint" hidden>Сколько строк? · Найди «EXP-742» · Сумма по «Выплаты» за 2026-11-30</p>
         <p id="agent-history-help" class="hint">Вопросы сохраняются в аккаунте. Спроси «Что я считал?» или «Мои проекты». Не вводи пароли и ключи.</p>
-        <label class="checkbox" id="agent-model"><input type="checkbox" name="use_model"> Уточнить поиск в Ollama</label>
-        <label class="checkbox" id="agent-external-field"><input type="checkbox" id="agent-external"> Внешний API для этого вопроса</label>
+        <div id="agent-model">
+          <label>Модель для этого вопроса<select id="agent-choice" aria-describedby="agent-tradeoff agent-disclosure">
+            <option value="index">Локальный поиск · без LLM</option>
+          </select></label>
+          <p class="hint" id="agent-tradeoff"></p>
+          <details class="model-guide"><summary>Как выбрать модель?</summary>
+            <p><b>Gemini</b> освобождает сервер от запуска модели. Нужны сеть и квота Google.</p>
+            <p><b>Другой API</b> позволяет использовать привычную модель компании. Задержка и стоимость зависят от сервиса.</p>
+            <p><b>Локальная модель</b> работает внутри контура. Для запуска нужны память и вычислительные ресурсы.</p>
+          </details>
+        </div>
         <p id="agent-disclosure" class="hint" hidden>Провайдер увидит только темы, типы материалов, временные номера и разрешённые названия проектов. Остальные названия заменяются на «Проект 1» и т. п. Текст вопроса, строки и контакты остаются в DataGuard.</p>
         <button class="primary" id="agent-submit" type="submit">Найти ответ</button>
       </form>

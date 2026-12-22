@@ -113,7 +113,7 @@ def build_graph(server, error_type):
             return {"mode": "duckdb", "selected": [0] if facts else []}
         if branch == "history":
             return {"mode": "history", "selected": list(range(len(facts)))}
-        if branch == "projects" and query["provider"] == "external" and facts:
+        if branch == "projects" and query["provider"] in ("external","gemini") and facts:
             question = safe_question(query["question"])
             if not topics(question):
                 return {"mode": "index", "selected": list(range(len(facts))),
@@ -121,13 +121,13 @@ def build_graph(server, error_type):
             candidates = [{"id": str(i), "kind": fact["kind"], "project": fact["project"],
                            "text": fact["title"] + " · " + fact["summary"]}
                           for i, fact in enumerate(facts[:8])]
-            choice = external_selection(question, candidates)
+            choice = external_selection(question, candidates, provider=query["provider"], model=query.get("model"))
             valid = isinstance(choice, dict) and set(choice) == {"decision", "evidence_ids"}
             ids = choice["evidence_ids"] if valid else []
             if (valid and choice["decision"] == "select" and isinstance(ids, list) and 1 <= len(ids) <= 4
                     and all(isinstance(key, str) and key in {row["id"] for row in candidates} for key in ids)):
-                return {"mode": "external", "selected": [int(key) for key in dict.fromkeys(ids)]}
-            return {"mode": "external", "selected": [],
+                return {"mode": query["provider"], "selected": [int(key) for key in dict.fromkeys(ids)]}
+            return {"mode": query["provider"], "selected": [],
                     "hint": "Внешний API недоступен или не подтвердил факты. Попробуй локальный поиск."}
         if branch == "incident" or query["use_model"]:
             candidates = [{"id": str(i), "action": fact.get("action", "inspect_run"),
@@ -160,7 +160,7 @@ def build_graph(server, error_type):
         answer = None
         if evidence:
             answer = evidence[0]["summary"]
-            if state["mode"] in ("ollama", "external") and len(evidence) > 1:
+            if state["mode"] in ("ollama", "external", "gemini") and len(evidence) > 1:
                 answer = "\n".join(f'• {fact["title"]} — {fact["summary"]}' for fact in evidence)
         return {"result": {"status": status, "decision": "select" if evidence else "unknown",
                            "mode": state["mode"], "retrieval": state["retrieval"],

@@ -26,8 +26,8 @@ LIMITS = {"/api/one-c/import": MAX_PACKAGE,
           "/api/v1/lineage": MAX_LINEAGE_BYTES, "/api/investigations/events": MAX_LINEAGE_BYTES}
 SECURITY = {"cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY",
             "referrer-policy": "no-referrer", "content-security-policy":
-            "default-src 'self'; style-src 'self' https://fonts.googleapis.com; "
-            "font-src 'self' https://fonts.gstatic.com; form-action 'self'; frame-ancestors 'none'"}
+            "default-src 'self'; style-src 'self'; font-src 'self'; "
+            "form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"}
 
 
 def error(status, text):

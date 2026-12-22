@@ -786,6 +786,56 @@ class AgentRagTest(unittest.TestCase):
         item = self.ask(question="Найди «0001»", table="report", connection_id=receipt["id"])["evidence"][0]
         self.assertEqual(item["records"], [{"id": "0001", "description": "a,b"}])
 
+    def test_workspace_layout_does_not_load_third_party_fonts(self):
+        response = self.client.get("/")
+        self.assertNotIn("https:",response.headers["content-security-policy"])
+        for path in ("/styles.css","/workspace.css"):
+            self.assertNotIn("fonts.googleapis.com",self.client.get(path).text)
+        self.assertIn('id="agent-choice"',response.text)
+        self.assertNotIn('id="agent-external"',response.text)
+
+    def test_provider_menu_is_private_and_gemini_requires_explicit_approved_choice(self):
+        private = "PRIVATE-CELL-001"
+        self.upload(workbook([["Клиент", "Сумма"], [private, 12]]))
+        query = {"question": "Платежи", "project":"Казначейство"}
+        until = time.monotonic()+6
+        while self.ask(**query)["status"]=="indexing" and time.monotonic()<until:
+            time.sleep(.05)
+        config = dict(DATAGUARD_AGENT_GEMINI_MODELS="gemini-3.1-flash-lite,gemini-3.5-flash-lite",
+                      DATAGUARD_AGENT_GEMINI_KEY="synthetic-gem",DATAGUARD_AGENT_API_KEY="synthetic-custom",
+                      DATAGUARD_AGENT_API_URL="https://private.invalid/v1/chat/completions",
+                      DATAGUARD_AGENT_API_MODEL="custom-mini",DATAGUARD_OLLAMA_MODEL="local:1b")
+        with patch.dict(os.environ,config), patch("dataguard.agent_provider.httpx.stream") as remote:
+            path = "/api/agent/models"
+            with httpx.Client(base_url=self.server.origin, trust_env=False) as anon:
+                self.assertEqual(anon.get(path).status_code,401)
+            menu = self.client.get(path)
+            self.assertEqual(menu.status_code,200)
+            self.assertNotIn("synthetic",menu.text)
+            self.assertNotIn("private.invalid",menu.text)
+            self.assertEqual([x["provider"] for x in menu.json()["models"]],["gemini","gemini","external","ollama"])
+            self.ask(**query)
+            self.ask(question="Что я считал?",provider="gemini",model="gemini-3.1-flash-lite")
+            for args in ({"provider":"gemini","model":"custom-mini"},{"provider":"external","model":"evil"},
+                         {"provider":"gemini","model":"gemini-3.1-flash-lite","use_model":True},
+                         {"provider":"gemini"},{"provider":"local","model":"gemini-3.1-flash-lite"}):
+                self.assertEqual(self.client.post("/api/agent/search",json={**query,**args}).status_code,400)
+            remote.assert_not_called()
+            answer = json.dumps({"decision":"select","evidence_ids":["0"]})
+            mock = remote.return_value.__enter__.return_value
+            mock.status_code=200
+            mock.iter_bytes.return_value=[json.dumps({"choices":[{"message":{"content":answer}}]}).encode()]
+            for provider,model,key,host in [("gemini","gemini-3.5-flash-lite","synthetic-gem","generativelanguage.googleapis.com"),
+                                            ("external","custom-mini","synthetic-custom","private.invalid")]:
+                result = self.ask(**query,provider=provider,model=model)
+                self.assertEqual(result["mode"],provider)
+                call = remote.call_args
+                self.assertEqual(call.args[1].split("/")[2],host)
+                self.assertEqual(call.kwargs["headers"]["Authorization"],"Bearer "+key)
+                self.assertEqual(call.kwargs["json"]["model"],model)
+                self.assertNotIn(private,json.dumps(call.kwargs["json"]))
+            self.assertEqual(remote.call_count,2)
+
     def test_external_provider_is_opt_in_for_project_metadata_and_never_sees_tables_or_history(self):
         self.upload(workbook([["Клиент", "Сумма"], ["PRIVATE-CELL-001", 12]]))
         query = {"question": "Платежи", "project": "Казначейство"}
@@ -862,6 +912,19 @@ class ProviderTest(unittest.TestCase):
                     local_embeddings(name, ["private"])
                 with self.assertRaises(ValueError):
                     local_json(name, "system", ["private"], {})
+
+    def test_gemini_wire_is_minimized_and_has_no_automatic_fallback(self):
+        from dataguard.agent_provider import external_selection
+        private = "Иванов file-PRIVATE.csv secret@mail.test +79990000000"
+        facts = [{"kind":"job","project":private,"text":"Платежи "+private}]
+        with patch.dict(os.environ,DATAGUARD_AGENT_GEMINI_MODELS="gemini-3.1-flash-lite",
+                        DATAGUARD_AGENT_GEMINI_KEY="synthetic"),patch("dataguard.agent_provider.httpx.stream") as remote:
+            remote.return_value.__enter__.return_value.status_code=429
+            self.assertIsNone(external_selection("Платежи "+private,facts,provider="gemini",model="gemini-3.1-flash-lite"))
+            remote.assert_called_once()
+            self.assertEqual(remote.call_args.args[1],"https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
+            for token in private.split():
+                self.assertNotIn(token,json.dumps(remote.call_args.kwargs["json"],ensure_ascii=False))
 
     def test_external_wire_drops_all_free_text_and_replaces_identifiers(self):
         from dataguard.agent_provider import external_selection

@@ -1,0 +1,50 @@
+<svg viewBox="0 0 760 265" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="t" x2="1" y2="0">
+      <stop stop-color="#02d49d" stop-opacity="0"/>
+      <stop offset=".35" stop-color="#12e3bf" stop-opacity=".5"/>
+      <stop offset=".7" stop-color="#bcffd0"/>
+      <stop offset="1" stop-color="#71f6af"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#75ffd9" stop-opacity=".38"/>
+      <stop offset="1" stop-color="#30edbc" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="21" height="21" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".9" fill="#9cf9d2" opacity=".19"/></pattern>
+    <g id="point" fill="#e1fff1">
+      <circle r="30" fill="url(#glow)"/>
+      <circle r="8" fill="none" stroke="#adffdf" opacity=".35"/>
+      <circle r="3.3"/>
+    </g>
+    <path id="curve" d="M-20 240C110 188 164 322 300 178S470 150 570 119S697 0 800 43"/>
+    <g id="set" fill="none" stroke="url(#t)" stroke-width=".92">
+      <use xlink:href="#curve"/>
+      <use xlink:href="#curve" transform="translate(-2 5)"/>
+      <use xlink:href="#curve" transform="translate(-4 10)"/>
+      <use xlink:href="#curve" transform="translate(-6 15)"/>
+    </g>
+  </defs>
+  <rect x="150" width="610" height="265" fill="url(#grid)"/>
+  <ellipse cx="535" cy="140" rx="211" ry="125" fill="url(#glow)" opacity=".65"/>
+  <g opacity=".54">
+    <use xlink:href="#set"/>
+    <use xlink:href="#set" transform="translate(-8 20)"/>
+    <use xlink:href="#set" transform="translate(-16 40)"/>
+    <use xlink:href="#set" transform="translate(-24 60)" opacity=".8"/>
+    <use xlink:href="#set" transform="translate(-32 80)" opacity=".6"/>
+    <use xlink:href="#set" transform="translate(-40 100)" opacity=".4"/>
+    <use xlink:href="#set" transform="translate(-48 120)" opacity=".2"/>
+  </g>
+  <g transform="translate(0 345) scale(1 -1)" opacity=".25">
+    <use xlink:href="#set"/>
+    <use xlink:href="#set" transform="translate(-8 20)"/>
+    <use xlink:href="#set" transform="translate(-16 40)"/>
+    <use xlink:href="#set" transform="translate(-24 60)"/>
+    <use xlink:href="#set" transform="translate(-32 80)" opacity=".55"/>
+  </g>
+  <path d="M18 146Q150 92 270 176T495 166T666 102T800 158" fill="none" stroke="url(#t)" stroke-width="2.1"/>
+  <g stroke="#ceffe6" stroke-dasharray="3 5" opacity=".43"><path d="M270 176v90M495 166v100M666 102v166"/></g>
+  <use xlink:href="#point" x="270" y="176"/>
+  <use xlink:href="#point" x="495" y="166"/>
+  <use xlink:href="#point" x="666" y="102"/>
+</svg>

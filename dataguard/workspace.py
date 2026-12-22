@@ -864,6 +864,7 @@ FILES = {
     "/agent_panel.mjs": (STATIC / "agent_panel.mjs", "text/javascript; charset=utf-8"),
     "/investigations.mjs": (STATIC / "investigations.mjs", "text/javascript; charset=utf-8"),
     "/workspace.css": (STATIC / "workspace.css", "text/css; charset=utf-8"),
+    "/signal.svg": (STATIC / "signal.svg", "image/svg+xml"),
     "/styles.css": (DEMO / "styles.css", "text/css; charset=utf-8"),
     "/demo/": (DEMO / "index.html", "text/html; charset=utf-8"),
     "/demo/styles.css": (DEMO / "styles.css", "text/css; charset=utf-8"),

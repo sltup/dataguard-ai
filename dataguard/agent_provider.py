@@ -52,16 +52,49 @@ def private_context(question, facts):
     return {"question": query, "facts": cards}
 
 
-def external_selection(question, facts):
-    endpoint = os.environ.get("DATAGUARD_AGENT_API_URL", "")
-    model = os.environ.get("DATAGUARD_AGENT_API_MODEL", "")
-    key = os.environ.get("DATAGUARD_AGENT_API_KEY", "")
-    if not (endpoint and model and key and facts):
-        return None
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+
+
+def _settings(provider):
+    if provider == "gemini":
+        return (GEMINI_URL, os.getenv("DATAGUARD_AGENT_GEMINI_KEY",""),
+                os.getenv("DATAGUARD_AGENT_GEMINI_MODELS",""))
+    if provider == "external":
+        return (os.getenv("DATAGUARD_AGENT_API_URL",""), os.getenv("DATAGUARD_AGENT_API_KEY",""),
+                os.getenv("DATAGUARD_AGENT_API_MODEL",""))
+    return "", "", ""
+
+
+def _allowed(provider, endpoint, key, names):
     try:
         url = urlsplit(endpoint)
-        if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment:
-            return None
+        if (not key or url.scheme != "https" or not url.hostname or url.username or url.password
+                or url.query or url.fragment or url.port == 0):
+            return []
+    except ValueError:
+        return []
+    return list(dict.fromkeys(name for item in names.split(",") if (name := item.strip())
+                              and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9./:_-]{0,95}",name)
+                              and (provider != "gemini" or name.startswith("gemini-"))))[:16]
+
+
+def available_models():
+    choices = [{"provider":provider,"model":name} for provider in ("gemini","external")
+               for name in _allowed(provider,*_settings(provider))]
+    local = os.getenv("DATAGUARD_OLLAMA_MODEL","")
+    if "cloud" not in local.casefold() and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9./:_-]{0,95}",local):
+        choices.append({"provider":"ollama","model":local})
+    return choices
+
+
+def external_selection(question, facts, *, provider="external", model=None):
+    endpoint, key, names = _settings(provider)
+    allowed = _allowed(provider, endpoint, key, names)
+    if model is None and provider == "external" and len(allowed) == 1:
+        model = allowed[0]
+    if model not in allowed or not facts:
+        return None
+    try:
         context = private_context(question, facts)
         if not context:
             return None
