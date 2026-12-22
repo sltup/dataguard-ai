@@ -87,7 +87,7 @@ export function setupAgentPanel({ search, openSource, view = document }) {
     el("agent-project").hidden = Boolean(incident || regulation.value);
     el("agent-regulation-help").hidden = !regulation.value;
     el("agent-regulation-help").textContent = library
-      ? "Введи Н6, LCR, номер акта или «Изменения 590-П». Проверяй редакцию и применимость."
+      ? "Введи Н6, LCR, «590-П, стр. 42» или «Изменения 590-П». Проверяй редакцию и применимость."
       : !sources.size ? "Сначала загрузи отчёт Excel или CSV в «Мои подключения»."
       : "Одна строка на дату. Значения в процентах, например 8 для 8%. Период с 01.01 по 18.12.2026.";
     submit.textContent = check ? "Проверить нормативы" : "Найти ответ";
@@ -202,7 +202,9 @@ export function setupAgentPanel({ search, openSource, view = document }) {
           local.href = `/api/agent/cbr/${fact.cbr_pdf}/${fact.sha256}.pdf` + (page ? "#page=" + page : "");
           local.target = "_blank";
           local.rel = "noopener noreferrer";
-          local.textContent = "Открыть локальный PDF" + (page ? " · с. " + page : "");
+          const total = page && Number.isInteger(fact.page_count) && fact.page_count >= page
+            ? " из " + fact.page_count : "";
+          local.textContent = "Открыть локальный PDF" + (page ? " · с. " + page + total : "");
           item.append(local, " · ");
         } else if (fact.local_pdf && Number.isInteger(fact.page)) {
           const local = view.createElement("a");

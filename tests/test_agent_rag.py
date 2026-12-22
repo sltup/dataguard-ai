@@ -367,6 +367,27 @@ class AgentRagTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
+    def test_cbr_page_boundaries_are_local_and_explain_missing_evidence(self):
+        from dataguard import cbr
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        row = dict(id="42", number="112-П", date="2020-02-01", title="Тестовое положение",
+                   source="Положение", url=cbr.HOME.rstrip("/") + "/112-p/", subtitle="")
+        (folder / "files").mkdir()
+        (folder / "catalog.json").write_text(json.dumps(dict(items=[row], count=1, fetched="2026-12-21")))
+        with patch.object(cbr, "fetch", return_value=b"%PDF-1.6 test"), patch("subprocess.run") as extract:
+            cbr.archive(None, row, folder / "files")
+            extract.return_value.stdout = "Начало\fПоследняя страница\f".encode()
+            cbr.build(folder)
+        with patch.object(cbr, "ROOT", folder), patch.object(cbr, "fetch", side_effect=AssertionError), \
+                patch("dataguard.agent_graph.external_selection", side_effect=AssertionError):
+            good = self.ask(question="112-П, стр. 2", regulation="library", provider="external")
+            self.assertEqual(good["decision"], "select")
+            self.assertIn("Последняя страница", good["answer"])
+            missing = self.ask(question="112-П, стр. 3", regulation="library", provider="external")
+            self.assertEqual(missing["decision"], "unknown")
+            self.assertIn("1–2", missing["hint"])
+            self.assertEqual(missing["evidence"], [])
+
     def test_offline_cbr_pdf_requires_login_and_matching_version(self):
         digest = "a" * 64
         url = "/api/agent/cbr/42/" + digest + ".pdf"

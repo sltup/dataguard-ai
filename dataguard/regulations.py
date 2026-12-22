@@ -110,7 +110,19 @@ BASEL_TOPICS = (
 )
 
 
+def lookup_with_hint(question):
+    requested = cbr.page_request(question)
+    if requested is not None:
+        return requested
+    facts = _lookup(question)
+    return facts, None if facts else "Проверь код норматива или ключевые слова и наличие локального индекса PDF."
+
+
 def lookup(question):
+    return lookup_with_hint(question)[0]
+
+
+def _lookup(question):
     if re.fullmatch(r"(?:обновления|изменения) ЦБ(?: РФ)?[?]?", question.strip(), re.I):
         return cbr.search(question)
     if re.search(r"\b(?:изменени|изменил|обновил|обновлен|обновлён)", question, re.I) and re.search(r"\b(?:BIS|Basel|Базел\w*)\b", question, re.I):

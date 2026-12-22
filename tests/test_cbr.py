@@ -362,3 +362,38 @@ class CatalogTest(unittest.TestCase):
             search.assert_called_once_with("221-И кредитный риск")
             self.assertEqual(lookup("Инструкция Банка России № 221-И")[0]["page"], 18)
             self.assertEqual(lookup("Н6 по 221-И")[0]["limit_pct"], "20")
+
+    def test_exact_page_prefers_the_requested_original_and_reports_empty_scans(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from dataguard import cbr_ocr
+        from dataguard.regulations import lookup
+        row = dict(cbr.parse(HTML)[0], number="220-И")
+        with TemporaryDirectory() as folder, patch.object(cbr, "ROOT", Path(folder)):
+            root = Path(folder)
+            (root / "files").mkdir()
+            (root / "catalog.json").write_text(json.dumps(dict(items=[row], count=1, fetched="2026-12-21")))
+            with patch.object(cbr, "fetch", return_value=b"%PDF-1.6 test"):
+                path = cbr.archive(None, row, root / "files")
+            with patch("subprocess.run") as extract:
+                extract.return_value.stdout = ("Страница первая\f\f" + "ABCD " * 120 + "\f").encode()
+                cbr.build(root)
+            with patch.object(cbr, "fetch", side_effect=AssertionError), patch("subprocess.run", side_effect=AssertionError):
+                hit, = lookup("220-И, стр. 2")
+                self.assertEqual((hit["page"],hit["page_count"],hit["cbr_pdf"]), (2,3,"42"))
+                self.assertIn("нет текста", hit["summary"].lower())
+                self.assertNotIn("Страница первая", hit["summary"])
+                self.assertTrue(hit["url"].endswith("#page=2"))
+                self.assertNotIn("ABCD", lookup("220-И страница 3")[0]["summary"])
+                for q in ["220-И стр. 0", "220-И стр. 4", "220-И стр. 1–3",
+                          "220-И и 221-И стр. 1", "Н6 по 220-И стр. 10000"]:
+                    self.assertEqual(lookup(q), [], q)
+                with patch.object(cbr_ocr, "recognize", return_value=[(2,"Качество резервов по ссудам")]):
+                    cbr_ocr.run(root, ["220-И"], limit=3)
+                page, = lookup("Покажи страницу 2 из 220‑И")
+                self.assertIn("OCR", page["summary"])
+                self.assertIn("Качество резервов", page["summary"])
+                path.unlink()
+                self.assertEqual(lookup("220-И стр. 2"), [])

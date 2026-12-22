@@ -267,7 +267,7 @@ test("CBR publication opens its own local version and the official source", asyn
   const sha256 = "a".repeat(64);
   const url = "https://cbr.ru/Crosscut/LawActs/File/42#page=2";
   const agent = setupAgentPanel({ view, search: async () => ({answer:"Акт",
-    evidence:[{kind:"publication", title:"112-П", clause:"с. 2", page:2, summary:"Акт",
+    evidence:[{kind:"publication", title:"112-П", clause:"с. 2", page:2, page_count:42, summary:"Акт",
       cbr_pdf:"42", sha256, url}]}) });
   agent.setAccount("owner");
   const scope = el("agent-regulation");
@@ -276,6 +276,9 @@ test("CBR publication opens its own local version and the official source", asyn
   el("agent-question").value = "112-П";
   submit();
   await setImmediate();
+  assert.match(el("agent-regulation-help").textContent, /стр\. 42/);
+  const local = el("agent-search-results").children[0].children.find(x => x.href);
+  assert.match(local.textContent, /2 из 42/);
   const links = el("agent-search-results").children[0].children.map(x => x.href).filter(Boolean);
   assert.deepEqual(links, ["/api/agent/cbr/42/" + sha256 + ".pdf#page=2", url]);
 });

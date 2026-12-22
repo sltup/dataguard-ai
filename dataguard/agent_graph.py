@@ -9,7 +9,7 @@ from .agent_memory import project_name
 from .agent_history import intent, locate_sheet, recall, safe_question
 from .agent_provider import external_selection, topics
 from .agent_tables import read_sheet, sheet_plan
-from .regulations import check_sheet, lookup
+from .regulations import check_sheet, lookup_with_hint
 from .investigations import evidence_for, investigation_answer
 
 
@@ -71,9 +71,8 @@ def build_graph(server, error_type):
         return {"facts": recall(workspace, state["owner"], state["query"]), "retrieval": "history"}
 
     def library(state):
-        facts = lookup(state["query"]["question"])
-        return {"facts": facts, "retrieval": "regulations",
-                "hint": None if facts else "Проверь код норматива или ключевые слова и наличие локального индекса PDF."}
+        facts, hint = lookup_with_hint(state["query"]["question"])
+        return {"facts": facts, "retrieval": "regulations", "hint": hint}
 
     def sheet(state):
         query = state["query"]

@@ -534,6 +534,76 @@ def pdf(doc, digest):
 CODE = re.compile(r"(?<!\w)\d+-(?:И|П|У|ФЗ|МР|ОР)(?!\w)", re.I)
 
 
+PAGE = re.compile(r"(?<!\w)(?:СТРАНИЦ[АЕУЫ]?|СТР\.?|С\.|PAGE)\s*№?\s*(\d+)(?!\w)")
+
+
+def page_request(question):
+    """Use physical page numbers of the standalone original, including blank pages."""
+    normalized = question.upper().replace("‑", "-").replace("–", "-")
+    numbers = set(CODE.findall(normalized))
+    requested = list(PAGE.finditer(normalized))
+    if not requested or not numbers:
+        return None
+    suffix = normalized[requested[0].end():]
+    if (len(numbers) != 1 or len(requested) != 1
+            or re.match(r"\s*(?:[-—,.]|ПО\b|И\b)\s*\d+(?![\d-])", suffix)):
+        return [], "Укажи один номер акта и одну страницу, например «590-П, стр. 42»."
+    number = numbers.pop()
+    try:
+        with connection(ROOT) as db:
+            db.row_factory = sqlite3.Row
+            rows = db.execute("SELECT * FROM acts WHERE number=? LIMIT 2", (number,)).fetchall()
+        if len(rows) != 1 or rows[0]["status"] not in {"pdf", "scan"}:
+            return [], f"Для {number} нет однозначного отдельного PDF. Сверь номер и дату акта в каталоге."
+        row = dict(rows[0])
+        if not local_path(row, ROOT).is_file():
+            return [], "Локальный PDF отсутствует. Восстанови библиотеку из архива."
+        # The cache preserves physical positions, unlike the text index which omits blanks.
+        path = ROOT / "text" / (row["digest"] + ".json.gz")
+        with gzip.open(path, "rb") as stream:
+            raw = stream.read(32 * 1024**2 + 1)
+        if len(raw) > 32 * 1024**2:
+            return [], "Кэш документа слишком велик для постраничного просмотра."
+        texts = json.loads(raw)
+        if not isinstance(texts, list) or not texts:
+            return [], "Не удалось проверить число страниц в оригинале."
+        page = int(requested[0][1])
+        if not 1 <= page <= len(texts):
+            return [], f"В PDF {number} доступны страницы 1–{len(texts)}. Уточни номер страницы."
+        body = texts[page - 1]
+        if not isinstance(body, str):
+            return [], "Не удалось прочитать страницу. Проверь локальный индекс."
+    except (OSError, EOFError, ValueError, sqlite3.Error):
+        return [], "Не удалось проверить страницу. Проверь локальный индекс и кэш Банка России."
+
+    ocr = ROOT / "ocr.sqlite3"
+    recognized = None
+    if ocr.is_file():
+        try:
+            with closing(sqlite3.connect(ocr.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+                recognized = db.execute("SELECT body FROM ocr WHERE digest=? AND page=? LIMIT 1",
+                                        (row["digest"],page)).fetchone()
+        except sqlite3.Error:
+            pass
+    if recognized and recognized[0].strip():
+        body = recognized[0]
+        note = "OCR · сверь числа и даты с оригиналом."
+    elif not body.strip():
+        note = "На странице нет текста для поиска. Открой оригинал или запусти OCR."
+    elif text_quality(body) == "low_cyrillic":
+        body = ""
+        note = "Текст распознан ненадёжно. Сверь страницу оригинала или запусти OCR."
+    else:
+        note = "Фрагмент оригинала. Проверь применимость."
+    row.update(page=page, excerpt=body)
+    hit = card(row)
+    location = f"PDF · с. {page} из {len(texts)}"
+    preview = body[:390].strip() + ("…" if len(body) > 390 else "")
+    hit.update(page_count=len(texts), clause=location,
+               summary=f"{hit['title']} · {location}. {note} {preview}".strip())
+    return [hit], None
+
+
 def search_terms(question):
     tokens = re.findall(r"[а-яёa-z0-9]{3,}", CODE.sub("", question).lower())
     skip = {"как", "что", "где", "какой", "для", "это", "про", "найди", "какие", "документ",
