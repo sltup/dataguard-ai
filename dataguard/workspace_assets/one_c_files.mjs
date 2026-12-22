@@ -4,18 +4,19 @@ const inputs = ["bank", "one_c", "dwh"];
 const dateLabel = day => day.split("-").reverse().join(".");
 const kinds = {missing:"Пропуск", duplicate:"Дубль", extra:"Лишняя операция", unposted:"Не проведён"};
 
-export async function encodePackage(files) {
-  if (files.length !== 3 || files.some(file => !file?.size || file.size > 1048576)) {
-    throw new Error("Выбери три непустых файла до 1 МиБ каждый.");
+export async function encodePackage(files, source = "file") {
+  const keys = source === "odata" ? ["bank","dwh"] : inputs;
+  if (files.length !== keys.length || files.some(file => !file?.size || file.size > 1048576)) {
+    throw new Error("Выбери все необходимые файлы до 1 МиБ каждый.");
   }
-  const body = {};
+  const body = source === "odata" ? {source} : {};
   for (const [i, file] of files.entries()) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     let binary = "";
     for (let j = 0; j < bytes.length; j += 8192) {
       binary += String.fromCharCode(...bytes.subarray(j, j + 8192));
     }
-    body[inputs[i]] = btoa(binary);
+    body[keys[i]] = btoa(binary);
   }
   return body;
 }
@@ -34,6 +35,16 @@ export function setupOneCFiles(api) {
   const panel = el("panel");
   let clients = [], active = null, revision = 0, pending, timer;
   let chartRequest, month = "";
+
+  function sourceMode() {
+    const direct = el("odata").checked && activeClient(clients,active)?.odata_available;
+    el("ledger").hidden = Boolean(direct);
+    el("one_c").required = !direct;
+    el("one_c").disabled = Boolean(direct);
+    if (direct) el("one_c").value = "";
+    el("run").textContent = direct ? "Прочитать 1С и сверить" : "Сверить три файла";
+  }
+  el("odata").addEventListener("change",sourceMode);
 
   function clearCash() {
     chartRequest?.abort();
@@ -72,7 +83,7 @@ export function setupOneCFiles(api) {
     el("grant").reset();
     el("access").open = false;
     el("detail").hidden = el("result").hidden = el("access").hidden = true;
-    for (const id of ["clients","days","meta","state","conclusion","evidence","members","note"]) {
+    for (const id of ["clients","days","meta","state","conclusion","evidence","members","note","binding"]) {
       el(id).replaceChildren();
     }
   }
@@ -83,6 +94,7 @@ export function setupOneCFiles(api) {
     if (!report) return;
     el("result").dataset.status = report.status;
     el("state").textContent = [dateLabel(report.date), "Версия " + item.report_revision,
+      report.one_c_source === "odata" ? "1С по OData" : "1С из CSV",
       incident?.status === "opened" ? "Инцидент открыт" : incident ? "Исправление подтверждено" : "Сверено"].join(" · ");
     el("conclusion").textContent = conclusion(report);
     const lines = [inputs.map((key, i) => ["Выписка", "1С", "DWH"][i] + " " + rubles(report.sources[key].closing)).join("   ·   ")];
@@ -119,6 +131,12 @@ export function setupOneCFiles(api) {
       return;
     }
     active = item.id;
+    el("direct").hidden = !item.odata_available;
+    el("probe").hidden = !item.odata_available;
+    if (!item.odata_available) el("odata").checked = false;
+    sourceMode();
+    el("binding").hidden = item.role !== "owner";
+    el("binding").textContent = item.role === "owner" ? "ID для настройки 1С · " + item.id : "";
     el("meta").textContent = [clientTitle(item), item.code, "Счёт •••• " + item.suffix].join(" · ");
     el("access").hidden = item.role !== "owner";
     el("members").replaceChildren(...(item.members ?? []).map(username =>
@@ -141,8 +159,19 @@ export function setupOneCFiles(api) {
     const item = activeClient(clients, active);
     el("note").textContent = path === "import" ? "Проверяю три источника…" : "";
     try {
+      if (path === "odata/check") {
+        el("note").textContent = "Проверяю схему 1С…";
+        await api("one-c/odata/check", {client_id:item.id}, signal);
+        if (!signal.aborted) el("note").textContent = "Схема 1С подтверждена. Операции не запрашивались.";
+        return;
+      }
       if (path === "import") {
-        data = await encodePackage(inputs.map(name => el(name).files[0]));
+        if (item.odata_available && el("odata").checked) {
+          el("note").textContent = "Читаю поступления и списания из 1С за день выписки…";
+          data = await encodePackage([el("bank").files[0], el("dwh").files[0]], "odata");
+        } else {
+          data = await encodePackage(inputs.map(name => el(name).files[0]));
+        }
         data.revision = item.revision;
       }
       if (signal.aborted) return;
@@ -195,6 +224,7 @@ export function setupOneCFiles(api) {
     event.preventDefault();
     void run("members", {action:"add", username:el("username").value.trim()});
   });
+  el("probe").addEventListener("click", () => void run("odata/check"));
   el("upload").addEventListener("submit", event => {
     event.preventDefault();
     void run("import");

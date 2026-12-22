@@ -114,16 +114,25 @@ test("revoked file access discards a late day report and resets the upload", asy
   assert.equal(el("oc-access").hidden, true);
   assert.equal(el("oc-detail").hidden, false);
   el("oc-overview").replaceChildren("private");
+  el("oc-binding").textContent = "sensitive-client-key";
   el("oc-upload").cleared = false;
   el("oc-days").children.at(-1).onclick();
   panel.changed(++revision);
   assert.equal(el("oc-detail").hidden, true);
   assert.equal(el("oc-upload").cleared, true);
   assert.equal(el("oc-overview").children.length, 0);
+  assert.equal(el("oc-binding").textContent, "");
   await setImmediate();
   complete(shared);
   await setImmediate();
   assert.equal(el("oc-detail").hidden, true);
   assert.equal(el("oc-clients").children.length, 0);
   assert.match(el("oc-note").textContent, /отозван/);
+});
+
+test("OData uses two uploads without transmitting connection settings", async () => {
+  const blob = new Blob(["abc"]);
+  assert.deepEqual(await encodePackage([blob,blob],"odata"),{bank:"YWJj",dwh:"YWJj",source:"odata"});
+  await assert.rejects(encodePackage([blob,blob,blob],"odata"));
+  await assert.rejects(encodePackage([blob,blob]));
 });

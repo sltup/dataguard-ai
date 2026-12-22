@@ -159,8 +159,12 @@ def reconcile(client, bank, one_c, dwh):
         mart, _ = read_csv(dwh, account, client, day, mart=True)
     except (UnicodeError, csv.Error):
         raise ValueError("Проверь формат и кодировку CSV. Нужен UTF-8.") from None
-    base = {"date": day, "account": "•••• " + account[-4:], "currency": "RUB"}
+    return account, reconcile_rows(statement, posted, pending, mart)
+
+
+def reconcile_rows(statement, posted, pending, mart):
+    base = {"date": statement["day"], "account": "•••• " + statement["account"][-4:], "currency": "RUB"}
     report = result(base, statement["opening"], statement["rows"], posted, pending, mart)
     if any(abs(v) > 2**53 - 1 for values in report["sources"].values() for v in values.values()):
         raise ValueError("Обороты превышают лимит файловой сверки.")
-    return account, report
+    return report

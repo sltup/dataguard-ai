@@ -183,6 +183,7 @@
               <p id="oc-note" role="status"></p>
               <div id="oc-detail" hidden>
                 <div id="oc-meta"></div>
+                <button class="secondary" type="button" id="oc-probe" hidden>Проверить схему 1С</button>
                 <section id="oc-overview" class="cash-view" aria-label="Обзор движения денег в 1С" hidden></section>
                 <div id="oc-result" aria-live="polite" hidden>
                   <div id="oc-state"></div>
@@ -191,14 +192,16 @@
                 </div>
                 <div id="oc-days" class="actions"></div>
                 <form id="oc-upload" class="workspace-form">
+                  <label id="oc-direct" class="checkbox" hidden><input id="oc-odata" type="checkbox"> Получить операции из 1С по OData за день выписки · только чтение</label>
                   <label>Выписка · TXT 1.03<input id="oc-bank" type="file" accept=".txt" required></label>
-                  <label>Документы 1С · CSV<input id="oc-one_c" type="file" accept=".csv" required></label>
+                  <label id="oc-ledger">Документы 1С · CSV<input id="oc-one_c" type="file" accept=".csv" required></label>
                   <label>Витрина DWH · CSV<input id="oc-dwh" type="file" accept=".csv" required></label>
-                  <button class="primary">Сверить три файла</button>
+                  <button class="primary" id="oc-run">Сверить три файла</button>
                 </form>
                 <p class="hint">До 1 МиБ на файл. CSV в UTF-8 с разделителем «;».</p>
                 <details id="oc-access" hidden>
                   <summary>Доступ сотрудников</summary>
+                  <p class="hint" id="oc-binding"></p>
                   <div id="oc-members" class="actions"></div>
                   <form id="oc-grant" class="workspace-form">
                     <label>Логин сотрудника<input id="oc-username" required maxlength="32" autocomplete="off"></label>

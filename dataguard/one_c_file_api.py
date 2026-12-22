@@ -1,16 +1,18 @@
 """Client-scoped manual imports. Only derived reports and file fingerprints survive the request."""
 
 import base64
+import csv
 import hashlib
 import json
 import sqlite3
 import re
 from uuid import uuid4
+from typing import Literal
 
 from fastapi import Request
 from pydantic import Field
 
-from . import one_c_files
+from . import one_c_files, one_c_odata
 from .one_c_api import Client, Membership, Start, change_access, notify
 
 MAX_FILE = 1 << 20
@@ -24,11 +26,18 @@ class NewClient(Start):
     account: str = Field(pattern=r"^[0-9]{20}$")
 
 
-class Package(Client):
+class Inputs(Client):
     revision: int = Field(ge=0)
     bank: str = Field(min_length=1, max_length=ENCODED)
-    one_c: str = Field(min_length=1, max_length=ENCODED)
     dwh: str = Field(min_length=1, max_length=ENCODED)
+
+
+class Package(Inputs):
+    one_c: str = Field(min_length=1, max_length=ENCODED)
+
+
+class Direct(Inputs):
+    source: Literal["odata"]
 
 
 def decode(value):
@@ -60,6 +69,7 @@ def present(db, user, row):
     key = row["id"]
     item = {field: row[field] for field in ("id", "code", "label", "revision", "suffix")}
     item.update(owner=row["username"], role="owner" if row["user_id"] == user else "member")
+    item["odata_available"] = one_c_odata.profile(key) is not None
     if item["role"] == "owner":
         item["members"] = [r[0] for r in db.execute("""
             SELECT username FROM users u JOIN one_c_members m ON m.user_id=u.id
@@ -181,8 +191,31 @@ def install_file_routes(app, state, owner, error):
             change_access(db, state, error, user, body, demo=False)
             return present(db, user, rows[0])
 
+    def read_publication(request, user, rows, day=None):
+        key = rows[0]["id"]
+
+        def authorize():
+            with state.transaction() as db:
+                if owner(request) != user or accessible(db, user, key) != rows:
+                    raise error(409, "Доступ или данные изменились. Открой клиента заново.")
+
+        try:
+            return one_c_odata.read(key, authorize, day=day)
+        except one_c_odata.Unavailable as exc:
+            raise error(502, str(exc)) from None
+
+    @app.post("/api/one-c/odata/check")
+    def check_schema(request: Request, body: Client):
+        user = owner(request)
+        with state.transaction() as db:
+            rows = accessible(db, user, body.client_id)
+        if not rows:
+            raise error(404, "Клиент не найден.")
+        read_publication(request, user, rows)
+        return {"status": "schema_ready"}
+
     @app.post("/api/one-c/import")
-    def process(request: Request, body: Package):
+    def process(request: Request, body: Package | Direct):
         user, key = owner(request), body.client_id
         with state.transaction() as db:
             rows = accessible(db, user, key)
@@ -191,11 +224,26 @@ def install_file_routes(app, state, owner, error):
         client = rows[0]
         if client["revision"] != body.revision:
             raise error(409, "Клиент уже обновлён. Проверь актуальную версию.")
-        files = [decode(value) for value in (body.bank, body.one_c, body.dwh)]
-        account, report = one_c_files.reconcile(client["code"], *files)
-        if account_tag(key, account) != client["account_tag"]:
-            raise error(400, "Счёт в выписке не принадлежит выбранному клиенту.")
-        manifest = json.dumps([hashlib.sha256(raw).hexdigest() for raw in files])
+        bank, dwh = decode(body.bank), decode(body.dwh)
+        if isinstance(body, Direct):
+            statement = one_c_files.parse_statement(bank)
+            account, day = statement["account"], statement["day"]
+            if account_tag(key, account) != client["account_tag"]:
+                raise error(400, "Счёт в выписке не принадлежит выбранному клиенту.")
+            try:
+                mart, _ = one_c_files.read_csv(dwh, account, client["code"], day, mart=True)
+            except (UnicodeError, csv.Error):
+                raise error(400, "Проверь CSV витрины DWH.") from None
+            posted, pending, fingerprint = read_publication(request, user, rows, day)
+            report = one_c_files.reconcile_rows(statement, posted, pending, mart)
+            report["one_c_source"] = "odata"
+        else:
+            ledger = decode(body.one_c)
+            account, report = one_c_files.reconcile(client["code"], bank, ledger, dwh)
+            if account_tag(key, account) != client["account_tag"]:
+                raise error(400, "Счёт в выписке не принадлежит выбранному клиенту.")
+            fingerprint = hashlib.sha256(ledger).hexdigest()
+        manifest = json.dumps([hashlib.sha256(bank).hexdigest(), fingerprint, hashlib.sha256(dwh).hexdigest()])
         day = report["date"]
         report["difference_count"] = len(report["differences"])
         report["differences"] = report["differences"][:20]
@@ -224,5 +272,6 @@ def install_file_routes(app, state, owner, error):
             db.execute("UPDATE one_c_clients SET revision=? WHERE id=?", (revision, key))
             members = db.execute("SELECT user_id FROM one_c_members WHERE client_id=?", (key,))
             notify(db, [client["user_id"], *(r[0] for r in members)])
-            state.audit(db, user, "one_c_import", report["status"], f"{key}/{revision}")
+            event = "one_c_odata_import" if isinstance(body, Direct) else "one_c_import"
+            state.audit(db, user, event, report["status"], f"{key}/{revision}")
             return present(db, user, accessible(db, user, key)[0])
