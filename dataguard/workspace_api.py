@@ -153,6 +153,16 @@ def create_workspace_app(server, handler, files, request_error, cookie):
             "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox",
         })
 
+    @app.get("/api/agent/product-example/{mode}.csv")
+    def product_example(request: Request, mode: str):
+        from .product_controls import PRODUCT_SCOPES, SQL
+        owner(request)
+        if mode not in PRODUCT_SCOPES:
+            raise request_error(404, "Пример не найден.")
+        return Response((SQL / f"{mode}.csv").read_bytes(), media_type="text/csv", headers={
+            "Content-Disposition": f'attachment; filename="{mode}.csv"',
+        })
+
     @app.get("/api/agent/basel.pdf")
     def basel_snapshot(request: Request):
         from .basel import snapshot_bytes

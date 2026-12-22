@@ -13,6 +13,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .agent_graph import build_graph
 from .agent_history import remember, setup_history
+from .product_controls import PRODUCT_SCOPES
 
 
 class AgentQuery(BaseModel):
@@ -26,11 +27,15 @@ class AgentQuery(BaseModel):
     connection_id: int | None = Field(default=None, gt=0, lt=2**63)
     table: str | None = Field(default=None, min_length=1, max_length=120)
 
-    regulation: Literal["library", "basic", "universal", "systemic", "group", "systemic_group", "basel"] | None = None
+    regulation: Literal["library", "basic", "universal", "systemic", "group", "systemic_group", "basel",
+                        "payment_days", "mpl_universal", "mpl_mfo"] | None = None
+    product_confirmed: bool = False
     report_date: str | None = Field(default=None, pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 
     @model_validator(mode="after")
     def check_scope(self):
+        if self.product_confirmed != (self.regulation in PRODUCT_SCOPES):
+            raise ValueError("Confirm applicability for product checks.")
         if (self.connection_id is None) != (self.table is None):
             raise ValueError("A sheet requires both a connection and table.")
         if self.incident_id is not None and (self.connection_id is not None or self.project):

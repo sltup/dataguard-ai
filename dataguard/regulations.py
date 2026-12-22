@@ -13,17 +13,23 @@ from . import cbr
 from .regulatory_index import DOCUMENTS, search_pages
 from .basel import REFERENCE, search_basel
 from .basel_updates import update_facts
+from .product_controls import PRODUCT_SCOPES, check_product
 
 START = date(2026, 1, 1)
 SNAPSHOT = date(2026, 12, 18)
 SCOPES = {
+    **PRODUCT_SCOPES,
     "basic": "Базовая лицензия",
     "universal": "Универсальная лицензия",
     "systemic": "СЗКО вне группы",
     "group": "Банковская группа",
     "systemic_group": "Группа с головной СЗКО",
-    "basel": "Basel · международные ориентиры",
+    "basel": "Ориентиры Basel",
 }
+
+
+def scope_label(scope):
+    return SCOPES[scope] if scope == "basel" else "ЦБ РФ · " + SCOPES[scope]
 
 
 @dataclass(frozen=True)
@@ -38,6 +44,7 @@ class Rule:
     def card(self):
         doc = DOCUMENTS[self.source]
         return dict(kind="regulation", code=self.code, title=self.code + " · " + self.title,
+                    framework="basel" if self.source == "basel" else "cbr",
                     project="Ориентир Basel" if self.source == "basel" else "Банк России",
                     document=doc.title, clause=self.clause, page=self.page, url=doc.url + f"#page={self.page}",
                     snapshot=SNAPSHOT.isoformat(), operator=self.bound[0], limit_pct=self.bound[1:])
@@ -123,11 +130,14 @@ def lookup(question):
 
 
 def _lookup(question):
+    domestic = bool(re.search(r"\b(?:ЦБР?|Банк(?:а|ом)? России)\b", question, re.I))
+    international = bool(re.search(r"\b(?:BIS|BCBS|Basel|Базел\w*)\b", question, re.I))
+    only_cbr = domestic and not international
     if re.fullmatch(r"(?:обновления|изменения) ЦБ(?: РФ)?[?]?", question.strip(), re.I):
         return cbr.search(question)
     if re.search(r"\b(?:изменени|изменил|обновил|обновлен|обновлён)", question, re.I) and re.search(r"\b(?:BIS|Basel|Базел\w*)\b", question, re.I):
         return update_facts()
-    if REFERENCE.search(question) and re.search(r"\b(?:текст|PDF|BIS)\b", question, re.I):
+    if not only_cbr and REFERENCE.search(question) and re.search(r"\b(?:текст|PDF|BIS)\b", question, re.I):
         return search_basel(question)
     codes = {canonical(x) for x in re.findall(r"\b(?:[НHN]\d+(?:\.\d+)?|[A-Z][A-Z_0-9]*)\b", question, re.I)}
     normalized = question.upper().replace("‑", "-").replace("–", "-")
@@ -136,6 +146,8 @@ def _lookup(question):
     sources = {"basic": "базов", "cbr": "универсальн"}
     cards = []
     for rule in UNIVERSAL + BASIC + GROUP + SINGLE_LIQUIDITY + GROUP_LIQUIDITY + BASEL:
+        if only_cbr and rule.source == "basel":
+            continue
         if rule.code not in codes and rule.clause not in clauses:
             continue
         if documents and DOCUMENTS[rule.source].title.split()[0] not in documents:
@@ -147,7 +159,7 @@ def _lookup(question):
         cards.append(dict(**rule.card(), summary=f"{label} · {rule.code} {rule.bound}%. Базовый порог без надбавок и исключений."))
     if cards or any(re.fullmatch(r"Н\d+(\.\d+)?", code) for code in codes):
         return cards
-    if REFERENCE.search(question):
+    if not only_cbr and REFERENCE.search(question):
         return search_basel(question)
     if len(documents) == 1 and (cbr.search_terms(normalized) or
                                 not any(doc.title.split()[0] in documents for doc in DOCUMENTS.values())):
@@ -162,9 +174,11 @@ def _lookup(question):
         if re.search(r"\b(?:BIS|Basel|Базел\w*)\b", question, re.I) and re.search("[а-яё]", question, re.I):
             topics = [ref for pattern, ref in BASEL_TOPICS if re.search(pattern, question, re.I)]
             return search_basel(" ".join(topics)) if topics else []
-        if re.search(r"\bЦБР?\b|Банка России", question, re.I):
-            return cbr.search(question) or search_pages(question)
-        return search_basel(question) or cbr.search(question) or search_pages(question)
+        if international and not domestic:
+            return search_basel(question)
+        # A miss in the domestic library is not evidence from a different jurisdiction.
+        return cbr.search(question) or [item for item in search_pages(question)
+                                       if item.get("url","").startswith(("https://www.cbr.ru/", "https://cbr.ru/"))]
     return [dict(kind="publication", project="Архив публикаций", title=doc.title, page=doc.first,
                  clause=f"PDF, с. {doc.first}", url=doc.url + f"#page={doc.first}",
                  summary=f"{doc.title} · страницы {doc.first}–{doc.last}. Проверь редакцию на отчётную дату.")
@@ -240,6 +254,24 @@ def historical_warning(rule, current, history):
                 summary=f"Возможная ошибка данных · {value:f}% при медиане {center:f}% за {len(values)} срезов. {reason}.")
 
 
+def prioritize(checks, scope):
+    for check in checks:
+        check["framework"] = "basel" if scope == "basel" else "cbr"
+        signal = check["signal"]
+        if signal == "data_quality":
+            level = "data_quality"
+        elif signal == "within":
+            level = "info"
+        elif scope == "basel":
+            level = "advisory"
+        elif signal == "regulatory_threshold":
+            level = "critical"
+        else:
+            level = "review"
+        check["severity"] = level
+    return sorted(checks, key=lambda f: (f["severity"] != "critical", PRIORITY[f["status"]]))
+
+
 def assess(scope, day, fields, *, history=()):
     if scope not in RULES or not START <= date.fromisoformat(day) <= SNAPSHOT:
         raise ValueError("Unsupported scope or date")
@@ -253,12 +285,24 @@ def assess(scope, day, fields, *, history=()):
             checks.append(result)
         if warning:
             checks.append(warning)
-    return sorted(checks, key=lambda f: PRIORITY[f["status"]])
+    return prioritize(checks, scope)
 
 
 def check_sheet(profile, table, scope, day):
     import duckdb
 
+    if scope in PRODUCT_SCOPES:
+        facts, hint = check_product(profile, table, scope, day)
+        if not facts:
+            return [], hint
+        checks = prioritize(facts[1:], scope)
+        critical = sum(f["severity"] == "critical" for f in checks)
+        source = facts[0]
+        source["framework"] = "cbr"
+        source["summary"] = "ЦБ РФ · " + source["summary"]
+        if critical:
+            source["summary"] += f" Критических отклонений — {critical}."
+        return [source, *checks], None
     if not START <= date.fromisoformat(day) <= SNAPSHOT:
         return [], "Набор правил ограничен датами 01.01–18.12.2026."
     try:
@@ -295,11 +339,13 @@ def check_sheet(profile, table, scope, day):
                     history=[dict(zip(metrics, row, strict=True)) for row in previous])
     states = [f["status"] for f in checks]
     gaps = states.count("missing") + states.count("invalid")
-    summary = (f"{SCOPES[scope]} · {day}\nЗа порогом — {states.count('outside')} · уточнить — {states.count('review')} · "
+    outside_label = "Вне ориентира" if scope == "basel" else "Критических отклонений"
+    note = ("Сравнение с Basel не устанавливает нарушение требований ЦБ РФ." if scope == "basel" else
+            "Сверка готовых коэффициентов без надбавок и исключений. Не заключение о соответствии.")
+    summary = (f"{scope_label(scope)} · {day}\n{outside_label} — {states.count('outside')} · уточнить — {states.count('review')} · "
                f"в пределах — {states.count('within')}.\n"
-               f"Качество данных · без оценки — {gaps}, подозрительных сдвигов — {states.count('suspect')}.\n"
-               "Сверка готовых коэффициентов без надбавок и исключений. Не заключение о соответствии.")
+               f"Качество данных · без оценки — {gaps}, подозрительных сдвигов — {states.count('suspect')}.\n{note}")
     source = dict(kind="sheet", ref=profile["id"], table=table, project=project_name(profile),
                   title=f'{profile["label"]} · {table}', operation="regulations", scope=scope,
-                  report_date=day, summary=summary)
+                  report_date=day, summary=summary, framework="basel" if scope == "basel" else "cbr")
     return [source, *checks], None

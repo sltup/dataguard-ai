@@ -44,9 +44,9 @@ def remember(workspace, owner, query, result):
     if result["retrieval"] == "regulations":
         project = None
     if source.get("operation") == "regulations":
-        from .regulations import SCOPES
+        from .regulations import scope_label
         project = source["project"]
-        question = f'Проверка нормативов · {SCOPES[source["scope"]]} · {source["report_date"]}'
+        question = f'Проверка · {scope_label(source["scope"])} · {source["report_date"]}'
     with workspace.transaction() as db:
         db.execute("""
             INSERT INTO agent_turns (owner, created_at, project, project_key, question, route,

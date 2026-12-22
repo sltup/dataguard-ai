@@ -8,6 +8,27 @@ from dataguard.regulatory_index import DOCUMENTS, build, download, extract, sear
 
 
 class RegulationsTest(unittest.TestCase):
+    def test_priority_and_authority_are_independent_of_missing_or_suspect_data(self):
+        primary = self.results("basic", {"Н6":23})
+        self.assertEqual((primary["Н6"]["framework"],primary["Н6"]["severity"]),("cbr","critical"))
+        self.assertEqual(primary["Н3"]["severity"],"data_quality")
+        benchmark = self.results("basel", {"CET1":3,"LCR":92})
+        self.assertEqual((benchmark["CET1"]["framework"],benchmark["CET1"]["severity"]),("basel","advisory"))
+        self.assertFalse(any(f["severity"]=="critical" for f in benchmark.values()))
+
+    def test_library_prioritizes_cbr_and_never_substitutes_basel_for_a_russian_query(self):
+        with patch("dataguard.regulations.cbr.search",return_value=[{"title":"ЦБ"}]), \
+                patch("dataguard.regulations.search_basel",side_effect=AssertionError):
+            self.assertEqual(lookup("достаточность капитала")[0]["title"],"ЦБ")
+        with patch("dataguard.regulations.cbr.search",return_value=[]), \
+                patch("dataguard.regulations.search_pages",return_value=[{"url":"https://www.bis.org/report"}]), \
+                patch("dataguard.regulations.search_basel",side_effect=AssertionError):
+            for text in ("ЦБ РФ капитал","LCR по ЦБ РФ","Банк России CET1","ЦБ РФ RBC20.4"):
+                self.assertEqual(lookup(text),[])
+        mixed = lookup("Н6 и LEX")
+        self.assertEqual([r["framework"] for r in mixed],["cbr","cbr","basel"])
+        self.assertEqual(lookup("Basel CET1")[0]["framework"],"basel")
+
     def results(self, scope, fields, day="2026-11-30"):
         return {f["code"]: f for f in assess(scope, day, fields)}
 

@@ -301,3 +301,72 @@ test("risk and transfer checks display separate read-only review steps", async (
   assert.match(risk.children.at(-1).textContent, /Проверь применимость/);
   assert.match(quality.children.at(-1).textContent, /Сверь проценты/);
 });
+
+test("product checks bind confirmation to scope, date and sheet and never request an LLM", async () => {
+  const { view, el, submit } = workspace();
+  const requests = [];
+  const agent = setupAgentPanel({ view, search: async body => {
+    requests.push(body);
+    return { answer: "Проверка", evidence: [] };
+  } });
+  agent.setAccount("owner");
+  agent.setSources([{id:4,engine:"duckdb",label:"Отчёт",sheets:[{table:"Данные"}]}]);
+  const scope = el("agent-regulation"), date = el("agent-report-date");
+  const confirm = el("agent-product-confirm"), sheet = el("agent-sheet");
+  scope.value = "mpl_universal";
+  scope.dispatchEvent(new Event("change"));
+  assert.equal(date.max,"2026-12-31");
+  assert.equal(el("agent-product-example").href,"/api/agent/product-example/mpl_universal.csv");
+  assert.match(el("agent-regulation-help").textContent,/part1/);
+  sheet.value = sheet.children[1].value;
+  sheet.dispatchEvent(new Event("change"));
+  date.value = "2026-12-11";
+  submit();
+  await setImmediate();
+  assert.equal(requests.length,0);
+  confirm.checked = true;
+  el("agent-external").checked = true;
+  submit();
+  await setImmediate();
+  assert.equal(requests[0].product_confirmed,true);
+  assert.equal(requests[0].provider,undefined);
+  assert.equal(requests[0].use_model,false);
+  date.dispatchEvent(new Event("input"));
+  assert.equal(confirm.checked,false);
+  confirm.checked = true;
+  scope.value = "payment_days";
+  scope.dispatchEvent(new Event("change"));
+  assert.equal(confirm.checked,false);
+  assert.match(el("agent-regulation-help").textContent,/submitted/);
+  assert.equal(el("agent-product-example").href,"/api/agent/product-example/payment_days.csv");
+  assert.match(el("agent-product-source").href,/cbr\.ru\/explan\/Psystem/);
+  scope.value = "basic";
+  scope.dispatchEvent(new Event("change"));
+  assert.equal(date.max,"2026-12-18");
+  assert.equal(el("agent-product-field").hidden,true);
+});
+
+test("Russian critical checks and Basel comparisons have distinct labels and colors", async () => {
+  const { view, el, submit } = workspace();
+  const agent = setupAgentPanel({ view, search: async () => ({answer:"Итог", evidence:[
+    {kind:"regulation",framework:"cbr",severity:"critical",signal:"regulatory_threshold",
+      status:"outside",title:"Н6",summary:"Выше порога",url:"https://www.cbr.ru/doc"},
+    {kind:"regulation",framework:"basel",severity:"advisory",signal:"benchmark",
+      status:"outside",title:"CET1",summary:"Ниже ориентира",url:"https://www.bis.org/doc"}
+  ]}) });
+  agent.setAccount("owner");
+  const scope = el("agent-regulation");
+  scope.value = "basel";
+  scope.dispatchEvent(new Event("change"));
+  assert.match(el("agent-regulation-help").textContent,/ориентир/i);
+  scope.value = "library";
+  scope.dispatchEvent(new Event("change"));
+  el("agent-question").value = "Н6 и CET1";
+  submit();
+  await setImmediate();
+  const [ru, international] = el("agent-search-results").children;
+  assert.match(ru.children[0].textContent,/Критично.*ЦБ РФ/);
+  assert.equal(ru.attributes.get("data-check"),"outside");
+  assert.match(international.children[0].textContent,/Basel/);
+  assert.equal(international.attributes.get("data-check"),"advisory");
+});

@@ -11,6 +11,8 @@ export function setupAgentPanel({ search, openSource, view = document }) {
   const sheet = el("agent-sheet");
   const regulation = el("agent-regulation");
   const report = el("agent-report-date");
+  const confirmed = el("agent-product-confirm");
+  const productCheck = () => ["payment_days", "mpl_universal", "mpl_mfo"].includes(regulation.value);
   const checking = () => Boolean(regulation.value && regulation.value !== "library");
   const external = el("agent-external");
   function resetExternal() {
@@ -75,6 +77,17 @@ export function setupAgentPanel({ search, openSource, view = document }) {
   }
 
   function sheetState() {
+    confirmed.checked = false;
+    el("agent-product-field").hidden = !productCheck();
+    el("agent-product-links").hidden = !productCheck();
+    if (productCheck()) {
+      el("agent-product-example").href = "/api/agent/product-example/" + regulation.value + ".csv";
+      el("agent-product-source").href = regulation.value === "payment_days"
+        ? "https://www.cbr.ru/explan/Psystem/"
+        : "https://www.cbr.ru/rbr/dir_decisions/rsd_2026-07-24_35_01/";
+    }
+    report.min = regulation.value.startsWith("mpl_") ? "2026-10-01" : "2026-01-01";
+    report.max = productCheck() ? "2026-12-31" : "2026-12-18";
     const source = sources.get(sheet.value);
     const library = regulation.value === "library";
     const check = checking();
@@ -87,10 +100,13 @@ export function setupAgentPanel({ search, openSource, view = document }) {
     el("agent-project").hidden = Boolean(incident || regulation.value);
     el("agent-regulation-help").hidden = !regulation.value;
     el("agent-regulation-help").textContent = library
-      ? "Введи Н6, LCR, «590-П, стр. 42» или «Изменения 590-П». Проверяй редакцию и применимость."
+      ? "Сначала ищу по ЦБ РФ. Введи Н6, «590-П, стр. 42» или «Изменения 590-П». Для международных ориентиров укажи Basel или код, например CET1."
+      : regulation.value === "basel" ? "Справочные ориентиры Basel. Для проверки требований ЦБ РФ выбери соответствующий периметр банка. Нужен отчёт Excel или CSV за 01.01–18.12.2026 в процентах."
       : !sources.size ? "Сначала загрузи отчёт Excel или CSV в «Мои подключения»."
+      : regulation.value === "payment_days" ? "762-П · выбери день предъявления в 2026 году. Одна строка на попытку. Поля org, doc, kind, issued, attempt, submitted. Дата исполнения не подходит."
+      : productCheck() ? "IV квартал 2026 · одна строка на сегмент и дату. Нужны report_date, org, scope, segment, complete, closed и суммы total, part1, part2. Банкам для card и cash нужен long_part."
       : "Одна строка на дату. Значения в процентах, например 8 для 8%. Период с 01.01 по 18.12.2026.";
-    submit.textContent = check ? "Проверить нормативы" : "Найти ответ";
+    submit.textContent = regulation.value === "basel" ? "Сравнить с Basel" : check ? "Проверить нормативы" : "Найти ответ";
     if (sheet.children.length) sheet.children[0].textContent = check ? "Выбери Excel или CSV" : "Проекты и ETL";
     el("agent-sheet-field").hidden = Boolean(incident) || library || !sources.size;
     el("agent-model").hidden = Boolean(source || regulation.value);
@@ -142,7 +158,11 @@ export function setupAgentPanel({ search, openSource, view = document }) {
     }
     sheetState();
   });
-  report.addEventListener("input", clearAnswer);
+  report.addEventListener("input", () => {
+    confirmed.checked = false;
+    clearAnswer();
+  });
+  confirmed.addEventListener("change", clearAnswer);
   sheet.addEventListener("change", () => {
     clearAnswer();
     if (!sheet.value) form.elements.project.value = "";
@@ -178,6 +198,12 @@ export function setupAgentPanel({ search, openSource, view = document }) {
       const category = { data_quality: "Качество данных", regulatory_threshold: "Отклонение от норматива",
         benchmark: "Отклонение от ориентира Basel", review: "Уточнить условия" }[fact.signal];
       if (category) title.textContent = category + " · " + fact.title;
+      if (fact.framework && fact.kind !== "sheet") {
+        const label = fact.framework === "basel" ? "Ориентир Basel" : "ЦБ РФ";
+        const priority = fact.severity === "critical" ? "Критично · " : "";
+        const detail = category && !["benchmark", "regulatory_threshold"].includes(fact.signal) ? category + " · " : "";
+        title.textContent = priority + label + " · " + detail + fact.title;
+      }
       item.append(title);
       if (fact.summary !== response.answer || response.decision === "unknown") {
         const body = view.createElement("p");
@@ -195,7 +221,7 @@ export function setupAgentPanel({ search, openSource, view = document }) {
         link.target = "_blank";
         link.rel = "noopener noreferrer";
         link.textContent = fact.document ? fact.document + " · " + fact.clause + " ↗" : fact.clause + " ↗";
-        item.setAttribute("data-check", fact.status || "reference");
+        item.setAttribute("data-check", fact.severity === "advisory" ? "advisory" : fact.status || "reference");
         if (/^(?:official|verified)?[0-9]+$/.test(fact.cbr_pdf) && /^[a-f0-9]{64}$/.test(fact.sha256)) {
           const local = view.createElement("a");
           const page = Number.isInteger(fact.page) && fact.page > 0 ? fact.page : null;
@@ -219,7 +245,9 @@ export function setupAgentPanel({ search, openSource, view = document }) {
       if (fact.records?.length) {
         const details = view.createElement("details");
         const heading = view.createElement("summary");
-        heading.textContent = "Показать полные строки · " + fact.records.length;
+        heading.textContent = fact.control_status
+          ? "Показать попытки · " + fact.records.length + " из " + fact.count
+          : "Показать полные строки · " + fact.records.length;
         details.append(heading);
         for (const record of fact.records) {
           const text = view.createElement("p");
@@ -248,6 +276,10 @@ export function setupAgentPanel({ search, openSource, view = document }) {
       status.textContent = "Выбери загруженный отчёт и дату проверки.";
       return;
     }
+    if (productCheck() && !confirmed.checked) {
+      status.textContent = "Подтверди применимость проверки к выбранной витрине.";
+      return;
+    }
     const request = new AbortController();
     pending = request;
     submit.disabled = true;
@@ -264,6 +296,7 @@ export function setupAgentPanel({ search, openSource, view = document }) {
         question: checking() ? "Проверить нормативы · " + regulation.value + " · " + report.value : question.value,
         ...(regulation.value ? { regulation: regulation.value } : {}),
         ...(checking() ? { report_date: report.value } : {}),
+        ...(productCheck() ? { product_confirmed: true } : {}),
         ...(regulation.value === "library" ? {} : incident ? { incident_id: incident.id } : source || { project: project.value }),
         use_model: !regulation.value && !source && !sendExternal && use_model.checked,
         ...(sendExternal ? { provider: "external" } : {}),

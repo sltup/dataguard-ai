@@ -452,6 +452,129 @@ class AgentRagTest(unittest.TestCase):
         self.assertIn("дубли", result["hint"])
         self.assertIn("верси", result["hint"])
 
+    def product_query(self, rows, scope="payment_days", day="2026-12-11"):
+        book = self.upload(workbook(rows))
+        return dict(question="Проверить продукт", connection_id=book["id"], table="Платежи",
+                    regulation=scope, report_date=day, product_confirmed=True, provider="external")
+
+    def test_product_cbr_priority_vs_basel_history(self):
+        header = ["report_date","org","segment","scope","complete","closed","total","part1","part2"]
+        rows = [header,["2026-12-31","A","car","mfo",1,1,100,10,0],
+                ["2026-12-31","A","other_car","mfo",1,1,100,17,0]]
+        result = self.ask(**self.product_query(rows,"mpl_mfo","2026-12-31"))
+        self.assertEqual(result["evidence"][1]["severity"],"critical")
+        self.assertIn("ЦБ РФ",result["answer"])
+        self.assertIn("ЦБ РФ",self.ask(question="Что я считал?")["answer"])
+        source = self.upload(workbook([["date","Н6","CET1"],["2026-12-01",26,3]]))
+        for mode,level in (("basic","critical"),("basel","advisory")):
+            response = self.ask(question="Проверка",connection_id=source["id"],table="Платежи",
+                                regulation=mode, report_date="2026-12-01")
+            self.assertEqual(response["evidence"][1]["severity"],level)
+            self.assertIn("ЦБ РФ" if mode=="basic" else "Ориентиры Basel", response["answer"])
+        self.assertIn("Basel",self.ask(question="Что я считал?")["answer"])
+        facts = self.ask(question="Н6 и LEX",regulation="library")["evidence"]
+        self.assertEqual([f["framework"] for f in facts],["cbr","cbr","basel"])
+
+    def test_product_templates_round_trip_csv(self):
+        prefix = "/api/agent/product-example/"
+        self.assertEqual(self.client.get(prefix+"basic.csv").status_code,404)
+        with httpx.Client(base_url=self.server.origin, trust_env=False) as anon:
+            self.assertEqual(anon.get(prefix+"payment_days.csv").status_code,401)
+        for mode,expected in [("payment_days","review"), ("mpl_universal","provisional_above"),
+                              ("mpl_mfo","provisional_above")]:
+            name = mode+".csv"
+            example = self.client.get(prefix+name)
+            self.assertEqual(example.status_code,200)
+            self.assertIn("attachment",example.headers["content-disposition"])
+            response = self.client.post("/api/excel",content=example.content,headers={
+                "Content-Type":"text/csv","X-DataGuard-Filename":name})
+            self.assertEqual(response.status_code,201,response.text)
+            source = response.json()
+            result = self.ask(question="Пример",connection_id=source["id"],table=source["sheets"][0]["table"],
+                              regulation=mode,report_date="2026-12-11",product_confirmed=True)
+            self.assertIn(expected,{f["control_status"] for f in result["evidence"][1:]})
+
+    def test_product_payment_reused_keys_across_days(self):
+        body = self.product_query([["org","doc","kind","issued","attempt","submitted"],
+            ["A","r","payment","2026-12-01","1","2026-12-10"],
+            ["A","r","payment","2026-12-01","1","2026-12-11"]])
+        self.assertEqual(self.ask(**body)["evidence"][1]["signal"],"data_quality")
+
+    def test_product_mpl_duplicate_amounts_cannot_hide_unknown_segment(self):
+        header = ["date","org","segment","scope","complete","closed","total","part1","part2"]
+        rows = [["2026-12-11","A","card","mfo",1,0,100,i,1] for i in range(1,35)]
+        body = self.product_query([header,*rows],"mpl_mfo")
+        self.assertEqual(len(self.ask(**body)["evidence"]),3)
+        rows.append(["2026-12-11","A","unknown","mfo",1,0,100,10,1])
+        body = self.product_query([header,*rows],"mpl_mfo")
+        self.assertEqual(self.ask(**body)["decision"],"unknown")
+
+    def test_product_payment_private_confirmed_and_date_specific(self):
+        body = self.product_query([
+            ["Организация", "Документ", "Вид документа", "Дата составления", "Попытка",
+             "Дата предъявления", "Дата исполнения", "Клиент"],
+            ["A","r1","Платёжное поручение","2026-12-01","1","2026-12-11","2026-12-13","secret"],
+            ["A","r2","collection","2026-11-30","1","2026-12-11","2026-12-13","secret"],
+            ["A","r2","collection","2026-11-30","2","2026-12-12","2026-12-13","secret"],
+        ])
+        path = "/api/agent/search"
+        for changes in ({"product_confirmed":False},{"regulation":"basic"}):
+            self.assertEqual(self.client.post(path,json={**body,**changes}).status_code,400)
+        self.assertEqual(self.account("second").post(path,json=body).status_code,404)
+        with patch("dataguard.agent_graph.external_selection", side_effect=AssertionError):
+            result = self.ask(**body)
+        self.assertNotIn("secret",json.dumps(result))
+        source, late, ok = result["evidence"]
+        self.assertEqual(source["operation"],"regulations")
+        self.assertEqual((late["signal"], late["count"], late["records"][0]["Дней"]),("review",1,11))
+        self.assertEqual((ok["signal"],ok["count"]),("within",1))
+        self.assertIn("762-П",late["document"])
+        self.assertIn("2026-12-11",self.ask(question="Что я считал?")["answer"])
+
+    def test_product_payment_duplicates_missing_dates_and_bounded_details(self):
+        header = ["org","doc","kind","issued","attempt","submitted"]
+        row = ["A","x","payment","2026-12-01","1","2026-12-11"]
+        body = self.product_query([header,row,row,["A","y","payment","2026-12-01","2","bad"],
+              *[["A",str(i),"payment","2026-11-01","3","2026-12-11"] for i in range(50)]])
+        facts = self.ask(**body)["evidence"][1:]
+        checks = {f["signal"]:f for f in facts}
+        self.assertEqual(set(checks),{"data_quality","review"})
+        self.assertEqual(checks["review"]["count"],50)
+        self.assertLessEqual(len(checks["review"]["records"]),10)
+        for h in (header[:-1], header+["Дата предъявления"], header+["submitted"]):
+            result = self.ask(**self.product_query([h,(row+["2026-12-11"])[:len(h)]]))
+            self.assertEqual(result["decision"],"unknown")
+            self.assertIn("submitted",result["hint"])
+
+    def test_product_mpl_date_scope_and_incomplete_data(self):
+        header = ["report_date","org","segment","scope","complete","closed","total","part1","part2"]
+        row = ["2026-12-11","A","ddu","universal",True,False,100,6,2]
+        body = self.product_query([header,row,["2026-12-31","A","ddu","universal",True,True,100,5,1]],
+                                  "mpl_universal")
+        with patch("dataguard.agent_graph.external_selection",side_effect=AssertionError):
+            result = self.ask(**body)
+        self.assertEqual([f["control_status"] for f in result["evidence"][1:]],
+                         ["provisional_above","provisional_above"])
+        self.assertIn("6%",result["evidence"][1]["summary"])
+        self.assertIn("5%",result["evidence"][1]["summary"])
+        self.assertFalse(any(f.get("severity")=="critical" for f in result["evidence"]))
+        closed = self.ask(**{**body,"report_date":"2026-12-31"})
+        self.assertEqual([f["signal"] for f in closed["evidence"][1:]],["within","within"])
+        for change in ({"regulation":"mpl_mfo"},{"report_date":"2026-09-30"},{"report_date":"2027-01-01"}):
+            self.assertEqual(self.ask(**{**body,**change})["decision"],"unknown")
+        for change in ({"complete":False},{"closed":True},{"part2":8},{"total":"1e2"},{"part1":"6.00001"}):
+            bad = [change.get(k,v) for k,v in zip(header,row)]
+            response = self.ask(**self.product_query([header,bad],"mpl_universal"))
+            self.assertEqual({f["signal"] for f in response["evidence"][1:]},{"data_quality"})
+
+    def test_product_mpl_mfo_no_term_or_mixed_organizations(self):
+        header = ["date","org","segment","scope","complete","closed","total","part1","part2"]
+        row = ["2026-12-11","A","card","mfo",1,0,100,10,1]
+        checks = self.ask(**self.product_query([header,row],"mpl_mfo"))["evidence"][1:]
+        self.assertEqual([f["control_status"] for f in checks],["provisional_within","provisional_above"])
+        mixed = self.product_query([header,row,[row[0],"B",*row[2:]]],"mpl_mfo")
+        self.assertEqual(self.ask(**mixed)["decision"],"unknown")
+
     def test_regulation_scope_is_explicit_private_and_date_specific(self):
         book = self.upload(workbook([["date", "Н6", "Н3", "Клиент"], ["2026-11-30", 23, 50, "private-row"],
                                      ["2026-12-01", 14, 88, "x"], ["2026-12-01", 15, 89, "y"]]))

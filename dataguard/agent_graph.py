@@ -72,7 +72,15 @@ def build_graph(server, error_type):
 
     def library(state):
         facts, hint = lookup_with_hint(state["query"]["question"])
-        return {"facts": facts, "retrieval": "regulations", "hint": hint}
+        labelled = []
+        for item in facts:
+            url = item.get("url", "")
+            if url.startswith(("https://www.cbr.ru/", "https://cbr.ru/")):
+                item = dict(item, framework="cbr")
+            elif url.startswith("https://www.bis.org/"):
+                item = dict(item, framework="basel")
+            labelled.append(item)
+        return {"facts": labelled, "retrieval": "regulations", "hint": hint}
 
     def sheet(state):
         query = state["query"]

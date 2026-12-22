@@ -771,12 +771,19 @@
           <select id="agent-regulation">
             <option value="">Вопрос по проектам и таблицам</option>
             <option value="library">Поиск по нормативам ЦБ и Basel</option>
-            <optgroup label="Проверка нормативов по витрине">
+            <optgroup label="ЦБ РФ · продукты">
+              <option value="payment_days">Платежи · срок предъявления</option>
+              <option value="mpl_universal">Лимиты выдач · универсальный банк</option>
+              <option value="mpl_mfo">Лимиты выдач · МФО</option>
+            </optgroup>
+            <optgroup label="ЦБ РФ · обязательные нормативы по периметру">
               <option value="universal">Банк · универсальная лицензия</option>
               <option value="basic">Банк · базовая лицензия</option>
               <option value="systemic">СЗКО вне группы</option>
               <option value="group">Группа · головной банк без статуса СЗКО</option>
               <option value="systemic_group">Группа · головной банк СЗКО</option>
+            </optgroup>
+            <optgroup label="Отдельное справочное сравнение">
               <option value="basel">Basel · международные ориентиры</option>
             </optgroup>
           </select>
@@ -789,6 +796,11 @@
         <label id="agent-sheet-field" hidden>Источник<select id="agent-sheet" name="sheet"></select></label>
         <label id="agent-report-field" hidden>Отчётная дата<input type="date" id="agent-report-date" min="2026-01-01" max="2026-12-18"></label>
         <p class="hint" id="agent-regulation-help" hidden></p>
+        <p class="hint" id="agent-product-links" hidden>
+          <a id="agent-product-example" download>Скачать пример CSV · 11.12.2026</a> ·
+          <a id="agent-product-source" target="_blank" rel="noopener noreferrer">Источник ЦБ ↗</a>
+        </p>
+        <label class="checkbox" id="agent-product-field" hidden><input type="checkbox" id="agent-product-confirm"> Сверил применимость правила, состав выборки и единицы измерения</label>
         <p id="agent-examples" class="hint" hidden>Сколько строк? · Найди «EXP-742» · Сумма по «Выплаты» за 2026-11-30</p>
         <p id="agent-history-help" class="hint">Вопросы сохраняются в аккаунте. Спроси «Что я считал?» или «Мои проекты». Не вводи пароли и ключи.</p>
         <label class="checkbox" id="agent-model"><input type="checkbox" name="use_model"> Уточнить поиск в Ollama</label>
