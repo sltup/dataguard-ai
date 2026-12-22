@@ -421,6 +421,16 @@ class AgentRagTest(unittest.TestCase):
         self.assertIn("100", signs[1]["summary"])
         self.assertIn("221-И", signs[0]["document"])
 
+    def test_regulation_scope_blocks_duplicate_date_with_timestamp_and_explains_fix(self):
+        book = self.upload(workbook([["date", "Н6"], ["2026-07-01", 1800],
+                                     ["2026-07-01 09:00:00", 18]]))
+        result = self.ask(question="Сверка", connection_id=book["id"], table="Платежи",
+                          regulation="basic", report_date="2026-07-01")
+        self.assertEqual(result["decision"], "unknown")
+        self.assertEqual(result["evidence"], [])
+        self.assertIn("дубли", result["hint"])
+        self.assertIn("верси", result["hint"])
+
     def test_regulation_scope_is_explicit_private_and_date_specific(self):
         book = self.upload(workbook([["date", "Н6", "Н3", "Клиент"], ["2026-11-30", 23, 50, "private-row"],
                                      ["2026-12-01", 14, 88, "x"], ["2026-12-01", 15, 89, "y"]]))

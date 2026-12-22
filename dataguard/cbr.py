@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import re
+import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -16,7 +17,7 @@ from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
-from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
+from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile, ZipInfo
 
 import httpx
 
@@ -24,7 +25,8 @@ from .regulatory_index import normalize
 
 ROOT = Path("var/cbr")
 HOME = "https://cbr.ru/na/"
-LIMIT = 192 * 1024 * 1024
+LIMIT = 256 * 1024 * 1024
+PART_SIZE = 48 * 1024**2
 
 
 def allowed(url):
@@ -117,9 +119,10 @@ def fetch(client, url, redirects=0):
 
 
 def save(path, data):
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_bytes(data)
-    tmp.replace(path)
+    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+        tmp = Path(folder) / path.name
+        tmp.write_bytes(data)
+        tmp.replace(path)
 
 
 def catalog(root=ROOT):
@@ -323,9 +326,42 @@ def connection(root):
     return closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True))
 
 
+def russian_text(text):
+    if re.search(r"ÂÅÑÒÍÈÊ|ÁÀÍÊÀ ÐÎÑÑÈÈ|Áàíêà Ðîññèè", text):
+        return text.translate(str.maketrans({n: bytes([n]).decode("cp1251") for n in range(192, 256)}))
+    return text
+
+
+def legacy_text(data):
+    """Read only one bounded DOC in memory. Never unpack paths or run Office."""
+    if data.startswith(b"PK"):
+        with ZipFile(io.BytesIO(data)) as z:
+            members = z.infolist()
+            if len(members) != 1:
+                return []
+            item = members[0]
+            if (not item.filename.lower().endswith(".doc") or item.file_size > 32*1024**2
+                    or item.flag_bits & 1 or item.compress_type not in (0, 8)):
+                return []
+            data = z.read(item)
+    if not data.startswith(bytes.fromhex("d0cf11e0a1b11ae1")) or len(data) > 32*1024**2:
+        return []
+    if tool := shutil.which("antiword"):
+        command = [tool, "-m", "UTF-8.txt", "-"]
+    elif tool := shutil.which("textutil"):
+        command = [tool, "-convert", "txt", "-format", "doc", "-noload", "-stdin", "-stdout"]
+    else:
+        return []
+    result = subprocess.run(command, input=data, capture_output=True, check=True, timeout=30)
+    return [normalize(line) for line in russian_text(result.stdout.decode()).splitlines() if line.strip()]
+
+
 def index_text(data, cache):
     kind = format_of(data)
     try:
+        if kind in {"zip", "ole"}:
+            lines = legacy_text(data)
+            return ("doc", lines) if lines else ("attachment", [])
         if kind == "docx":
             return kind, document_text(data)
         if kind == "pdf":
@@ -370,6 +406,9 @@ def build(root=ROOT):
                     digest = hashlib.sha256(data).hexdigest()
                     status, texts = index_text(data, root / "text")
                     issue = "/vestnik/" in row["url"].lower()
+                    if status == "doc" and "вестникбанкароссии" in "".join(texts[:8]).lower().replace(" ", ""):
+                        issue = True
+                        status = "issue_doc"
                     if issue and status == "pdf":
                         status = "issue"
                     if not issue or digest not in seen:
@@ -407,18 +446,79 @@ def report(root=ROOT):
         }
 
 
+def text_quality(sample):
+    """Triage Russian OCR for review, never infer enforceability from this signal."""
+    if not sample.strip():
+        return "empty"
+    letters = sum(ch.isalpha() for ch in sample)
+    if letters < 300:
+        return "short"
+    return "low_cyrillic" if len(re.findall("[а-яА-ЯёЁ]", sample)) < letters * 0.6 else "text"
+
+
+def quality_by_file(db):
+    samples = {}
+    for digest, text in db.execute("""SELECT digest, substr(body,1,6000) FROM fulltext
+                                      JOIN acts ON act=id ORDER BY fulltext.rowid"""):
+        if len(samples.get(digest, "")) < 6000:
+            samples[digest] = (samples.get(digest, "") + text)[:6000]
+    return {digest:text_quality(text) for digest,text in samples.items()}
+
+
 def export_review(root=ROOT):
     with connection(root) as db:
         db.row_factory = sqlite3.Row
         rows = db.execute("""SELECT id, action, number, stamp, kind, title, url, status, digest, review
                              FROM acts LEFT JOIN delta USING(id) ORDER BY stamp DESC""")
-        review = [{**dict(row), "review":json.loads(row["review"])} for row in rows]
+        quality = quality_by_file(db)
+        review = [{**dict(row), "review":json.loads(row["review"]),
+                   "text_quality": quality.get(row["digest"], "empty" if row["digest"] else "no_file")}
+                  for row in rows]
         review.extend(dict(id=row[0], action="missing") for row in db.execute(
             "SELECT id FROM delta WHERE action='missing'"))
     save(root / "review.json", json.dumps(review, ensure_ascii=False, indent=2).encode())
 
 
+def verified_docs():
+    from .regulatory_index import DOCUMENTS, CBR
+    return {key: doc for key, doc in DOCUMENTS.items() if doc.url.startswith(CBR)}
+
+
+def install_verified(path, root):
+    """Keep the text edition and its original page numbers together."""
+    from .regulatory_index import extract
+    with tempfile.TemporaryDirectory(dir=root) as tmp, ZipFile(path) as archive:
+        target = Path(tmp) / "verified.sqlite3"
+        with closing(sqlite3.connect(target)) as db, db:
+            db.execute("CREATE TABLE sources(key TEXT PRIMARY KEY, sha256 TEXT, indexed TEXT, original BLOB)")
+            db.execute("CREATE VIRTUAL TABLE pages USING fts5(body, source UNINDEXED, page UNINDEXED)")
+            for key, doc in verified_docs().items():
+                name = key + ".pdf"
+                if name not in archive.namelist() or archive.getinfo(name).file_size > 32*1024**2:
+                    raise ValueError("Missing or oversized text edition")
+                data = archive.read(name)
+                if hashlib.sha256(data).hexdigest() != doc.sha256:
+                    raise ValueError("Unexpected text edition")
+                db.execute("INSERT INTO sources VALUES(?,?,?,?)",
+                           (key, doc.sha256, datetime.now(timezone.utc).isoformat(), data))
+                db.executemany("INSERT INTO pages VALUES(?,?,?)",
+                               ((text,key,n) for n,text in extract(doc,data)))
+        target.replace(root / "verified.sqlite3")
+
+
+def verified_key(doc):
+    return "verified" + doc.url.rsplit("/", 1)[1]
+
+
 def pdf(doc, digest):
+    for key, publication in verified_docs().items():
+        if doc == verified_key(publication) and digest == publication.sha256:
+            path = (ROOT / "verified.sqlite3").resolve()
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+                row = db.execute("SELECT original FROM sources WHERE key=?", (key,)).fetchone()
+            if row and hashlib.sha256(row[0]).hexdigest() == digest:
+                return row[0]
+            raise ValueError("Missing text edition")
     if not re.fullmatch(r"(?:official)?[0-9]+", doc) or not re.fullmatch(r"[a-f0-9]{64}", digest):
         raise ValueError("Invalid document ID")
     with connection(ROOT) as db:
@@ -443,6 +543,13 @@ def search(question):
     skip = {"как", "что", "где", "какой", "для", "это", "про", "найди", "какие", "документ",
             "текст", "цбр", "банка", "россии", "покажи", "положение", "инструкция", "указание", "pdf"}
     terms = [re.sub(r"ость$|ости$|остью$", "ост", t) for t in tokens if t not in skip]
+    if terms and exact and not references:
+        from .regulatory_index import search_pages
+        for key, publication in verified_docs().items():
+            if publication.title.split()[0] == exact:
+                hits = search_pages(" ".join(terms), ROOT / "verified.sqlite3", source=key)
+                if hits:
+                    return [dict(hit, cbr_pdf=verified_key(publication)) for hit in hits]
     try:
         with connection(ROOT) as db:
             db.row_factory = sqlite3.Row
@@ -458,9 +565,20 @@ def search(question):
                     JOIN links ON act=id WHERE target=? ORDER BY stamp DESC LIMIT 8""", (exact,)).fetchall()
             elif terms:
                 query = " AND ".join(f'"{t[:48]}"*' for t in terms[:8])
+                ocr = ROOT / "ocr.sqlite3"
+                if exact and ocr.exists():
+                    try:
+                        db.execute("ATTACH DATABASE ? AS scans", (ocr.resolve().as_uri() + "?mode=ro",))
+                        matches = db.execute("""SELECT acts.*, ocr.page, snippet(ocr,0,'','','…',32) AS excerpt
+                            FROM scans.ocr JOIN acts ON acts.digest=ocr.digest WHERE ocr MATCH ?
+                            AND acts.number=? ORDER BY rank LIMIT 5""", (query,exact)).fetchall()
+                        if matches:
+                            return [card(r, "OCR · возможны ошибки, сверь страницу оригинала") for r in matches]
+                    except sqlite3.Error:
+                        pass
                 rows = db.execute("""SELECT acts.*, page, snippet(fulltext,0,'','','…',32) AS excerpt
                     FROM fulltext JOIN acts ON act=id WHERE fulltext MATCH ?
-                    AND (? IS NULL OR (number=? AND status IN ('pdf','docx'))) ORDER BY rank LIMIT 5""",
+                    AND (? IS NULL OR (number=? AND status IN ('pdf','docx','doc'))) ORDER BY rank LIMIT 5""",
                                   (query, exact, exact)).fetchall()
                 if not rows:
                     rows = db.execute("""SELECT acts.*, NULL AS page, '' AS excerpt
@@ -480,10 +598,10 @@ def card(row, note=""):
     page, status = row["page"], row["status"]
     stamp = row["stamp"] if row["stamp"] != "0001-01-01" else "дата не указана"
     title = f"{row['number']} · {stamp}"
-    if status == "issue" and page:
+    if status in {"issue", "issue_doc"} and page:
         title = "Вестник Банка России · выпуск целиком"
     label = {"scan":"PDF требует распознавания", "metadata":"Только карточка каталога",
-             "issue":"Вестник Банка России", "pdf":"Публикация ЦБ", "docx":"DOCX",
+             "issue":"Вестник Банка России", "issue_doc":"Вестник Банка России · DOC", "pdf":"Публикация ЦБ", "docx":"DOCX", "doc":"DOC",
              "unreadable":"Ошибка извлечения текста", "attachment":"Вложение без текста"}[status]
     if note:
         label = note + " · " + label
@@ -494,8 +612,10 @@ def card(row, note=""):
                   clause=label + (f", с. {page}" if page else ""),
                   url=url + (f"#page={page}" if page else ""),
                   summary=f"{title}. {label}. Проверь редакцию и применимость. {snippet[:390]}")
-    if status == "docx" and page:
-        result.update(page=None, clause=f"DOCX · абзац {page}", url=url)
+    if status == "issue_doc" and page:
+        result.update(page=None, clause=f"Вестник · DOC · фрагмент {page}", url=url)
+    if status in {"docx", "doc"} and page:
+        result.update(page=None, clause=f"{status.upper()} · фрагмент {page}", url=url)
     if row["digest"] and status in {"pdf","issue","scan"}:
         result["cbr_pdf"] = row["id"]
     return result
@@ -503,7 +623,17 @@ def card(row, note=""):
 
 def attachment(row, html):
     found = set()
-    for path, body in re.findall(r'<a\b[^>]*?href="([^"]+)"[^>]*>(.*?)</a>', html, re.I | re.S):
+    anchors = re.finditer(r'<a\b[^>]*?href="([^"]+)"[^>]*>(.*?)</a>', html, re.I | re.S)
+    for match in anchors:
+        path, body = match.groups()
+        comment = re.match(r'\s*</div>\s*<div class="document-regular_comment">([^<]+)</div>',
+                           html[match.end():match.end()+500])
+        if comment:
+            detail = " ".join(unescape(comment[1]).split())
+            expected = ".".join(reversed(row["date"].split("-")))
+            if expected not in detail or not detail.endswith("№ " + row["number"]):
+                continue
+            body = detail
         url = urljoin(HOME, unescape(path))
         if not allowed(url) or "/file/" not in url.lower():
             continue
@@ -527,8 +657,11 @@ def resolve(root=ROOT):
             except (ValueError, httpx.HTTPError):
                 continue
             if link:
+                try:
+                    archive(client, dict(row, url=link), root / "files")
+                except (ValueError, httpx.HTTPError):
+                    continue
                 row.update(landing=url, url=link)
-                archive(client, row, root / "files")
     save(root / "combined.json", json.dumps(data, ensure_ascii=False, indent=2).encode())
 
 
@@ -538,7 +671,15 @@ def bundle(root=ROOT):
     with connection(root) as db:
         digests = dict(db.execute("SELECT id,digest FROM acts"))
         versions = dict(db.execute("SELECT id,fingerprint FROM acts"))
-    release = root / "release"
+    pack(snapshot, digests, versions, root, root / "release")
+
+
+def next_volume(size, addition):
+    # Keep an oversized original intact in its own ZIP.
+    return size > 0 and size + addition > PART_SIZE
+
+
+def pack(snapshot, digests, versions, root, release):
     release.mkdir(exist_ok=True)
     part = 0
     size = 0
@@ -554,21 +695,21 @@ def bundle(root=ROOT):
             data = checked(local_path(row, root))
             if hashlib.sha256(data).hexdigest() != digest:
                 raise ValueError("PDF differs from index")
-            if not part or size + len(data) > 480 * 1024**2:
+            if not part or next_volume(size, len(data)):
                 stack.close()
                 part += 1
                 size = 0
                 name = release / f"cbr-{part:03}.zip"
                 volume = stack.enter_context(ZipFile(name, "w"))
                 volume.comment = b"Bank of Russia https://cbr.ru/na/ and https://cbr.ru/analytics/na_vr/; see sources.zip"
-            volume.writestr(digest + "." + format_of(data), data)
+            volume.writestr(ZipInfo(digest + "." + format_of(data)), data)
             shipped.add(digest)
             size += len(data)
     if not shipped:
         raise ValueError("No originals")
     snapshot["parts"] = part
     with ZipFile(release / "sources.zip", "w", compression=ZIP_DEFLATED) as z:
-        z.writestr("sources.json", json.dumps(snapshot, ensure_ascii=False, indent=2))
+        z.writestr(ZipInfo("sources.json"), json.dumps(snapshot, ensure_ascii=False, indent=2), compress_type=ZIP_DEFLATED)
     names = ["sources.zip"] + [f"cbr-{i:03}.zip" for i in range(1, part + 1)]
     with (release / "SHA256SUMS").open("w") as checks:
         for name in names:
@@ -620,6 +761,8 @@ def restore(release, root=ROOT):
         raise ValueError("Incomplete release")
     save(root / "catalog.json", json.dumps(snapshot, ensure_ascii=False).encode())
     build(root)
+    if (release / "verified.zip").exists():
+        install_verified(release / "verified.zip", root)
 
 
 if __name__ == "__main__":

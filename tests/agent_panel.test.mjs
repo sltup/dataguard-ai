@@ -279,3 +279,22 @@ test("CBR publication opens its own local version and the official source", asyn
   const links = el("agent-search-results").children[0].children.map(x => x.href).filter(Boolean);
   assert.deepEqual(links, ["/api/agent/cbr/42/" + sha256 + ".pdf#page=2", url]);
 });
+
+test("risk and transfer checks display separate read-only review steps", async () => {
+  const { view, el, submit } = workspace();
+  const agent = setupAgentPanel({ view, search: async () => ({answer:"Два сигнала", evidence:
+    ["regulatory_threshold","data_quality"].map((signal, i) => ({
+      signal, kind:"regulation", project:"ЦБ", title:"Н6", summary:"1800%",
+      next_step: i ? "Сверь проценты" : "Проверь применимость"
+    }))}) });
+  agent.setAccount("owner");
+  const scope = el("agent-regulation");
+  scope.value = "library";
+  scope.dispatchEvent(new Event("change"));
+  el("agent-question").value = "Н6";
+  submit();
+  await setImmediate();
+  const [risk, quality] = el("agent-search-results").children;
+  assert.match(risk.children.at(-1).textContent, /Проверь применимость/);
+  assert.match(quality.children.at(-1).textContent, /Сверь проценты/);
+});

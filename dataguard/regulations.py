@@ -170,13 +170,16 @@ def compare(rule, fields):
     card = rule.card()
     candidates = [v for k, v in fields.items() if re.sub(r"_\d+$", "", canonical(k)) == rule.code]
     if not candidates or len(candidates) == 1 and candidates[0] in (None, ""):
-        return dict(**card, status="missing", signal="data_quality", summary="Нет оценки · нет значения на дату")
+        return dict(**card, status="missing", signal="data_quality", summary="Нет оценки · нет значения на дату",
+                    next_step="Сверь колонку и срез с источником. Не заменяй пропуск нулём без подтверждения.")
     try:
         if len(candidates) != 1 or not any(canonical(k) == rule.code for k in fields):
-            return dict(**card, status="invalid", signal="data_quality", summary="Неоднозначный столбец · проверь дубли названий")
+            return dict(**card, status="invalid", signal="data_quality", summary="Неоднозначный столбец · возможен дубль.",
+                        next_step="Сверь дубли названий и выбери один исходный столбец для показателя.")
         value = number(candidates[0])
     except ValueError:
-        return dict(**card, status="invalid", signal="data_quality", summary="Неверный формат · ожидается число в процентах")
+        return dict(**card, status="invalid", signal="data_quality", summary="Неверный формат · ожидается число в процентах",
+                    next_step="Проверь формат числа и разделитель дробной части в исходном отчёте.")
     with localcontext() as context:
         context.prec = 48
         margin = value - Decimal(card["limit_pct"])
@@ -189,6 +192,12 @@ def compare(rule, fields):
         status = "review"
     label = {"outside": "Отклонение", "within": "В пределах порога", "review": "Уточни условия стресса"}[status]
     signal = ("benchmark" if rule.source == "basel" else "regulatory_threshold") if status == "outside" else status
+    if status == "outside":
+        card["next_step"] = ("Проверь применимость ориентира Basel в своей юрисдикции."
+                             if rule.source == "basel" else
+                             "Проверь применимость пункта, надбавки и исключения на отчётную дату.")
+    elif status == "review":
+        card["next_step"] = "Уточни, действовали ли особые условия стресса на отчётную дату."
     return dict(**card, status=status, signal=signal, value_pct=str(value), margin_pp=str(margin),
                 summary=f"{label} · факт {value:f}% · порог {rule.bound}% · запас {margin:+f} п.п.")
 
@@ -209,14 +218,14 @@ def historical_warning(rule, current, history):
     # A relative floor keeps small rounding changes quiet even if MAD is zero.
     if abs(value - center) <= max(9 * mad, abs(center) / 2, Decimal("0.5")):
         return None
-    reason = "Резкий сдвиг. Сверь исходные суммы и полноту загрузки."
+    reason, action = "Резкий сдвиг", "Сверь исходные суммы и полноту загрузки."
     if value == 0:
-        reason = "Обнуление. Проверь замену пропусков нулями."
+        reason, action = "Обнуление", "Проверь замену пропусков нулями."
     elif center and (95 <= value / center <= 105 or 95 <= center / value <= 105):
-        reason = "Масштаб изменился примерно в 100 раз. Сверь проценты и доли."
-    return dict(**rule.card(), status="suspect", signal="data_quality", history_count=len(values),
+        reason, action = "Масштаб изменился примерно в 100 раз", "Сверь проценты и доли."
+    return dict(**rule.card(), status="suspect", next_step=action, signal="data_quality", history_count=len(values),
                 value_pct=current["value_pct"], median_pct=str(center), mad_pp=str(mad),
-                summary=f"Возможная ошибка данных · {value:f}% при медиане {center:f}% за {len(values)} срезов. {reason}")
+                summary=f"Возможная ошибка данных · {value:f}% при медиане {center:f}% за {len(values)} срезов. {reason}.")
 
 
 def assess(scope, day, fields, *, history=()):
@@ -252,7 +261,7 @@ def check_sheet(profile, table, scope, day):
             if not metrics:
                 return [], "В этой таблице нет показателей выбранного периметра."
             fields = ", ".join(quoted(c) for c in metrics)
-            rows = db.execute(f"SELECT {fields} FROM {quoted(table)} WHERE CAST({quoted(dates[0])} AS VARCHAR)=? LIMIT 2",
+            rows = db.execute(f"SELECT {fields} FROM {quoted(table)} WHERE TRY_CAST({quoted(dates[0])} AS DATE)=CAST(? AS DATE) LIMIT 2",
                               [day]).fetchall()
             previous = []
             if len(rows) == 1:
@@ -267,8 +276,9 @@ def check_sheet(profile, table, scope, day):
     except duckdb.Error:
         return [], "Не удалось прочитать отчёт."
     if len(rows) != 1:
-        issue = "дубли отчётной даты" if rows else "нет строки на выбранную дату"
-        return [], f"Качество данных · {issue}. Для сверки нужна одна строка на {day}."
+        if rows:
+            return [], f"Качество данных · дубли отчётной даты {day}. Сверь версии отчёта и периметр. Нужна одна строка."
+        return [], f"Качество данных · нет строки на выбранную дату {day}. Проверь дату и завершение загрузки."
     checks = assess(scope, day, dict(zip(metrics, rows[0], strict=True)),
                     history=[dict(zip(metrics, row, strict=True)) for row in previous])
     states = [f["status"] for f in checks]

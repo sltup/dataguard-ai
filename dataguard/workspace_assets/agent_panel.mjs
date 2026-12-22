@@ -184,6 +184,11 @@ export function setupAgentPanel({ search, openSource, view = document }) {
         body.textContent = fact.summary;
         item.append(body);
       }
+      if (fact.kind === "regulation" && fact.next_step) {
+        const step = view.createElement("p");
+        step.textContent = fact.next_step;
+        item.append(step);
+      }
       if (["regulation", "publication"].includes(fact.kind) && /^https:\/\/((?:www\.)?cbr\.ru|www\.bis\.org)\//.test(fact.url)) {
         const link = view.createElement("a");
         link.href = fact.url;
@@ -191,7 +196,7 @@ export function setupAgentPanel({ search, openSource, view = document }) {
         link.rel = "noopener noreferrer";
         link.textContent = fact.document ? fact.document + " · " + fact.clause + " ↗" : fact.clause + " ↗";
         item.setAttribute("data-check", fact.status || "reference");
-        if (/^(?:official)?[0-9]+$/.test(fact.cbr_pdf) && /^[a-f0-9]{64}$/.test(fact.sha256)) {
+        if (/^(?:official|verified)?[0-9]+$/.test(fact.cbr_pdf) && /^[a-f0-9]{64}$/.test(fact.sha256)) {
           const local = view.createElement("a");
           const page = Number.isInteger(fact.page) && fact.page > 0 ? fact.page : null;
           local.href = `/api/agent/cbr/${fact.cbr_pdf}/${fact.sha256}.pdf` + (page ? "#page=" + page : "");

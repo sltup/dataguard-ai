@@ -116,7 +116,7 @@ def build(path=INDEX, folder=None):
         target.replace(path)
 
 
-def search_pages(question, path=INDEX):
+def search_pages(question, path=INDEX, *, source=None):
     tokens = re.findall(r"[а-яёa-z0-9]{3,}", question.casefold())
     terms = [t for t in tokens if t not in {"как", "что", "где", "какой", "для", "это", "про", "найди", "какие"}]
     # Retain the stem for common Russian case endings, e.g. ликвидность / ликвидности.
@@ -128,8 +128,8 @@ def search_pages(question, path=INDEX):
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
             rows = db.execute("""
                 SELECT source, page, snippet(pages.pages,0,'','','…',24), sha256, indexed
-                FROM pages JOIN sources ON source=key WHERE pages.pages MATCH ? ORDER BY rank LIMIT 5
-            """, [query]).fetchall()
+                FROM pages JOIN sources ON source=key WHERE pages.pages MATCH ? AND (? IS NULL OR source=?) ORDER BY rank LIMIT 5
+            """, [query,source,source]).fetchall()
     except sqlite3.Error:
         return []
     return [{"kind": "publication", "project": "Архив публикаций", "title": DOCUMENTS[key].title,

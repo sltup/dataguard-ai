@@ -143,6 +143,9 @@ class CatalogTest(unittest.TestCase):
             with patch.object(cbr, "pages", return_value=["Начало документа"]):
                 cbr.build(root)
                 cbr.bundle(root)
+                from zipfile import ZipFile
+                with ZipFile(root / "release" / "cbr-001.zip") as archive:
+                    self.assertEqual(archive.infolist()[0].date_time, (1980, 1, 1, 0, 0, 0))
                 restored = root / "offline"
                 cbr.restore(root / "release", restored)
                 self.assertEqual((restored / "files" / path.name).read_bytes(), path.read_bytes())
@@ -235,3 +238,117 @@ class CatalogTest(unittest.TestCase):
         item, = cbr.parse(HTML)
         url = "/Content/Document/File/1234/112-p.pdf"
         self.assertEqual(cbr.attachment(item, f'<a href="{url}">Положение Банка России</a>'), "https://cbr.ru"+url)
+
+    def test_large_publication_fits_and_stream_overflow_is_rejected(self):
+        import httpx
+        from unittest.mock import patch
+        self.assertGreaterEqual(cbr.LIMIT, 228135358)  # 5851-У
+        with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, content=b"12345"))) as client:
+            with patch.object(cbr, "LIMIT", 4), self.assertRaises(ValueError):
+                cbr.fetch(client, "https://cbr.ru/Queries/UniDbQuery/File/90134/2401")
+
+    def test_legacy_doc_only_accepts_one_bounded_ole_stream(self):
+        from unittest.mock import patch
+        from zipfile import ZipFile
+        from io import BytesIO
+        doc = bytes.fromhex("d0cf11e0a1b11ae1") + b"word"
+        def package(name):
+            output = BytesIO()
+            with ZipFile(output, "w") as archive:
+                archive.writestr(name, doc)
+            return output.getvalue()
+        with patch("shutil.which", return_value="/usr/bin/antiword"), patch("subprocess.run") as run:
+            run.return_value.stdout = "Инструкция\nОтчетность".encode()
+            self.assertEqual(cbr.legacy_text(package("act.doc")), ["Инструкция", "Отчетность"])
+            self.assertEqual(run.call_args.kwargs["input"], doc)
+            self.assertEqual(cbr.legacy_text(package("act.exe")), [])
+            run.assert_called_once()
+
+    def test_legacy_issue_detects_encoding_and_never_links_doc_as_local_pdf(self):
+        value = "ВЕСТНИК БАНКА РОССИИ"
+        self.assertEqual(cbr.russian_text(value.encode("cp1251").decode("latin1")), value)
+        self.assertEqual(cbr.russian_text(value), value)
+        card = cbr.card(dict(status="issue_doc", page=2, number="42-У", stamp="2002-01-01",
+                             url=cbr.HOME, digest="a"*64, fetched="2026-12-21", excerpt="Фрагмент"))
+        self.assertIn("Вестник", card["title"])
+        self.assertNotIn("cbr_pdf", card)
+        self.assertIsNone(card["page"])
+
+    def test_attachment_uses_own_adjacent_number_and_date(self):
+        item, = cbr.parse(HTML)
+        link = "/Queries/UniDbQuery/File/85920?fileId=-1&amp;scope=123"
+        html = (f'<a href="{link}">Стандарт</a></div>'
+                '<div class="document-regular_comment">от 01.02.2020 № 112-П</div>')
+        self.assertEqual(cbr.attachment(item, html), "https://cbr.ru" + link.replace("&amp;","&"))
+        self.assertIsNone(cbr.attachment(item, html.replace("01.02", "02.02")))
+
+    def test_parallel_cache_writers_use_private_temporary_files(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as folder:
+            temp = Path(folder) / "index.tmp"
+            temp.write_bytes(b"other writer")
+            cbr.save(Path(folder) / "index", b"new")
+            self.assertEqual(temp.read_bytes(), b"other writer")
+
+    def test_release_prefers_small_volumes_and_never_splits_a_pdf(self):
+        self.assertLessEqual(cbr.PART_SIZE, 48 * 1024**2)
+        self.assertTrue(cbr.next_volume(cbr.PART_SIZE - 1, 2))
+        self.assertFalse(cbr.next_volume(0, cbr.PART_SIZE + 1))
+
+    def test_scoped_verified_pages_prevent_cross_act_matches_and_detect_corruption(self):
+        import hashlib
+        from dataguard import regulatory_index as curated
+        from dataguard.regulations import lookup
+        from unittest.mock import patch
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from zipfile import ZipFile
+        files = {"cbr":b"%PDF-1.6 cbr", "basic":b"%PDF-1.6 basic"}
+        docs = {key:curated.Document(curated.DOCUMENTS[key].title,curated.DOCUMENTS[key].url,
+                                     1,1,hashlib.sha256(data).hexdigest()) for key,data in files.items()}
+        with TemporaryDirectory() as folder, patch.object(cbr, "ROOT", Path(folder)), patch.dict(curated.DOCUMENTS, docs, clear=True):
+            path = Path(folder)/"verified.zip"
+            with ZipFile(path,"w") as archive:
+                for key, data in files.items():
+                    archive.writestr(key+".pdf",data)
+            with patch.object(curated, "extract", side_effect=[[(1,"Норматив ликвидности")],[(1,"Капитал банка")]]):
+                cbr.install_verified(path, Path(folder))
+            hit = lookup("220-И ликвидность")[0]
+            self.assertEqual(hit["title"],docs["cbr"].title)
+            self.assertEqual(cbr.pdf(hit["cbr_pdf"],hit["sha256"]),files["cbr"])
+            self.assertEqual(lookup("220-И капитал"), [])
+            with ZipFile(path,"w") as archive:
+                archive.writestr("cbr.pdf",b"incorrect")
+            with self.assertRaises(ValueError):
+                cbr.install_verified(path,Path(folder))
+            self.assertEqual(lookup("220-И ликвидность")[0],hit)
+
+    def test_quality_screen_flags_mojibake_and_short_text_for_human_review(self):
+        self.assertEqual(cbr.text_quality("H0pMaTuB liquidity " * 120), "low_cyrillic")
+        self.assertEqual(cbr.text_quality("Содержание"), "short")
+        self.assertEqual(cbr.text_quality("Указание Банка России " * 100), "text")
+        self.assertEqual(cbr.text_quality(""), "empty")
+
+    def test_ocr_citation_is_versioned_and_keeps_real_page_number(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        row, = cbr.parse(HTML)
+        with TemporaryDirectory() as folder, patch.object(cbr, "ROOT", Path(folder)), patch.object(cbr, "fetch", return_value=b"%PDF-1.6 test"):
+            root = Path(folder)
+            (root / "files").mkdir()
+            (root / "catalog.json").write_text(json.dumps(dict(items=[row], count=1, fetched="2026-12-21")))
+            file = cbr.archive(None, row, root / "files")
+            with patch.object(cbr, "pages", return_value=["",""]):
+                cbr.build(root)
+                from dataguard import cbr_ocr
+                with patch.object(cbr_ocr,"recognize",return_value=[(2,"Качество резервов по ссудам")]):
+                    cbr_ocr.run(root, ["112-П"], limit=2)
+                hit = cbr.search("112-П резервов")[0]
+                self.assertEqual(hit["page"], 2)
+                self.assertIn("OCR", hit["summary"])
+                file.write_bytes(b"%PDF-1.6 other")
+                cbr.build(root)
+                self.assertEqual(cbr.search("112-П резервов"), [])

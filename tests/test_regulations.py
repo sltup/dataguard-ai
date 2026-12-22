@@ -38,6 +38,19 @@ class RegulationsTest(unittest.TestCase):
         for value in ("Н/Д", 0.18, 0):
             self.assertEqual(set(risk(value, history)), {"data_quality"})
 
+    def test_distinct_review_actions_never_change_reported_numbers(self):
+        fields = {"Н6":1800, "Н3":"2a", "Н1.0":None, "Н25":23, "N25":25}
+        baseline = fields.copy()
+        rows = assess("basic","2026-11-30",fields,history=[{"Н6":18}]*6)
+        self.assertEqual(baseline,fields)
+        risk, suspected = [r for r in rows if r["code"] == "Н6"]
+        self.assertIn("применим", risk["next_step"])
+        self.assertIn("процент", suspected["next_step"])
+        self.assertEqual(suspected["value_pct"], "1800")
+        self.assertIn("формат", next(r for r in rows if r["code"]=="Н3")["next_step"])
+        self.assertIn("дубл", next(r for r in rows if r["code"]=="Н25")["next_step"])
+        self.assertTrue(all("next_step" in r for r in rows if r["signal"]=="data_quality"))
+
     def test_license_is_material_and_no_rounding_before_comparison(self):
         fields = {"H6": "23", "Н1.0": "7,99999", "Н1.2": "6", "N3": 50}
         basic = self.results("basic", fields)
