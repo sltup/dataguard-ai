@@ -118,7 +118,8 @@ def lookup(question):
     if REFERENCE.search(question) and re.search(r"\b(?:текст|PDF|BIS)\b", question, re.I):
         return search_basel(question)
     codes = {canonical(x) for x in re.findall(r"\b(?:[НHN]\d+(?:\.\d+)?|[A-Z][A-Z_0-9]*)\b", question, re.I)}
-    documents = set(re.findall(r"\b\d+[-‑–][ИПУ]\b", question.upper().replace("‑", "-").replace("–", "-")))
+    normalized = question.upper().replace("‑", "-").replace("–", "-")
+    documents = set(cbr.CODE.findall(normalized))
     clauses = set(re.findall(r"\b[A-Z]{3}\d+\.\d+\b", question.upper()))
     sources = {"basic": "базов", "cbr": "универсальн"}
     cards = []
@@ -136,10 +137,9 @@ def lookup(question):
         return cards
     if REFERENCE.search(question):
         return search_basel(question)
-    if cbr.CODE.search(question.replace("‑", "-").replace("–", "-")):
-        focused = re.search(r"поправк|изменен|отмен|текст|ликвидност|капитал", question, re.I)
-        if focused or not any(doc.title.split()[0] in documents for doc in DOCUMENTS.values()):
-            return cbr.search(question)
+    if len(documents) == 1 and (cbr.search_terms(normalized) or
+                                not any(doc.title.split()[0] in documents for doc in DOCUMENTS.values())):
+        return cbr.search(question)
     if documents:
         matches = [doc for doc in DOCUMENTS.values() if doc.title.split()[0] in documents]
     elif question.casefold().strip() in {"базель", "basel", "basel framework"}:

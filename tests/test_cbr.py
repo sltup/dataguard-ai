@@ -352,3 +352,13 @@ class CatalogTest(unittest.TestCase):
                 file.write_bytes(b"%PDF-1.6 other")
                 cbr.build(root)
                 self.assertEqual(cbr.search("112-П резервов"), [])
+
+    def test_explicit_act_and_topic_cannot_fall_back_to_an_unrelated_threshold(self):
+        from dataguard.regulations import lookup
+        from unittest.mock import patch
+        self.assertEqual(lookup("Н6 по 115-ФЗ"), [])
+        with patch.object(cbr, "search", return_value=[]) as search:
+            self.assertEqual(lookup("221-И кредитный риск"), [])
+            search.assert_called_once_with("221-И кредитный риск")
+            self.assertEqual(lookup("Инструкция Банка России № 221-И")[0]["page"], 18)
+            self.assertEqual(lookup("Н6 по 221-И")[0]["limit_pct"], "20")

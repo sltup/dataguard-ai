@@ -534,15 +534,19 @@ def pdf(doc, digest):
 CODE = re.compile(r"(?<!\w)\d+-(?:И|П|У|ФЗ|МР|ОР)(?!\w)", re.I)
 
 
+def search_terms(question):
+    tokens = re.findall(r"[а-яёa-z0-9]{3,}", CODE.sub("", question).lower())
+    skip = {"как", "что", "где", "какой", "для", "это", "про", "найди", "какие", "документ",
+            "текст", "цбр", "банка", "россии", "покажи", "положение", "инструкция", "указание", "pdf"}
+    return [re.sub(r"ость$|ости$|остью$", "ост", t) for t in tokens if t not in skip]
+
+
 def search(question):
     question = question.upper().replace("‑", "-").replace("–", "-")
     number = CODE.search(question)
     exact = number[0] if number else None
     references = exact and re.search(r"ПОПРАВК|ИЗМЕНЕН|ОТМЕН", question)
-    tokens = re.findall(r"[а-яёa-z0-9]{3,}", CODE.sub("", question).lower())
-    skip = {"как", "что", "где", "какой", "для", "это", "про", "найди", "какие", "документ",
-            "текст", "цбр", "банка", "россии", "покажи", "положение", "инструкция", "указание", "pdf"}
-    terms = [re.sub(r"ость$|ости$|остью$", "ост", t) for t in tokens if t not in skip]
+    terms = search_terms(question)
     if terms and exact and not references:
         from .regulatory_index import search_pages
         for key, publication in verified_docs().items():
