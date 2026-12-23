@@ -8,6 +8,36 @@ from dataguard.regulatory_index import DOCUMENTS, build, download, extract, sear
 
 
 class RegulationsTest(unittest.TestCase):
+    def test_examples_are_not_basel_requirements(self):
+        import sqlite3
+        from contextlib import closing
+        from dataguard.basel import SCHEMA, search_basel
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "index.sqlite3"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute(SCHEMA)
+                for ref, text in [("RBC20.1","Illustrative example: capital is 999."),
+                                  ("RBC20.2","Capital must be assessed. For example, capital is 999. Exceptions apply.")]:
+                    db.execute("INSERT INTO basel VALUES(?,?,?,?,?,?,?,?,?)",
+                               (text,ref,1,1,"2026-01-01","pdf","https://www.bis.org/test","digest","today"))
+            facts = search_basel("capital",path)
+            self.assertEqual(len(facts),1)
+            self.assertIn("Exceptions apply",facts[0]["summary"])
+            self.assertNotIn("999",facts[0]["summary"])
+            self.assertFalse(search_basel("RBC20.1",path))
+
+    def test_page_example_heading_before_snippet_still_blocks_hit(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root)/"index.sqlite3"
+            pages = [(1,"Пример расчета. " + "условные данные "*60 + "лимит 999"),
+                     (2,"Лимит устанавливается на отчетную дату.")]
+            with patch("dataguard.regulatory_index.download", return_value=b"%PDF-fixture"), \
+                 patch("dataguard.regulatory_index.extract",return_value=pages):
+                build(path)
+            hits = search_pages("лимит",path,source="cbr")
+            self.assertEqual([x["page"] for x in hits],[2])
+
+
     def test_priority_and_authority_are_independent_of_missing_or_suspect_data(self):
         primary = self.results("basic", {"Н6":23})
         self.assertEqual((primary["Н6"]["framework"],primary["Н6"]["severity"]),("cbr","critical"))

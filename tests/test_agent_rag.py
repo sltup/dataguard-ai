@@ -362,6 +362,31 @@ class AgentRagTest(unittest.TestCase):
         self.assertEqual(response.json()["sheets"], [{"table": "Платежи", "before": 1, "after": 2}])
         self.assertEqual(self.server.state.connections(1), [source])
 
+    def test_examples_are_not_evidence_even_when_all_matches_are_examples(self):
+        import hashlib
+        from functools import partial
+        from dataguard import finance_library as library
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        raw = ("\n"*4550 + "14. Код ОКТМО указывается в поле. Например, код 98765432.\n"
+               "15. Пример расчета. Условный лимит 999.").encode()
+        digest = hashlib.sha256(raw).hexdigest()
+        (folder/"vat.txt").write_bytes(raw)
+        library.build(folder, {"vat":digest})
+        with patch.dict(library.DOCUMENTS["vat"],sha256=digest), \
+                patch.object(library,"lookup_finance",partial(library.lookup_finance,root=folder)), \
+                patch("dataguard.agent_graph.external_selection", side_effect=AssertionError):
+            for point, expected, sample in [(14,"select","98765432"),(15,"unknown","999")]:
+                result = self.ask(question=f"НДС п. {point}", regulation="library",provider="external")
+                self.assertEqual(result["decision"],expected)
+                self.assertNotIn(sample, str(result["answer"]))
+                self.assertNotIn(sample, str(result["evidence"]))
+                self.assertIn(sample, result["examples"][0]["summary"])
+                self.assertEqual(result["examples"][0]["sha256"],digest)
+                if expected == "unknown":
+                    self.assertIn("пример",result["hint"].lower())
+            empty = self.ask(question="НДС п. 99",regulation="library")
+            self.assertFalse(empty.get("examples"))
+
     def ask(self, **body):
         response = self.client.post("/api/agent/search", json=body)
         self.assertEqual(response.status_code, 200, response.text)

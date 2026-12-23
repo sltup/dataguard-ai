@@ -15,6 +15,7 @@ from pathlib import Path
 import httpx
 
 from . import basel
+from .regulatory_text import excerpt
 
 ROOT = Path("var/regulations")
 INDEX = ROOT / "index.sqlite3"
@@ -116,7 +117,7 @@ def build(path=INDEX, folder=None):
         target.replace(path)
 
 
-def search_pages(question, path=INDEX, *, source=None):
+def search_pages(question, path=INDEX, *, source=None, examples=None):
     tokens = re.findall(r"[а-яёa-z0-9]{3,}", question.casefold())
     terms = [t for t in tokens if t not in {"как", "что", "где", "какой", "для", "это", "про", "найди", "какие"}]
     # Retain the stem for common Russian case endings, e.g. ликвидность / ликвидности.
@@ -127,16 +128,22 @@ def search_pages(question, path=INDEX, *, source=None):
     try:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
             rows = db.execute("""
-                SELECT source, page, snippet(pages.pages,0,'','','…',24), sha256, indexed
-                FROM pages JOIN sources ON source=key WHERE pages.pages MATCH ? AND (? IS NULL OR source=?) ORDER BY rank LIMIT 5
+                SELECT source, page, substr(pages.body,1,64000), sha256, indexed
+                FROM pages JOIN sources ON source=key WHERE pages.pages MATCH ? AND (? IS NULL OR source=?) ORDER BY rank LIMIT 32
             """, [query,source,source]).fetchall()
     except sqlite3.Error:
         return []
-    return [{"kind": "publication", "project": "Архив публикаций", "title": DOCUMENTS[key].title,
-             "clause": f"PDF, с. {page}", "url": DOCUMENTS[key].url + f"#page={page}",
-             "sha256": digest, "indexed": indexed, "page": page,
-             "summary": f"Фрагмент публикации, применимость требует сверки. {text[:350]}"}
-            for key, page, text, digest, indexed in rows if key in DOCUMENTS]
+    hits = []
+    for key, page, text, digest, indexed in rows:
+        if key not in DOCUMENTS:
+            continue
+        fact = {"kind": "publication", "project": "Архив публикаций", "title": DOCUMENTS[key].title,
+                "clause": f"PDF, с. {page}", "url": DOCUMENTS[key].url + f"#page={page}",
+                "sha256": digest, "indexed": indexed, "page": page}
+        preview = excerpt(text, terms[:10], fact, examples)
+        if preview:
+            hits.append(dict(fact,summary=f"Фрагмент публикации, применимость требует сверки. {preview}"))
+    return hits[:5]
 
 
 if __name__ == "__main__":

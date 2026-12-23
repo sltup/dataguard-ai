@@ -22,6 +22,7 @@ from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile, ZipInfo
 import httpx
 
 from .regulatory_index import normalize
+from .regulatory_text import excerpt
 
 ROOT = Path("var/cbr")
 HOME = "https://cbr.ru/na/"
@@ -537,7 +538,7 @@ CODE = re.compile(r"(?<!\w)\d+-(?:И|П|У|ФЗ|МР|ОР)(?!\w)", re.I)
 PAGE = re.compile(r"(?<!\w)(?:СТРАНИЦ[АЕУЫ]?|СТР\.?|С\.|PAGE)\s*№?\s*(\d+)(?!\w)")
 
 
-def page_request(question):
+def page_request(question, *, examples=None):
     """Use physical page numbers of the standalone original, including blank pages."""
     normalized = question.upper().replace("‑", "-").replace("–", "-")
     numbers = set(CODE.findall(normalized))
@@ -598,7 +599,9 @@ def page_request(question):
     row.update(page=page, excerpt=body)
     hit = card(row)
     location = f"PDF · с. {page} из {len(texts)}"
-    preview = body[:390].strip() + ("…" if len(body) > 390 else "")
+    preview = excerpt(body, [], hit, examples, limit=390)
+    if body and not preview:
+        return [], "На странице нет подходящего фрагмента. Сверь исходную публикацию."
     hit.update(page_count=len(texts), clause=location,
                summary=f"{hit['title']} · {location}. {note} {preview}".strip())
     return [hit], None
@@ -611,7 +614,7 @@ def search_terms(question):
     return [re.sub(r"ость$|ости$|остью$", "ост", t) for t in tokens if t not in skip]
 
 
-def search(question):
+def search(question, *, examples=None):
     question = question.upper().replace("‑", "-").replace("–", "-")
     number = CODE.search(question)
     exact = number[0] if number else None
@@ -621,7 +624,7 @@ def search(question):
         from .regulatory_index import search_pages
         for key, publication in verified_docs().items():
             if publication.title.split()[0] == exact:
-                hits = search_pages(" ".join(terms), ROOT / "verified.sqlite3", source=key)
+                hits = search_pages(" ".join(terms), ROOT / "verified.sqlite3", source=key, examples=examples)
                 if hits:
                     return [dict(hit, cbr_pdf=verified_key(publication)) for hit in hits]
     try:
@@ -643,17 +646,21 @@ def search(question):
                 if exact and ocr.exists():
                     try:
                         db.execute("ATTACH DATABASE ? AS scans", (ocr.resolve().as_uri() + "?mode=ro",))
-                        matches = db.execute("""SELECT acts.*, ocr.page, snippet(ocr,0,'','','…',32) AS excerpt
+                        matches = db.execute("""SELECT acts.*, ocr.page, substr(ocr.body,1,64000) AS excerpt
                             FROM scans.ocr JOIN acts ON acts.digest=ocr.digest WHERE ocr MATCH ?
-                            AND acts.number=? ORDER BY rank LIMIT 5""", (query,exact)).fetchall()
+                            AND acts.number=? ORDER BY rank LIMIT 32""", (query,exact)).fetchall()
                         if matches:
-                            return [card(r, "OCR · возможны ошибки, сверь страницу оригинала") for r in matches]
+                            hits = _passages(matches, terms, examples, "OCR · возможны ошибки, сверь страницу оригинала")
+                            if hits:
+                                return hits
                     except sqlite3.Error:
                         pass
-                rows = db.execute("""SELECT acts.*, page, snippet(fulltext,0,'','','…',32) AS excerpt
+                rows = db.execute("""SELECT acts.*, page, substr(fulltext.body,1,64000) AS excerpt
                     FROM fulltext JOIN acts ON act=id WHERE fulltext MATCH ?
-                    AND (? IS NULL OR (number=? AND status IN ('pdf','docx','doc'))) ORDER BY rank LIMIT 5""",
+                    AND (? IS NULL OR (number=? AND status IN ('pdf','docx','doc'))) ORDER BY rank LIMIT 32""",
                                   (query, exact, exact)).fetchall()
+                if rows:
+                    return _passages(rows, terms, examples)
                 if not rows:
                     rows = db.execute("""SELECT acts.*, NULL AS page, '' AS excerpt
                         FROM titles JOIN acts ON act=id WHERE titles MATCH ?
@@ -666,6 +673,15 @@ def search(question):
     except sqlite3.Error:
         return []
     return [card(r, "Упоминание в названии, требуется сверка" if references else "") for r in rows]
+
+
+def _passages(rows, terms, examples, note=""):
+    hits = []
+    for row in rows:
+        preview = excerpt(row["excerpt"], terms[:8], card(row, note), examples, limit=390)
+        if preview:
+            hits.append(card(dict(row, excerpt=preview), note))
+    return hits[:5]
 
 
 def card(row, note=""):

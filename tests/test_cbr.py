@@ -12,6 +12,24 @@ HTML = """<div class="results_counter">1 документ найден</div>
 
 
 class CatalogTest(unittest.TestCase):
+    def test_cbr_search_filters_examples_before_limiting_hits(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        row, = cbr.parse(HTML)
+        with TemporaryDirectory() as folder, patch.object(cbr,"ROOT",Path(folder)), \
+             patch.object(cbr, "fetch", return_value=b"%PDF-1.6 test"):
+            root = Path(folder)
+            (root/"files").mkdir()
+            (root/"catalog.json").write_text(json.dumps(dict(items=[row], count=1, fetched="2026-12-21")))
+            cbr.archive(None,row,root/"files")
+            with patch.object(cbr,"pages",return_value=["Пример расчета. Лимит 999."]*6 +
+                              ["Лимит пересматривается на отчетную дату."]):
+                cbr.build(root)
+            self.assertEqual([x["page"] for x in cbr.search("112-П лимит")],[7])
+
+
     def test_extract(self):
         item, = cbr.parse(HTML)
         self.assertEqual((item["id"], item["number"], item["title"]), ("42", "112-П", "О капитале"))

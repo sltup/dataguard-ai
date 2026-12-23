@@ -434,3 +434,26 @@ test("reporting library gives examples and avoids repeating the issuer", async (
   await setImmediate();
   assert.equal(el("agent-search-results").children[0].children[0].textContent, "Минфин России · Приказ № 157н");
 });
+
+test("examples are collapsed after the answer, even when no requirement was found", async () => {
+  const {view, el, submit} = workspace();
+  const agent = setupAgentPanel({view, search: async () => ({decision:"unknown", evidence:[],
+    hint:"Найдены только примеры.", examples:[
+      {kind:"publication",title:"Минфин",summary:"Условный лимит 999",clause:"п. 5",url:"https://legalacts.ru/doc/one/"},
+      {kind:"publication",title:"ФНС",summary:"пример",clause:"п. 2",url:"javascript:alert(1)"}
+    ]})});
+  agent.setAccount("owner");
+  el("agent-regulation").value = "library";
+  el("agent-regulation").dispatchEvent(new Event("change"));
+  el("agent-question").value = "НДС";
+  submit();
+  await setImmediate();
+  const output = el("agent-search-results");
+  assert.equal(output.hidden,false);
+  assert.doesNotMatch(el("agent-search-status").textContent,/999/);
+  const details = output.children.at(-1).children[0];
+  assert.match(details.children[0].textContent,/Примеры из источников/);
+  assert.ok(!details.open);
+  assert.ok(details.children.some(node=>node.textContent.includes("999")));
+  assert.deepEqual(details.children.filter(node=>node.href).map(node=>node.href),["https://legalacts.ru/doc/one/"]);
+});

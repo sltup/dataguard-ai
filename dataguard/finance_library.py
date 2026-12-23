@@ -8,6 +8,8 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from .regulatory_text import remember, separate
+
 ROOT = Path("var/finance")
 DOCUMENTS = {
     "income": {
@@ -130,7 +132,23 @@ AMBIGUOUS = "Уточни один документ, раздел и показ�
 MISSING = "Для запроса нет точного совпадения в локальной библиотеке. Проверь редакцию и код строки."
 
 
-def _paragraph(root, source, number):
+_CLAUSE = re.compile(r"^(?:\d+(?:\.\d+)*|[IVX]+)\.(?:\s|$)")
+_ILLUSTRATION = re.compile(r"^(?:пример(?:ы)?|например|образец|иллюстративный пример)\b", re.I)
+
+
+def _inside_example(db, key, rowid, body):
+    if _CLAUSE.match(body):
+        return False
+    for previous, in db.execute("""SELECT body FROM acts WHERE rowid<? AND source=?
+                                    ORDER BY rowid DESC LIMIT 8""", (rowid,key)):
+        if _CLAUSE.match(previous):
+            break
+        if _ILLUSTRATION.match(previous):
+            return True
+    return False
+
+
+def _paragraph(root, source, number, examples):
     # FTS narrows candidates, then match the complete heading rather than a prefix.
     query = '"' + number + '"'
     # The order, the attached standard and templates restart clause numbering.
@@ -147,18 +165,27 @@ def _paragraph(root, source, number):
         if len(matches) != 1:
             return []
         rowid, line, text, digest = matches[0]
-        if text.strip() == number + ".":
-            for body, in db.execute("""SELECT body FROM acts WHERE rowid>? AND source=? AND digest=?
-                                        ORDER BY rowid LIMIT 3""", (rowid, source, digest)):
-                if re.match(r"^(?:\d+(?:\.\d+)*|[IVX]+)\.(?:\s|$)", body):
-                    break
+        heading_only = text.strip() == number + "."
+        collecting = False
+        for n, body in db.execute("""SELECT line,body FROM acts WHERE rowid>? AND source=? AND digest=?
+                                     AND line<=? ORDER BY rowid LIMIT 8""", (rowid, source, digest, stop)):
+            if _CLAUSE.match(body):
+                break
+            if collecting or _ILLUSTRATION.match(body):
+                collecting = True
+                sample = separate(body)
+                if any(sample):
+                    remember(examples, _fact(source, f"п. {number} · строка снимка {n}", "", digest),
+                             sample[1] or sample[0])
+            elif heading_only and len(text) < 480:
                 text += " " + body
         if text.strip() == number + ".":
             return []
-        return [_fact(source, f"п. {number} · строка снимка {line}", text, digest)]
+        fact = _fragment(source, line, text, digest, examples, point=number)
+        return [fact] if fact else []
 
 
-def lookup_finance(question, root=ROOT):
+def lookup_finance(question, root=ROOT, *, examples=None):
     """None delegates to other libraries. A recognized but unsupported request stays here."""
     question = question.casefold().replace("ё","е")
     if re.search(r"\b(?:цбр?|банк[а]? россии|bis|bcbs|basel|базел\w*)\b", question):
@@ -185,7 +212,7 @@ def lookup_finance(question, root=ROOT):
                 or source == "vat" and section and points[0].split(".")[0] not in ("37", "38")):
             return [], AMBIGUOUS
         try:
-            facts = _paragraph(root, source, points[0])
+            facts = _paragraph(root, source, points[0], examples)
         except sqlite3.Error:
             facts = []
         return facts, None if facts else "Пункт не найден. Проверь номер и наличие локального текстового снимка."
@@ -213,7 +240,7 @@ def lookup_finance(question, root=ROOT):
     if not code and re.search(r"\bприбыл\w*", question):
         return [], "Уточни вид прибыли. Например, валовая, от продаж или чистая."
     prefer_card = bool(inferred or column or re.search(r"формул|провер|счита|расчет", question))
-    facts = _retrieve(root, source, cleaned, code, column, prefer_card)
+    facts = _retrieve(root, source, cleaned, code, column, prefer_card, examples)
     return facts, None if facts else MISSING
 
 
@@ -222,7 +249,7 @@ def search(question, root=ROOT):
     return result[0] if result is not None else []
 
 
-def _retrieve(root, source, cleaned, code, column, prefer_card):
+def _retrieve(root, source, cleaned, code, column, prefer_card, examples):
     # Restrict code matches to the relevant instructions of these pinned editions.
     start, end = {"vat": (4825, 4890), "budget": (521, 718)}.get(source, (1, 1000000)) if code else (1,1000000)
     cards = _card(source, code, column) if source else []
@@ -236,22 +263,68 @@ def _retrieve(root, source, cleaned, code, column, prefer_card):
     if not code and any(t not in {"гадб","форма","федеральный","стандарт","декларация",
                                   "отчет","бухгалтерский","баланс","приказа"} for t in terms):
         cards = []
-    query = '"'+code+'"' if code else " OR ".join('"'+term+'"' for term in terms[:8])
+    # Search all significant words, then recheck them after removing illustrations.
+    keywords = [code] if code else list(dict.fromkeys(t for t in terms if t not in {
+        "покажи","найди","расскажи","пример","примеры","образец","показатель","указать"}))
+    if not keywords or len(keywords) > 8:
+        return cards
+    query = " AND ".join('"'+term+'"' for term in keywords)
+    facts, seen = [], set()
     try:
         with closing(sqlite3.connect((root/"library.sqlite3").resolve().as_uri()+"?mode=ro", uri=True)) as db:
-            rows = db.execute("""SELECT source,line,snippet(acts,0,'','','…',48),digest FROM acts
+            rows = db.execute("""SELECT rowid,source,line,body,digest FROM acts
                  WHERE acts MATCH ? AND (? IS NULL OR source=?) AND line BETWEEN ? AND ?
                  ORDER BY CASE WHEN ? IS NOT NULL AND body LIKE '%строке ' || ? || ' %' THEN 0 ELSE 1 END,
-                          CASE WHEN ? IS NOT NULL AND body GLOB '[0-9]*.*' THEN 0 ELSE 1 END, rank LIMIT 4""",
-                              (query, source, source, start, end, code, code, code)).fetchall()
+                          CASE WHEN body GLOB '[0-9]*.*' THEN 0 ELSE 1 END, rank LIMIT 48""",
+                              (query, source, source, start, end, code, code))
+            for rowid,key,line,body,digest in rows:
+                if key not in DOCUMENTS or digest != DOCUMENTS[key]["sha256"]:
+                    continue
+                if _inside_example(db,key,rowid,body):
+                    clean, sample = separate(body)
+                    remember(examples, _fact(key, f"строка снимка {line}", "", digest), sample or clean)
+                    continue
+                fact = _fragment(key, line, body, digest, examples, keywords=keywords)
+                if fact and (key, fact["summary"].split(". ",1)[-1]) not in seen:
+                    seen.add((key, fact["summary"].split(". ",1)[-1]))
+                    facts.append(fact)
     except sqlite3.Error:
         return cards
-    facts = [_fact(key, f"строка снимка {line}", body, digest)
-             for key, line, body, digest in rows
-             if key in DOCUMENTS and digest == DOCUMENTS[key]["sha256"]]
+    facts = facts[:4]
     if prefer_card:
         return cards + facts
     return facts[:1] + cards + facts[1:]
+
+
+def _fragment(key, line, raw, digest, examples, *, point=None, keywords=()):
+    # These boundaries belong to the exact editions verified above.
+    clause = (f"п. {point} · " if point else "") + f"строка снимка {line}"
+    body, sample = separate(raw)
+    if key == "fsbu" and 399 <= line < 4576:
+        # Appendices 1–9 contain sample forms, including rows without the word "образец".
+        sample, body = sample or body, ""
+    elif key == "vat" and not 4547 <= line <= 5229:
+        return None
+    elif key == "budget" and not 73 <= line < 2029:
+        return None
+    if sample:
+        remember(examples, _fact(key, clause, "", digest), sample)
+        clause += " · пример отдельно"
+    if not body or any(word not in body.casefold().replace("ё","е") for word in keywords):
+        return None
+    if keywords and not point:
+        directory = key == "fsbu" and re.search(r"\|\s*\d{4}\b", body)
+        if directory:
+            clause += " · код показателя"
+        elif not re.match(r"^\d+(?:\.\d+)*\.\s", body) and len(body.split()) < 6:
+            return None
+    if key == "income":
+        clause += " · письмо, требуется ручная сверка"
+    if len(body) > 470:
+        center = body.casefold().find(keywords[0]) if keywords else 0
+        start = max(0,center-100)
+        body = ("…" if start else "") + body[start:start+465] + ("…" if start+465 < len(body) else "")
+    return _fact(key,clause,body,digest)
 
 
 if __name__ == "__main__":

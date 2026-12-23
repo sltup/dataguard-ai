@@ -224,6 +224,8 @@ export function setupAgentPanel({ search, openSource, loadModels, view = documen
     if (incident) form.elements.question.value = "Что произошло?";
   }
 
+  const trustedSource = /^https:\/\/((?:www\.)?cbr\.ru|www\.bis\.org|legalacts\.ru\/doc|minfin\.gov\.ru\/common\/upload\/library)\//;
+
   function showAnswer(response) {
     status.textContent = response.status === "indexing"
       ? "Обновляю индекс проектов. Повтори поиск через несколько секунд."
@@ -257,7 +259,7 @@ export function setupAgentPanel({ search, openSource, loadModels, view = documen
         step.textContent = fact.next_step;
         item.append(step);
       }
-      if (["regulation", "publication"].includes(fact.kind) && /^https:\/\/((?:www\.)?cbr\.ru|www\.bis\.org|legalacts\.ru\/doc|minfin\.gov\.ru\/common\/upload\/library)\//.test(fact.url)) {
+      if (["regulation", "publication"].includes(fact.kind) && trustedSource.test(fact.url)) {
         const link = view.createElement("a");
         link.href = fact.url;
         link.target = "_blank";
@@ -308,7 +310,31 @@ export function setupAgentPanel({ search, openSource, loadModels, view = documen
       }
       results.append(item);
     }
-    results.hidden = response.evidence.length === 0;
+    if (response.examples?.length) {
+      const item = view.createElement("li");
+      const details = view.createElement("details");
+      const heading = view.createElement("summary");
+      heading.textContent = "Примеры из источников · " + response.examples.length;
+      const note = view.createElement("p");
+      note.textContent = "Иллюстрации для пояснения. В проверках эти значения не используются.";
+      details.append(heading, note);
+      for (const example of response.examples) {
+        const sample = view.createElement("p");
+        sample.textContent = example.summary;
+        details.append(sample);
+        if (trustedSource.test(example.url)) {
+          const link = view.createElement("a");
+          link.href = example.url;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = example.title + " · " + example.clause + " ↗";
+          details.append(link);
+        }
+      }
+      item.append(details);
+      results.append(item);
+    }
+    results.hidden = !response.evidence.length && !response.examples?.length;
   }
 
   form.addEventListener("submit", async (event) => {

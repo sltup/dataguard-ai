@@ -117,15 +117,16 @@ BASEL_TOPICS = (
 )
 
 
-def lookup_with_hint(question):
-    requested = cbr.page_request(question)
+def lookup_with_hint(question, *, examples=None):
+    options = {"examples": examples} if examples is not None else {}
+    requested = cbr.page_request(question, **options)
     if requested is not None:
         return requested
     from .finance_library import lookup_finance
-    finance = lookup_finance(question)
+    finance = lookup_finance(question, **options)
     if finance is not None:
         return finance
-    facts = _lookup(question)
+    facts = _lookup(question, **options)
     return facts, None if facts else "Проверь код норматива или ключевые слова и наличие локального индекса PDF."
 
 
@@ -133,16 +134,16 @@ def lookup(question):
     return lookup_with_hint(question)[0]
 
 
-def _lookup(question):
+def _lookup(question, **options):
     domestic = bool(re.search(r"\b(?:ЦБР?|Банк(?:а|ом)? России)\b", question, re.I))
     international = bool(re.search(r"\b(?:BIS|BCBS|Basel|Базел\w*)\b", question, re.I))
     only_cbr = domestic and not international
     if re.fullmatch(r"(?:обновления|изменения) ЦБ(?: РФ)?[?]?", question.strip(), re.I):
-        return cbr.search(question)
+        return cbr.search(question, **options)
     if re.search(r"\b(?:изменени|изменил|обновил|обновлен|обновлён)", question, re.I) and re.search(r"\b(?:BIS|Basel|Базел\w*)\b", question, re.I):
         return update_facts()
     if not only_cbr and REFERENCE.search(question) and re.search(r"\b(?:текст|PDF|BIS)\b", question, re.I):
-        return search_basel(question)
+        return search_basel(question, **options)
     codes = {canonical(x) for x in re.findall(r"\b(?:[НHN]\d+(?:\.\d+)?|[A-Z][A-Z_0-9]*)\b", question, re.I)}
     normalized = question.upper().replace("‑", "-").replace("–", "-")
     documents = set(cbr.CODE.findall(normalized))
@@ -164,10 +165,10 @@ def _lookup(question):
     if cards or any(re.fullmatch(r"Н\d+(\.\d+)?", code) for code in codes):
         return cards
     if not only_cbr and REFERENCE.search(question):
-        return search_basel(question)
+        return search_basel(question, **options)
     if len(documents) == 1 and (cbr.search_terms(normalized) or
                                 not any(doc.title.split()[0] in documents for doc in DOCUMENTS.values())):
-        return cbr.search(question)
+        return cbr.search(question, **options)
     if documents:
         matches = [doc for doc in DOCUMENTS.values() if doc.title.split()[0] in documents]
     elif question.casefold().strip() in {"базель", "basel", "basel framework"}:
@@ -177,11 +178,11 @@ def _lookup(question):
     else:
         if re.search(r"\b(?:BIS|Basel|Базел\w*)\b", question, re.I) and re.search("[а-яё]", question, re.I):
             topics = [ref for pattern, ref in BASEL_TOPICS if re.search(pattern, question, re.I)]
-            return search_basel(" ".join(topics)) if topics else []
+            return search_basel(" ".join(topics), **options) if topics else []
         if international and not domestic:
-            return search_basel(question)
+            return search_basel(question, **options)
         # A miss in the domestic library is not evidence from a different jurisdiction.
-        return cbr.search(question) or [item for item in search_pages(question)
+        return cbr.search(question, **options) or [item for item in search_pages(question, **options)
                                        if item.get("url","").startswith(("https://www.cbr.ru/", "https://cbr.ru/"))]
     return [dict(kind="publication", project="Архив публикаций", title=doc.title, page=doc.first,
                  clause=f"PDF, с. {doc.first}", url=doc.url + f"#page={doc.first}",

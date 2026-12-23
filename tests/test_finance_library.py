@@ -192,3 +192,85 @@ class OfflineLibraryTest(unittest.TestCase):
                 (self.root / (key+".txt")).write_bytes(raw)
                 build(self.root, {key:hashlib.sha256(raw).hexdigest()})
                 self.assertFalse(any("stale" in f["summary"] for f in search(question, self.root)))
+
+    def test_examples_forms_and_repealed_text_do_not_outvote_the_instruction(self):
+        raw = ("ПРИМЕР. Расчет лимита 999.\n" * 6
+               + "Образец формы расчета лимита\n"
+               + "Код лимита │ │ │ │ │\n"
+               + "Справка о размере лимита утратила силу.\n"
+               + "12. Размер лимита определяется на отчетную дату.\n"
+               + "12. Размер лимита определяется на отчетную дату.\n").encode()
+        self._index_fixture("vat",raw)
+        facts = search("НДС лимита",self.root)
+        self.assertEqual(len(facts),1)
+        self.assertIn("отчетную дату",facts[0]["summary"])
+        self.assertIn("sha256",facts[0])
+
+    def test_mixed_clause_preserves_exceptions_but_drops_sample_numbers(self):
+        raw = ("14. Код ОКТМО (например, 12345678) заполняется, кроме специальных случаев. "
+               "Например, для образца указан 98765432. При отсутствии кода ставится прочерк.\n"
+               "15. Утратил силу.\n16. Например, код 23456789.").encode()
+        self._index_fixture("vat", raw)
+        for q in ["НДС п. 14","НДС ОКТМО"]:
+            facts = search(q,self.root)
+            self.assertTrue(facts)
+            answer = facts[0]["summary"]
+            self.assertIn("кроме специальных случаев",answer)
+            self.assertIn("При отсутствии кода",answer)
+            self.assertNotRegex(answer, "12345678|98765432|например")
+        self.assertFalse(search("НДС п. 15",self.root))
+        self.assertFalse(search("НДС п. 16",self.root))
+
+    def test_no_lucky_hits_on_generic_words_or_on_removed_example(self):
+        self._index_fixture("vat", ("14. Порядок заполнения декларации. Например, тестовыйпоказатель.\n"
+                                    "15. Порядок ведения учета.").encode())
+        for q in ["НДС порядок несуществующегополя","НДС тестовыйпоказатель"]:
+            self.assertFalse(search(q,self.root),q)
+
+    @unittest.skipUnless(Path("var/finance/library.sqlite3").is_file(), "Local text archive")
+    def test_live_templates_are_not_explanations(self):
+        for question in ("НДС ОКТМО", "ФСБУ бухгалтерского баланса", "ФСБУ заголовочная часть"):
+            with self.subTest(question=question):
+                facts = search(question)
+                self.assertTrue(facts)
+                for fact in facts:
+                    self.assertNotRegex(fact["summary"],r"(?i)образец|например|│|12445698")
+        self.assertIn("14.",search("НДС ОКТМО")[0]["summary"])
+        self.assertIn("пример",search("ФСБУ п. 7")[0]["clause"].lower())
+
+    def test_examples_can_span_lines_and_new_clauses_end_them(self):
+        from dataguard.finance_library import lookup_finance
+        self._index_fixture("vat", ("14. Размер лимита утверждается отдельно.\n"
+                                    "Пример расчета.\n"
+                                    "Допустим, размер лимита составляет 600 рублей в месяц.\n"
+                                    "Платеж по условиям примера составляет 333 рубля.\n"
+                                    "15. Размер лимита пересматривается на отчетную дату.").encode())
+        examples = []
+        facts, _ = lookup_finance("НДС размер лимита",self.root,examples=examples)
+        self.assertEqual(len(facts),2)
+        self.assertNotIn("600",str(facts))
+        self.assertIn("600",str(examples))
+        exact = []
+        facts, _ = lookup_finance("НДС п. 14",self.root,examples=exact)
+        self.assertIn("600",str(exact))
+        self.assertNotIn("пересматривается",str(exact))
+        self.assertNotIn("333",str(facts))
+
+    def test_multisentence_example_never_leaves_a_hypothetical_amount_as_a_rule(self):
+        from dataguard.finance_library import lookup_finance
+        self._index_fixture("vat", ("14. Базу определяют отдельно. Например, возьмем выручку 888. "
+                                    "Тогда сумма составит 777. При отсутствии сведений расчет запрещен.").encode())
+        examples = []
+        facts, _ = lookup_finance("НДС п. 14",self.root,examples=examples)
+        self.assertNotIn("777",str(facts))
+        self.assertIn("777",str(examples))
+        self.assertIn("расчет запрещен",facts[0]["summary"])
+
+    @unittest.skipUnless(Path("var/finance/library.sqlite3").is_file(), "Local text archive")
+    def test_example_following_real_clause_only_appears_separately(self):
+        from dataguard.regulations import lookup_with_hint
+        examples = []
+        facts, _ = lookup_with_hint("ФСБУ 4/2023 п. 61",examples=examples)
+        self.assertNotIn("Например",facts[0]["summary"])
+        self.assertIn("Например",examples[0]["summary"])
+        self.assertIn("314",examples[0]["clause"])

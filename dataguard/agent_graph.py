@@ -17,6 +17,7 @@ class AgentState(TypedDict, total=False):
     owner: int
     query: dict
     facts: list[dict]
+    examples: list[dict]
     revision: int
     retrieval: str
     status: str
@@ -71,7 +72,10 @@ def build_graph(server, error_type):
         return {"facts": recall(workspace, state["owner"], state["query"]), "retrieval": "history"}
 
     def library(state):
-        facts, hint = lookup_with_hint(state["query"]["question"])
+        examples = []
+        facts, hint = lookup_with_hint(state["query"]["question"], examples=examples)
+        if examples and not facts:
+            hint = "Найдены только примеры. Подтверждения требования нет. Уточни документ и пункт."
         labelled = []
         for item in facts:
             url = item.get("url", "")
@@ -80,7 +84,7 @@ def build_graph(server, error_type):
             elif url.startswith("https://www.bis.org/"):
                 item = dict(item, framework="basel")
             labelled.append(item)
-        return {"facts": labelled, "retrieval": "regulations", "hint": hint}
+        return {"facts": labelled, "retrieval": "regulations", "hint": hint, "examples": examples}
 
     def sheet(state):
         query = state["query"]
@@ -164,7 +168,8 @@ def build_graph(server, error_type):
                 answer = "\n".join(f'• {fact["title"]} — {fact["summary"]}' for fact in evidence)
         return {"result": {"status": status, "decision": "select" if evidence else "unknown",
                            "mode": state["mode"], "retrieval": state["retrieval"],
-                           "answer": answer, "evidence": evidence, "hint": state.get("hint")}}
+                           "answer": answer, "evidence": evidence, "hint": state.get("hint"),
+                           **({"examples": state["examples"]} if state.get("examples") and status=="ready" else {})}}
 
     graph = StateGraph(AgentState)
     graph.add_conditional_edges(START, route, ["projects", "incident", "sheet", "history", "library"])

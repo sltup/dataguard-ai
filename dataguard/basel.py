@@ -12,6 +12,8 @@ from datetime import date, datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
+from .regulatory_text import excerpt
+
 ROOT = "https://www.bis.org/committees/bcbs/basel-framework"
 PDF = ROOT + "/basel-framework.pdf"
 INDEX = Path("var/regulations/index.sqlite3")
@@ -170,7 +172,7 @@ def offline_index():
         return OFFLINE_INDEX
 
 
-def search_basel(question, path=None):
+def search_basel(question, path=None, *, examples=None):
     refs = list(dict.fromkeys(REFERENCE.findall(question.upper())))[:2]
     tokens = re.findall(r"[a-z0-9]{3,}", question.lower())[:8]
     if not (refs or tokens):
@@ -198,15 +200,17 @@ def search_basel(question, path=None):
         args = [" AND ".join(f'"{t}"' for t in tokens)]
     try:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
-            rows = db.execute("SELECT * FROM basel WHERE " + where + " LIMIT 5", args).fetchall()
+            rows = db.execute("SELECT * FROM basel WHERE " + where + " LIMIT 32", args).fetchall()
     except sqlite3.Error:
         return []
     facts = []
     for text, ref, page, last, effective, source, url, digest, indexed in rows:
         at = f"PDF, с. {page}" if page else "BIS · HTML"
-        facts.append(dict(kind="publication", project="Архив публикаций", title="Basel Framework",
+        fact = dict(kind="publication", project="Архив публикаций", title="Basel Framework",
                           clause=f"{ref} · {at}", reference=ref, source=source, effective=effective,
                           url=url, sha256=digest, indexed=indexed, page=page, end_page=last,
-                          local_pdf=source == "pdf" and digest == PINNED,
-                          summary=f"Редакция главы с {effective}. {text[:400]}" + ("…" if len(text)>400 else "")))
-    return facts
+                          local_pdf=source == "pdf" and digest == PINNED)
+        preview = excerpt(text, [] if refs else tokens, fact, examples, limit=400)
+        if preview:
+            facts.append(dict(fact, summary=f"Редакция главы с {effective}. {preview}"))
+    return facts[:5]
