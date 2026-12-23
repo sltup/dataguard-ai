@@ -40,6 +40,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_cbr.py
       - run: python -m unittest discover -s tests -p test_regulations.py
       - run: python -m unittest discover -s tests -p test_finance_library.py
+      - run: python -m unittest discover -s tests -p test_document_reader.py
       - run: python -m unittest discover -s tests -p test_product_controls.py
       - run: node --test tests/file_preview.test.mjs tests/agent_panel.test.mjs tests/monitor_dashboard.test.mjs tests/custom_rules.test.mjs tests/one_c_demo.test.mjs
       - run: python -m dataguard.investigations

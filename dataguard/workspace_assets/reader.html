@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@HASH@'; style-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>DataGuard · Справочник по отчётности</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6f3;color:#132c27;font:16px/1.53 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main,header>div{max-width:1100px;margin:auto;padding:28px 32px}
+header{background:#063b34;color:white}
+.brand,nav,.top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.brand{font-weight:680;letter-spacing:-.3px}.mark{width:24px;height:24px;background:linear-gradient(140deg,#a4f5ae 50%,#22b88a 50%);border-radius:8px 8px 14px 14px}
+.tag{margin-left:auto;font-size:13px;font-weight:450;color:#c3e3d6}
+h1{font-size:clamp(28px,4vw,47px);letter-spacing:-1.6px;line-height:1.13;margin:36px 0 12px}
+header p{color:#d5ede5;margin:0 0 24px;max-width:710px}
+input{display:block;width:100%;border:0;border-radius:13px;padding:17px 19px;font:inherit;color:#183932}
+nav{margin:0 0 14px}
+button{border:1px solid #cadbd1;border-radius:24px;background:white;padding:10px 16px;font:inherit;font-weight:560;color:inherit;cursor:pointer}
+button[aria-pressed=true]{color:white;border-color:#087761;background:#087761}
+button:hover,a:hover{text-decoration:underline}
+#note,#status{font-size:14px;color:#49645b}#note{max-width:870px}#status{margin:16px 0}
+#cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+article{background:white;border:1px solid #dfe8df;border-radius:20px;padding:24px;overflow-wrap:anywhere;display:flex;flex-direction:column}
+.top{justify-content:space-between;font-size:13px;font-weight:620;color:#086952}
+h2{font-size:23px;margin:12px 0 16px;line-height:1.24;letter-spacing:-.55px}
+article p{margin:0 0 14px}
+.intro{color:#2e4943}
+.tip{margin-top:auto;padding:14px;background:#edf6ef;border-radius:12px;font-size:14px}
+article a{align-self:flex-start;margin-top:16px;color:#07634d;font-weight:560;font-size:14px;text-decoration:none}
+details{margin:0 0 14px;font-size:14px}summary{cursor:pointer;color:#086952}
+blockquote{margin:10px 0 0;border-left:3px solid #bae0d3;padding-left:13px}
+#more{margin:20px auto}#more:not([hidden]){display:block}
+@media(max-width:750px){#cards{grid-template-columns:1fr}main,header>div{padding:21px 16px}article{padding:19px}nav{gap:7px}button{font-size:14px;padding:8px 11px}h1{margin-top:24px}.tag{font-size:12px}}
+</style>
+</head>
+<body>
+<header><div>
+<div class="brand"><span class="mark"></span>DataGuard AI<span class="tag">Локальная библиотека</span></div>
+<h1>Как разобраться в отчётности</h1>
+<p>Начните с вопроса или номера документа. Поиск работает без интернета. Внешний сайт откроется только при переходе по ссылке.</p>
+<input id="q" type="search" aria-label="Поиск по справочнику" placeholder="Например, баланс, 0503737, 590-П или LCR30.1" autocomplete="off">
+</div></header>
+<main>
+<nav aria-label="Разделы"></nav>
+<p id="note"></p>
+<div id="status" role="status"></div>
+<div id="cards"></div>
+<button id="more" hidden>Показать ещё</button>
+<noscript>Для поиска в этом файле нужен JavaScript. Краткие разборы также есть в FINANCE.md.</noscript>
+</main>
+<script id="data" type="application/json">@CARDS@</script>
+<script>
+"use strict";
+const rows=JSON.parse(document.getElementById("data").textContent);
+const input=document.getElementById("q"), cards=document.getElementById("cards"), more=document.getElementById("more");
+const sections={finance:"Разборы",cbr:"Банк России",basel:"Basel",all:"Все материалы"};
+const hints={
+ finance:"Здесь собраны подсказки для сверки. Откройте первоисточник, чтобы проверить редакцию и применимость к своей организации.",
+ cbr:"Карточки по заголовкам каталога. Дата относится к документу. Поправки, письма и сканы требуют отдельной сверки. Статус действия автоматически не определяется.",
+ basel:"Название темы дано по-русски. Внутри карточки доступен фрагмент на английском, если его удалось выделить. Ссылка ведёт на страницу локального PDF.",
+ all:"Поиск по карточкам и доступным фрагментам. Для точной трактовки откройте исходный документ и проверьте редакцию."
+};
+const norm=s=>s.toLowerCase().replaceAll("ё","е").replace(/[–‑—]/g,"-");
+const index=rows.map(r=>norm([r.ref,r.title,r.date,r.guide,r.coverage,r.quote].join(" ")));
+let section="finance", hits=[], shown=0;
+function add(parent,tag,text,cls){
+ const node=document.createElement(tag);
+ node.textContent=text;
+ if(cls)node.className=cls;
+ parent.append(node);
+ return node;
+}
+for(const [id,label] of Object.entries(sections)){
+ const count=id==="all"?rows.length:rows.filter(r=>r.group===id).length;
+ if(!count)continue;
+ const btn=add(document.querySelector("nav"),"button",label+" · "+count);
+ btn.dataset.id=id;
+ btn.onclick=()=>{section=id;refresh()};
+}
+function showMore(){
+ const chunk=hits.slice(shown,shown+18);
+ for(const r of chunk){
+  const card=add(cards,"article","");
+  const top=add(card,"div","","top");
+  add(top,"span",r.ref);
+  if(r.date)add(top,"span",r.date);
+  add(card,"h2",r.title);
+  for(const para of r.guide.split("\n"))add(card,"p",para,"intro");
+  if(r.quote){
+   const details=add(card,"details","");
+   add(details,"summary",r.group==="cbr"?"Полное название":"Фрагмент оригинала");
+   add(details,"blockquote",r.quote);
+  }
+  add(card,"div",r.coverage,"tip");
+  if(r.local){
+   const local=add(card,"a","Читать разбор и пункты офлайн →");
+   local.href=r.local;
+  }
+  if(r.url){
+   const link=add(card,"a",r.group==="basel"?"Открыть страницу PDF ↗":"Открыть источник ↗");
+   link.href=r.url;
+   link.rel="noreferrer noopener";
+   link.target="_blank";
+  }
+ }
+ shown+=chunk.length;
+ more.hidden=shown>=hits.length;
+ document.getElementById("status").textContent=hits.length?"Показано "+shown+" из "+hits.length:"Совпадений нет. Уточните номер или сократите запрос.";
+}
+function refresh(){
+ const words=norm(input.value).trim().split(/\s+/).slice(0,8);
+ hits=rows.filter((r,i)=>(section==="all"||r.group===section)&&words.every(w=>index[i].includes(w)));
+ const score=r=>norm(r.ref)===words[0]?4:r.group==="finance"?3:norm(r.ref).endsWith(" "+words[0])?2:Number(norm(r.ref).includes(words[0]));
+ if(words[0])hits.sort((a,b)=>score(b)-score(a));
+ for(const b of document.querySelectorAll("nav button"))b.setAttribute("aria-pressed",String(section===b.dataset.id));
+ document.getElementById("note").textContent=hints[section];
+ cards.replaceChildren();shown=0;showMore();
+}
+input.oninput=()=>{section=input.value.trim()?"all":"finance";refresh()};
+more.onclick=showMore;
+refresh();
+</script>
+</body></html>
