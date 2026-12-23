@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from threading import Thread
 
 from . import custom_rules
-from .monitoring import transition
+from .monitoring import confirmed_import, transition
 from .relational import SourceInputError
 from .table_source import SourceError
 
@@ -59,6 +59,24 @@ class RuleWorker:
             group = [task for task in group if self.current(db, task)]
         if not group:
             return
+        version = None
+        if profile["engine"] == "duckdb":
+            version = confirmed_import(self.state.source_profile(group[0]["user_id"], profile))
+        if version:
+            pending = []
+            with self.state.transaction() as db:
+                db.execute("BEGIN IMMEDIATE")
+                for task in group:
+                    if not self.current(db, task):
+                        continue
+                    if task["confirmed_input"] == version:
+                        db.execute("UPDATE custom_rules SET next_at=? WHERE token=?",
+                                   (time.time()+task["interval_seconds"], task["token"]))
+                    else:
+                        pending.append(task)
+            group = pending
+            if not group:
+                return
         first = group[0]
         specs = [json.loads(task["spec"]) for task in group]
         try:
@@ -84,6 +102,8 @@ class RuleWorker:
             for task, spec, result in zip(group, specs, results, strict=True):
                 if self.current(db, task):
                     self.save(db, task, spec, result, finished)
+                    marker = version if result["status"] in ("pass", "breach") and not result.get("incomplete") else None
+                    db.execute("UPDATE custom_rules SET confirmed_input=? WHERE token=?", (marker,task["token"]))
 
     @staticmethod
     def save(db, task, spec, result, finished):

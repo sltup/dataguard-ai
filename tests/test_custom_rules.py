@@ -327,6 +327,58 @@ class ApiTest(unittest.TestCase):
         self.assertEqual((status, draft.get("status")), (200, "ready"), draft)
         return dict(token=draft["token"], boundary_ok=draft["boundary_ok"], interval_seconds=60, confirmed=True)
 
+    def test_scheduled_reads_skip_only_known_current_import(self):
+        from dataguard import monitoring
+        from dataguard.workspace import file_revision
+        self.prepare()
+        self.server.monitor_worker.join()
+        state = self.server.state
+        key = self.source["id"]
+        self.assertEqual(self.call("profile", {**self.source,"monitor":True,"interval_seconds":60}, self.owner)[0],200)
+        self.assertEqual(self.call("rules/confirm", self.preview(), self.owner)[0],200)
+        self.server.rule_worker.check_due()
+        def tick():
+            with state.transaction() as db:
+                db.execute("UPDATE mart_watch_settings SET next_at=0")
+                db.execute("UPDATE custom_rules SET next_at=0")
+            self.server.monitor_worker.check_due()
+            self.server.rule_worker.check_due()
+            with state.transaction() as db:
+                self.assertGreater(db.execute("SELECT min(next_at) FROM mart_watch_settings").fetchone()[0],0)
+                self.assertGreater(db.execute("SELECT min(next_at) FROM custom_rules").fetchone()[0],0)
+                return (db.execute("SELECT observations, observed_at FROM mart_monitors").fetchone(),
+                        db.execute("SELECT status, checked_at FROM custom_rules").fetchone())
+        with patch.object(monitoring,"profile_table",wraps=monitoring.profile_table) as read, \
+                patch.object(rules,"evaluate",wraps=rules.evaluate) as evaluate:
+            initial = tick()
+            self.assertEqual(initial,tick())
+            read.assert_not_called()
+            evaluate.assert_not_called()
+            self.assertEqual(initial[1][0],"breach")
+            # Same row count, different values, new import ID.
+            profile = state.connection(1,key)
+            state.import_excel(1,"data.csv",b"amount;code\n0;a\n2;b\n",replace=f"{key}:{file_revision(profile)}")
+            fresh = tick()
+            self.assertNotEqual(initial,fresh)
+            self.assertEqual(fresh,tick())
+            self.assertEqual((read.call_count,evaluate.call_count),(1,1))
+            source = state.connection(1,key)
+            path = state.sandbox_file(1,source["_sandbox_key"])
+            parked = path.with_suffix(".offline")
+            path.rename(parked)
+            try:
+                self.assertEqual(tick()[1][0],"error")
+            finally:
+                parked.rename(path)
+            tick()
+            self.assertEqual((read.call_count,evaluate.call_count),(3,3))
+
+    def test_external_engines_cannot_claim_file_revisions(self):
+        from dataguard.monitoring import confirmed_import
+        for engine in ("postgres","greenplum","impala","sqlite"):
+            self.assertIsNone(confirmed_import({"engine":engine, "_sandbox_key":"a"*32,
+                                                "_sandbox_path":__file__}))
+
     def test_ownership_explicit_boundary_immutable_and_idempotent(self):
         self.prepare()
         file = {"format": "txt", "data": base64.b64encode(TEXT.encode()).decode()}
@@ -430,6 +482,9 @@ class ApiTest(unittest.TestCase):
         event, = self.call("monitor/incidents", cookie=self.owner)[2]
         detail = self.call("monitor/incidents/" + str(event["id"]), cookie=self.owner)[2]
         self.assertIn("2", str(detail["timeline"][0]["summary"]))
+        # Trigger a fresh read before simulating a driver failure on both attempts.
+        path = self.server.state.source_profile(1, self.server.state.connection(1,self.source["id"]))["_sandbox_path"]
+        os.utime(path, (100,100))
         for _ in range(2):
             due()
             with patch.object(rules, "evaluate", side_effect=TimeoutError("secret_value")):

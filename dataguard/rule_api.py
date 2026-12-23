@@ -36,6 +36,10 @@ def setup_rules(state):
         """)
 
 
+        if "confirmed_input" not in {row[1] for row in db.execute("PRAGMA table_info(custom_rules)")}:
+            db.execute("ALTER TABLE custom_rules ADD COLUMN confirmed_input TEXT")
+
+
 def remember_schema(state, owner, profile, table, report, password):
     if not report.get("columns") or profile["engine"] not in ("duckdb", "postgres", "greenplum", "impala"):
         return
@@ -222,7 +226,7 @@ def install_rule_routes(app, server, owner, error):
                 if duplicate:
                     raise error(409, "Такое правило уже включено.")
             db.execute("""UPDATE custom_rules SET enabled=?, interval_seconds=?, next_at=?, status=?,
-                        failures=0,detail='' WHERE token=?""",
+                        failures=0,detail='',confirmed_input=NULL WHERE token=?""",
                        (enabled, interval, time.time(), "pending" if enabled else "paused", body.token))
         return {"enabled": enabled}
 

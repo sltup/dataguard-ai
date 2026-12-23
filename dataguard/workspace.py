@@ -31,7 +31,7 @@ from .investigations import (
 )
 from .monitoring import (
     LABELS, MAX_INTERVAL, MIN_INTERVAL, MonitorWorker, credential_key, describe_observation, migrate_incidents,
-    observation_conditions, schedule_status, transition,
+    observation_conditions, schedule_status, transition, confirmed_import,
 )
 from .monitor_demo import SCENARIOS, demo_workbook, publish_demo
 from .parquet_reports import PARQUET_MIME, report_folder, saved_parquet, write_cohort_parquet
@@ -281,6 +281,8 @@ class State:
                     db.execute(f"ALTER TABLE repair_history ADD COLUMN {name} {definition}")
             if "enabled" not in {row[1] for row in db.execute("PRAGMA table_info(mart_watch_settings)")}:
                 db.execute("ALTER TABLE mart_watch_settings ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
+            if "confirmed_input" not in {row[1] for row in db.execute("PRAGMA table_info(mart_watch_settings)")}:
+                db.execute("ALTER TABLE mart_watch_settings ADD COLUMN confirmed_input TEXT")
         self.investigations = InvestigationStore(self.transaction)
 
     @contextmanager
@@ -398,6 +400,10 @@ class State:
             """, (connection_id, table)).fetchone()
             secret_key = credential_key(connection_id, owner, schedule[2]) if schedule and schedule[1] else None
             if schedule and schedule[3]:
+                if scheduled_source is not None or register:
+                    marker = confirmed_import(self.source_profile(owner, json.loads(schedule[2]))) if source_key or scheduled_source else None
+                    db.execute("UPDATE mart_watch_settings SET confirmed_input=? WHERE connection_id=? AND table_name=?",
+                               (marker, connection_id, table))
                 if mode != "basic" and full_accounting and "budget" in report:
                     snapshot["budget_coverage"] = budget_coverage
                     snapshot["budget_examples"] = [i for i in report["budget"]["items"] if i["status"] == "breach"][:3]
@@ -441,6 +447,8 @@ class State:
                 before["active_issues"] = transition(db, owner, connection_id, table, observed, before,
                                                      {"source_unavailable": True}, before)
                 self.record_point(db, connection_id, table, observed, None, before["active_issues"])
+                db.execute("UPDATE mart_watch_settings SET confirmed_input=NULL WHERE connection_id=? AND table_name=?",
+                           (connection_id, table))
                 record_first_check(db, connection_id, table, False)
                 db.execute("UPDATE mart_monitors SET snapshot = ? WHERE connection_id = ? AND table_name = ?",
                            (json.dumps(before, ensure_ascii=False), connection_id, table))
@@ -592,7 +600,7 @@ class State:
             db.execute("UPDATE mart_monitors SET snapshot=? WHERE connection_id=? AND table_name=?",
                        (json.dumps(snapshot, ensure_ascii=False), connection_id, table))
             db.execute("""
-                UPDATE mart_watch_settings SET interval_seconds = ?, enabled = ?, next_at = ?
+                UPDATE mart_watch_settings SET interval_seconds = ?, enabled = ?, next_at = ?, confirmed_input=NULL
                 WHERE connection_id = ? AND table_name = ?
             """, (interval, enabled, time.time() + interval, connection_id, table))
             return self.monitor_item(owner, self.monitor_rows(db, owner, connection_id, table)[0])

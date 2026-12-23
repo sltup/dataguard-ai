@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import stat
 import time
 from threading import Thread
 
@@ -216,6 +217,21 @@ def schedule_status(enabled, secret_key):
     return "scheduled"
 
 
+def confirmed_import(profile):
+    """Only immutable, server-owned imports have a version we can trust."""
+    if profile.get("engine") != "duckdb" or profile.get("_monitor_demo"):
+        return None
+    try:
+        info = os.stat(profile["_sandbox_path"], follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode) or not info.st_size:
+            return None
+        identity = (profile["_sandbox_key"], info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
+                    info.st_ctime_ns, "profile-v1")
+        return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+    except (OSError, KeyError, TypeError):
+        return None
+
+
 class MonitorWorker:
     def __init__(self, state, stop, jobs):
         self.jobs = jobs
@@ -259,7 +275,7 @@ class MonitorWorker:
         with self.state.transaction() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("""
-                SELECT s.interval_seconds FROM mart_watch_settings s JOIN connections c ON c.id=s.connection_id
+                SELECT s.interval_seconds, s.confirmed_input FROM mart_watch_settings s JOIN connections c ON c.id=s.connection_id
                 WHERE s.connection_id=? AND s.table_name=? AND s.enabled=1 AND s.next_at=?
                     AND c.user_id=? AND c.profile=?
             """, (connection_id, table, due_at, owner, stored_profile)).fetchone()
@@ -274,6 +290,9 @@ class MonitorWorker:
         started = time.monotonic()
         try:
             profile = self.state.source_profile(owner, json.loads(stored_profile))
+            version = confirmed_import(profile)
+            if version and version == row[1]:
+                return True
             if profile["engine"] == "sqlite":
                 profile["_owner"] = username
             report = profile_table(profile, password, table, limit)
