@@ -369,9 +369,9 @@
                 </form>
               </details>
               <section class="card table-panel" id="excel-sandbox" aria-labelledby="excel-title">
-                <div class="panel-header"><div><h2 id="excel-title">Песочница Excel и CSV</h2><p>До 8 МБ. Каждый видимый лист Excel или файл CSV в UTF-8 станет отдельной таблицей.</p></div></div>
+                <div class="panel-header"><div><h2 id="excel-title">Песочница данных</h2><p>До 8 МБ. Excel, CSV, JSON, JSONL, NDJSON или XML. Для текстовых файлов нужна кодировка UTF-8 и один набор записей.</p></div></div>
                 <form id="excel-upload" class="workspace-form" method="post">
-                  <label>Файл Excel или CSV<input name="workbook" type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label>
+                  <label>Файл с данными<input name="workbook" type="file" accept=".xlsx,.csv,.json,.jsonl,.ndjson,.xml,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label>
                   <label>Проект для файла<input name="project" maxlength="128" list="agent-projects" placeholder="Личное"></label>
                   <button type="submit" class="primary">Загрузить в песочницу</button>
                 </form>

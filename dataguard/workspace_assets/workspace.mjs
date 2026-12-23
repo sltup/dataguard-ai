@@ -108,11 +108,13 @@ function message(text, error = false) {
   el("banner").classList.toggle("error", error);
 }
 
+const recordTypes = {csv:"text/csv", json:"application/json", jsonl:"application/jsonl",
+  ndjson:"application/x-ndjson", xml:"application/xml", xlsx:excelMime};
 async function api(path, body, signal, replace, repairToken) {
   const options = body === undefined ? {} : {
     method: "POST",
     headers: body instanceof File ? {
-      "Content-Type": /\.csv$/i.test(body.name) ? "text/csv" : excelMime, "X-DataGuard-Filename": encodeURIComponent(body.name),
+      "Content-Type": recordTypes[body.name.split(".").pop().toLowerCase()], "X-DataGuard-Filename": encodeURIComponent(body.name),
       ...(repairToken ? { "X-DataGuard-Repair": repairToken } : {}),
       ...(replace ? { "X-DataGuard-Replace": replace } :
         { "X-DataGuard-Project": encodeURIComponent(excelForm.elements.project.value.trim()) }),
@@ -589,7 +591,7 @@ function resetSelection() {
   el("file-versions").hidden = !profile?.revision;
   el("file-versions").open = false;
   el("version-summary").textContent = "Версия " + (versions.at(-1)?.number ?? 1) + " · Обновить файл";
-  el("replace-file").elements.replacement.accept = /\.csv$/i.test(profile?.label) ? ".csv" : ".xlsx";
+  el("replace-file").elements.replacement.accept = "." + (profile?.label.split(".").pop().toLowerCase() || "xlsx");
   el("version-history").replaceChildren(...versions.slice().reverse().map((entry) => {
     const line = document.createElement("li");
     const date = entry.uploaded_at ? new Date(entry.uploaded_at * 1000).toLocaleString("ru") : "Дата неизвестна";
@@ -1542,8 +1544,8 @@ excelForm.addEventListener("submit", (event) => {
   event.preventDefault();
   if (busy) return;
   const file = excelForm.elements.workbook.files[0];
-  if (!file || !/\.(xlsx|csv)$/i.test(file.name) || file.size > 8 * 1024 * 1024 || !file.size) {
-    message("Выбери файл .xlsx или .csv размером до 8 МБ.", true);
+  if (!file || !/\.(xlsx|csv|json|jsonl|ndjson|xml)$/i.test(file.name) || file.size > 8 * 1024 * 1024 || !file.size) {
+    message("Выбери Excel, CSV, JSON, JSONL, NDJSON или XML размером до 8 МБ.", true);
     return;
   }
   perform(async () => {

@@ -166,6 +166,48 @@ class ExcelSourceTest(unittest.TestCase):
             )
             self.assertEqual(result["points"][-1]["value"], "400.25")
 
+    def test_structured_sources_share_typed_sandbox_and_do_not_mix_paths(self):
+        from dataguard.structured_source import import_records
+        from dataguard.excel_source import open_sandbox
+        rows = [{"client_id":"001","product":{"product_type":"mortgage","outstanding_principal":-0.01}},
+                {"client_id":"002","product":{"product_type":"mortgage","outstanding_principal":240}}]
+        with TemporaryDirectory() as place:
+            path = Path(place)/"db.duckdb"
+            for kind, body in (
+                ("json",json.dumps({"rows":rows})),
+                ("jsonl","\n".join(map(json.dumps,rows))),
+                ("ndjson","\n".join(map(json.dumps,rows))),
+                ("xml",'<rows><row client_id="001"><product><product_type>mortgage</product_type>'
+                       '<outstanding_principal>-0.01</outstanding_principal></product></row>'
+                       '<row client_id="002"><product><product_type>mortgage</product_type>'
+                       '<outstanding_principal>240</outstanding_principal></product></row></rows>')):
+                sheets = import_records(kind,body.encode(),path,"records")
+                self.assertEqual(sheets[0]["rows"],2)
+                self.assertEqual(sheets[0]["paths"]["outstanding_principal"],["product","outstanding_principal"])
+                with closing(open_sandbox(path, read_only=True)) as db:
+                    self.assertEqual(db.execute("SELECT client_id FROM records ORDER BY 1").fetchall(),[("001",),("002",)])
+                info = profile_table({"engine":"duckdb", "auth":"LOCAL", "schema":"main","_sandbox_path":str(path)}, "", "records", 10)
+                self.assertEqual(info["product"]["id"],"loans")
+                self.assertEqual(info["checks"][0]["violations"],1)
+            sheets = import_records("json",b'[{"a":{"x":1},"b":{"x":2}}]',path,"records")
+            self.assertEqual(sheets[0]["headers"],["a.x","b.x"])
+
+    def test_structured_sources_reject_ambiguous_malformed_and_unsafe_input_before_storage(self):
+        from dataguard.structured_source import import_records
+        for kind,bad in [("json",'[{"x":1,"x":2}]'),("json",'[{"x":NaN}]'),("json",'[{"x":1e9999}]'),
+                         ("json",'[{"x":1,"X":2}]'),("json",'[{"a.b":1,"a":{"b":2}}]'),
+                         ("json",'{"rows":[{"x":1}],"other":[{"y":2}]}'),("json",'[{"x":[1,2]}]'),
+                         ("jsonl",'{"x":"sensitive-marker"}\n{bad}'),("json",'{"x":'*40+'1'+'}'*40),
+                         ("xml",'<!DOCTYPE r [<!ENTITY x "sensitive-marker">]><r><a>&x;</a></r>'),
+                         ("xml",'<r><row><a>1</a><a>2</a></row></r>'),
+                         ("xml",'<r><row>mixed<a>1</a></row></r>')]:
+            with self.subTest(kind=kind,bad=bad), TemporaryDirectory() as place:
+                path = Path(place)/"db.duckdb"
+                with self.assertRaises(ValueError) as fault:
+                    import_records(kind,bad.encode(),path,"records")
+                self.assertNotIn("sensitive-marker",str(fault.exception))
+                self.assertFalse(path.exists())
+
     def test_invalid_archive_creates_no_database(self):
         with TemporaryDirectory() as place:
             path = Path(place) / "book.duckdb"
@@ -184,7 +226,8 @@ class ExcelSourceTest(unittest.TestCase):
                     if cookie:
                         headers["Cookie"] = cookie
                     if filename:
-                        headers.update({"Content-Type": EXCEL_MIME, "X-DataGuard-Filename": quote(filename)})
+                        mime = "application/json" if filename.endswith(".json") else EXCEL_MIME
+                        headers.update({"Content-Type": mime, "X-DataGuard-Filename": quote(filename)})
                     elif body is not None:
                         headers["Content-Type"] = "application/json"
                         body = json.dumps(body)
@@ -212,6 +255,14 @@ class ExcelSourceTest(unittest.TestCase):
                     self.fail("Background job did not finish.")
 
                 owner, other = signup("excel_owner"), signup("excel_other")
+                uploader = signup("structured_owner")
+                code, _, obj = call("/api/excel", b'[{"product_type":"mortgage","outstanding_principal":-5}]',
+                                    uploader, "loans.json")
+                self.assertEqual(code, 201, obj)
+                target = {"id":obj["id"], "table":"loans", "monitor":True,"interval_seconds":3600}
+                self.assertEqual(call("/api/profile",target,owner)[0],404)
+                self.assertEqual(call("/api/profile",target,uploader)[2]["checks"][0]["violations"],1)
+                self.assertEqual(call("/api/connections/delete",{"id":obj["id"]},uploader)[0],200)
                 payload = fixture_xlsx()
                 self.assertEqual(call("/api/excel", payload, filename="Книга.xlsx")[0], 401)
                 status, _, entry = call("/api/excel", payload, owner, "Книга.xlsx")

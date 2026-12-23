@@ -24,6 +24,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from .analysis_jobs import AnalysisJobError, AnalysisJobs
 from .agent_memory import AgentMemory
 from .dbt_lineage import HISTORY_LIMIT, build_history, import_artifacts, mart_lineage
+from .structured_source import TYPES as RECORD_MIME, import_records
 from .excel_source import CSV_MIME, EXCEL_IMPORT_VERSION, EXCEL_MIME, import_csv, import_workbook
 from .investigations import (
     InvestigationStore, canonical, demo_incident, evidence_for, investigation_answer, utc_stamp,
@@ -695,7 +696,7 @@ class State:
             db.row_factory = sqlite3.Row
             return [dict(row) for row in db.execute("""
                 SELECT status, resource, sheets, rows, created_at
-                FROM workspace_audit WHERE user_id = ? AND kind IN ('xlsx', 'csv') ORDER BY id DESC LIMIT 20
+                FROM workspace_audit WHERE user_id = ? AND kind IN ('xlsx', 'csv', 'json', 'xml', 'jsonl', 'ndjson') ORDER BY id DESC LIMIT 20
             """, (owner,))]
 
     def save_dbt_lineage(self, owner, profile, snapshot):
@@ -781,9 +782,9 @@ class State:
             raise ValueError("Выбери исходное подключение.")
         key = uuid4().hex
         path = self.sandbox_file(owner, key)
-        kind = "csv" if filename.casefold().endswith(".csv") else "xlsx"
+        kind = filename.rsplit(".", 1)[-1].casefold()
         previous = None
-        title = filename[:-4]
+        title = filename.rsplit(".",1)[0]
         if replace is not None:
             match = re.fullmatch(r"([1-9][0-9]{0,18}):([a-f0-9]{64})", replace)
             if not match:
@@ -795,19 +796,22 @@ class State:
                 raise RequestError(409, "Версия недоступна. Обнови страницу и проверь подключение.")
             if not previous["label"].lower().endswith("." + kind):
                 raise ValueError("Сохрани исходный формат файла.")
-            title = previous["label"][:-4]
+            title = previous["label"].rsplit(".",1)[0]
         try:
-            sheets = import_csv(content, path, title) if kind == "csv" else import_workbook(content, path)
+            if kind in RECORD_MIME:
+                sheets = import_records(kind, content, path, title)
+            else:
+                sheets = import_csv(content, path, title) if kind == "csv" else import_workbook(content, path)
             profile = {"engine": "duckdb", "auth": "LOCAL", "schema": "main", "database": filename,
                        "label": filename, "project": project, "sheets": sheets, "_sandbox_key": key,
                        "_excel_sha256": hashlib.sha256(content).hexdigest(),
-                       "_excel_import_version": "csv-v1" if kind == "csv" else EXCEL_IMPORT_VERSION}
+                       "_excel_import_version": EXCEL_IMPORT_VERSION if kind == "xlsx" else kind+"-v1"}
             if demo_scenario is not None:
                 profile["_monitor_demo"] = demo_scenario
             history = []
             if previous:
                 def layout(items):
-                    return {item["table"]: item.get("headers") for item in items}
+                    return {item["table"]: (item.get("headers"), item.get("paths")) for item in items}
                 if layout(previous["sheets"]) != layout(sheets):
                     raise RequestError(409, "Сохрани названия листов, заголовки и порядок столбцов.")
                 if preview or repair_token is not None:
@@ -893,7 +897,7 @@ class State:
             profile = json.loads(row[0])
             if remove and profile["engine"] == "duckdb":
                 self.require_idle(db, owner, key)
-                self.audit(db, owner, "csv" if profile["label"].lower().endswith(".csv") else "xlsx",
+                self.audit(db, owner, profile["label"].rsplit(".", 1)[-1].lower(),
                            "removed", profile["label"])
             if remove:
                 db.execute("DELETE FROM connections WHERE id = ? AND user_id = ?", (key, owner))
@@ -1107,14 +1111,15 @@ class WorkspaceRequest:
         user = state.user(self.token())
         if not user:
             raise RequestError(401, "Войди в рабочее пространство.")
-        suffix = {EXCEL_MIME: ".xlsx", CSV_MIME: ".csv"}.get(self.headers.get("content-type", "").split(";")[0].strip().lower())
+        formats = {EXCEL_MIME: ".xlsx", CSV_MIME: ".csv", **{v:"."+k for k,v in RECORD_MIME.items()}}
+        suffix = formats.get(self.headers.get("content-type", "").split(";")[0].strip().lower())
         if not suffix:
-            raise RequestError(415, "Ожидается файл .xlsx или .csv.")
+            raise RequestError(415, "Ожидается файл Excel, CSV, JSON, JSONL, NDJSON или XML.")
         filename = unquote(self.headers.get("X-DataGuard-Filename", ""), errors="strict").strip()
         if (not len(suffix) < len(filename) <= 180 or not filename.casefold().endswith(suffix)
                 or any(character in filename for character in "/\\")
                 or any(ord(character) < 32 for character in filename)):
-            raise ValueError("Укажи имя файла с подходящим расширением .xlsx или .csv.")
+            raise ValueError("Укажи имя файла с расширением, соответствующим формату.")
         content = self.content
         project = unquote(self.headers.get("X-DataGuard-Project", ""), errors="strict").strip() or "Личное"
         if len(project) > 128 or any(ord(char) < 32 for char in project):
