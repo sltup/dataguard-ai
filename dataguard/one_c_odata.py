@@ -2,6 +2,8 @@
 
 import base64
 import hashlib
+import hmac
+import secrets
 import json
 import os
 import re
@@ -47,7 +49,10 @@ def unique_keys(items):
     return result
 
 
-def profile(key):
+_PRESET_KEY = secrets.token_bytes(32)
+
+
+def configuration(key):
     path = os.environ.get("DATAGUARD_ONE_C_CONFIG")
     if not path:
         return None
@@ -61,25 +66,69 @@ def profile(key):
             raw = f.read(262145)
         require(len(raw) <= 262144)
         cfg = json.loads(raw, object_pairs_hook=unique_keys)[key]
-        require(isinstance(cfg,dict) and set(cfg) == {"url","username","password","incoming","outgoing","fields",*REFS})
-        require(all(isinstance(v,str) and 0 < len(v) <= 1024 and v.isprintable()
-                    for k,v in cfg.items() if k != "fields"))
-        url = urlsplit(cfg["url"])
-        require(url.scheme == "https" and url.hostname and not url.username and not url.password
-                and re.fullmatch(r"[a-zA-Z0-9.-]+(:[0-9]{1,5})?",url.netloc)
-                and url.port != 0 and not url.query and not url.fragment
-                and re.fullmatch(r"(?:/[\w-]+)*/odata/standard\.odata/?",url.path))
-        require(":" not in cfg["username"])
-        require(all(GUID.fullmatch(cfg[k]) and int(cfg[k].replace("-",""),16) for k in REFS))
-        require(cfg["incoming"] != cfg["outgoing"] and all(
-            re.fullmatch(r"Document_\w{1,110}", cfg[k]) for k in ("incoming","outgoing")))
-        fields = cfg["fields"]
-        require(isinstance(fields,dict) and set(fields) == {*REFS,"number","amount"})
-        require(all(isinstance(v,str) and re.fullmatch(r"[^\W\d]\w{0,110}",v) for v in fields.values()))
-        require(len(set(fields.values()) | set(STANDARD)) == len(fields)+len(STANDARD))
+        if isinstance(cfg, dict) and set(cfg) == {"publications"}:
+            values = cfg["publications"]
+            require(isinstance(values, list) and 1 <= len(values) <= 16)
+            for item in values:
+                validate(item, preset=True)
+            require(len({item["label"].strip().casefold() for item in values}) == len(values))
+        else:
+            validate(cfg)
         return cfg
     except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError):
         return None
+
+
+def validate(cfg, *, preset=False):
+    identity = {"label"} if preset else {"username","password"}
+    require(isinstance(cfg,dict) and set(cfg) == {"url","incoming","outgoing","fields",*REFS,*identity})
+    require(all(isinstance(v,str) and 0 < len(v) <= 1024 and v.isprintable()
+                for k,v in cfg.items() if k != "fields"))
+    url = urlsplit(cfg["url"])
+    require(url.scheme == "https" and url.hostname and not url.username and not url.password
+            and re.fullmatch(r"[a-zA-Z0-9.-]+(:[0-9]{1,5})?",url.netloc)
+            and url.port != 0 and not url.query and not url.fragment
+            and re.fullmatch(r"(?:/[\w-]+)*/odata/standard\.odata/?",url.path))
+    if preset:
+        require(len(cfg["label"]) <= 80 and cfg["label"].strip())
+    else:
+        require(":" not in cfg["username"])
+    require(all(GUID.fullmatch(cfg[k]) and int(cfg[k].replace("-",""),16) for k in REFS))
+    require(cfg["incoming"] != cfg["outgoing"] and all(
+        re.fullmatch(r"Document_\w{1,110}", cfg[k]) for k in ("incoming","outgoing")))
+    fields = cfg["fields"]
+    require(isinstance(fields,dict) and set(fields) == {*REFS,"number","amount"})
+    require(all(isinstance(v,str) and re.fullmatch(r"[^\W\d]\w{0,110}",v) for v in fields.values()))
+    require(len(set(fields.values()) | set(STANDARD)) == len(fields)+len(STANDARD))
+
+
+def preset_id(key, item):
+    raw = json.dumps([key, item], sort_keys=True).encode()
+    return hmac.digest(_PRESET_KEY, raw, "sha256").hex()
+
+
+def options(key, owner):
+    cfg = configuration(key)
+    if not cfg or "publications" not in cfg:
+        return bool(cfg), []
+    if not owner:
+        return False, []
+    return True, [{"id": preset_id(key, p), "label": p["label"]} for p in cfg["publications"]]
+
+
+def profile(key, access=None):
+    cfg = configuration(key)
+    if not cfg or "publications" not in cfg:
+        return cfg if access is None else None
+    if access is None:
+        return None
+    for item in cfg["publications"]:
+        if hmac.compare_digest(access.publication, preset_id(key, item)):
+            values = {k:v for k,v in item.items() if k != "label"}
+            values.update(username=access.username, password=access.password.get_secret_value())
+            validate(values)
+            return values
+    return None
 
 
 class Reader:
@@ -182,8 +231,8 @@ class Reader:
         return entries
 
 
-def read(key, authorize, *, day=None):
-    cfg = profile(key)
+def read(key, authorize, *, day=None, access=None):
+    cfg = profile(key, access)
     if not cfg:
         raise Unavailable("Для клиента нет проверенного профиля 1С. Обратись к администратору.")
     if not SLOTS.acquire(blocking=False):
@@ -191,7 +240,7 @@ def read(key, authorize, *, day=None):
     try:
         def verify():
             authorize()
-            if profile(key) != cfg:
+            if profile(key, access) != cfg:
                 raise Unavailable("Профиль 1С изменился. Открой клиента заново.")
 
         reader = Reader(cfg, verify)

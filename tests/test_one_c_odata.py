@@ -195,6 +195,69 @@ class ODataTest(unittest.TestCase):
         self.assertEqual(len(self.remote.calls),3)  # metadata, count, first page only
         self.assertIsNone(self.listing()["clients"][0]["report"])
 
+    def test_direct_day_requires_no_files_and_never_opens_or_closes_a_reconciliation(self):
+        self.prepare()
+        endpoint = "one-c/odata/day"
+        body = {"client_id": self.key, "day": "2026-11-30"}
+        self.assertEqual(self.call(endpoint,body,self.other)[0],404)
+        for extra in ({"day":"2026-02-29"}, {"day":"2026-12-01T00:00"}, {"url":"https://other.invalid"},
+                      {"client_id":"x"}, {"bank":"data"}):
+            self.assertEqual(self.call(endpoint,{**body,**extra},self.owner)[0],400)
+        self.assertFalse(self.remote.calls)
+        self.assertEqual(self.grant("add"),200)
+        self.remote.rows[OUT][1]["Posted"] = False
+        status,_,data = self.call(endpoint,body,self.other)
+        self.assertEqual(status,200,data)
+        self.assertEqual(data, {"day":"2026-11-30","currency":"RUB","posted":2,"pending":1,
+                                "incoming":"300000.00","outgoing":"120000.00","net":"180000.00"})
+        self.assertIsNone(self.listing()["clients"][0]["report"])
+        self.assertFalse(self.listing()["clients"][0]["open_days"])
+        with self.server.state.transaction() as db:
+            dump = " ".join(db.iterdump())
+        for marker in (CONFIG["password"],GUID[1],CONFIG["url"],self.account,"300000.00"):
+            self.assertNotIn(marker,dump)
+        self.remote.rows = {IN:[],OUT:[]}
+        status,_,empty = self.call(endpoint,body,self.owner)
+        self.assertEqual((status,empty["posted"],empty["pending"],empty["net"]),(200,0,0,"0.00"))
+
+    def test_owner_selects_preapproved_publication_without_persisting_credentials(self):
+        self.prepare()
+        self.assertEqual(self.grant("add"),200)
+        publication = {k:v for k,v in CONFIG.items() if k not in ("username","password")}
+        publication["label"] = "Казначейство"
+        backup = dict(publication, label="Резервная база",url="https://backup.example.test/company/odata/standard.odata")
+        self.config.write_text(json.dumps({self.key:{"publications":[backup,publication]}}))
+        client = self.listing()["clients"][0]
+        self.assertTrue(client["odata_available"])
+        self.assertEqual([i["label"] for i in client["publications"]], ["Резервная база","Казначейство"])
+        self.assertNotIn(CONFIG["url"],str(client))
+        member = self.call("one-c/clients", None, self.other)[2]["clients"][0]
+        self.assertFalse(member["odata_available"])
+        self.assertFalse(member.get("publications"))
+        access = dict(publication=client["publications"][1]["id"],username=CONFIG["username"],password=CONFIG["password"])
+        body = {"client_id": self.key, "access":access}
+        endpoint = "one-c/odata/check"
+        self.assertEqual(self.call(endpoint,body,self.other)[0],404)
+        for override in ({"publication":"b"*64}, {"username":"bad:input"},{"url":CONFIG["url"]},{"password":"\na"}):
+            code,_,data = self.call(endpoint,dict(body,access={**access,**override}),self.owner)
+            self.assertIn(code,(400,409))
+            self.assertNotIn(CONFIG["password"],str(data))
+        self.assertFalse(self.remote.calls)
+        self.assertEqual(self.call(endpoint,body,self.owner)[0],200)
+        code,_,data = self.call("one-c/odata/day",dict(body,day="2026-11-30"),self.owner)
+        self.assertEqual((code,data.get("net")),(200,"150000.00"))
+        self.assertEqual(self.send(dict(self.direct(), access=access))[0],200)
+        count = len(self.remote.calls)
+        self.assertNotEqual(self.call(endpoint,{"client_id":self.key},self.owner)[0],200)
+        publication["url"]=backup["url"]
+        self.config.write_text(json.dumps({self.key:{"publications":[publication]}}))
+        self.assertEqual(self.call(endpoint,body,self.owner)[0],409)
+        self.assertEqual(len(self.remote.calls),count)
+        with self.server.state.transaction() as db:
+            dump = " ".join(db.iterdump())
+        for marker in (CONFIG["password"], CONFIG["url"], access["publication"]):
+            self.assertNotIn(marker,dump)
+
     def test_metadata_probe_is_authorized_and_reads_no_movements(self):
         self.prepare()
         endpoint = "one-c/odata/check"

@@ -136,3 +136,56 @@ test("OData uses two uploads without transmitting connection settings", async ()
   await assert.rejects(encodePackage([blob,blob,blob],"odata"));
   await assert.rejects(encodePackage([blob,blob]));
 });
+
+test("direct 1C day separates net flow from balance, pending documents and empty days", async () => {
+  const {daySummary} = await import("../dataguard/workspace_assets/one_c_files.mjs");
+  const info = {day:"2026-11-30",posted:2,pending:1,incoming:"123456789012345.67",outgoing:"123456789012345.68",net:"-0.01"};
+  const text = daySummary(info).replaceAll(/\s/g," ");
+  assert.match(text,/123 456 789 012 345,67/);
+  assert.match(text,/-0,01/);
+  assert.match(text,/Не проведено · 1/);
+  assert.doesNotMatch(text,/остаток|сверка пройдена/i);
+  assert.match(daySummary({...info,posted:0,pending:0}), /Нет документов/);
+});
+
+test("owner day query sends only the selected preset and one-use credentials, clears secrets and hides stale totals", async t => {
+  class Element extends EventTarget {
+    children = [];
+    reset() {}
+    replaceChildren(...items) {this.children=items; this.textContent="";}
+    setAttribute() {}
+  }
+  const elements = new Map();
+  const el = key => {
+    if (!elements.has(key)) elements.set(key, new Element());
+    return elements.get(key);
+  };
+  globalThis.document = {getElementById: el, createElement: () => new Element()};
+  t.after(() => { delete globalThis.document; });
+  const calls = [];
+  const item = {id:"test",label:"База",code:"team1",role:"owner",members:[],suffix:"1234",revision:0,
+    open_days:[],report:null,odata_available:true,publications:[{id:"approved",label:"Офис"},{id:"second",label:"Филиал"}]};
+  const panel = setupOneCFiles(async (path, body) => {
+    if(path==="one-c/clients") return {clients:[item],revision:1};
+    calls.push({path,body});
+    return {day:body.day,posted:1,pending:0,incoming:"18.00",outgoing:"0.00",net:"18.00"};
+  });
+  el("oc-panel").open=true;
+  el("oc-panel").dispatchEvent(new Event("toggle"));
+  await setImmediate();
+  assert.equal(el("oc-publication").children[0].value,"");
+  el("oc-publication").value="approved";
+  el("oc-login").value="synthetic";
+  el("oc-password").value="test-only";
+  el("oc-date").value="2026-11-30";
+  el("oc-read").dispatchEvent(new Event("click"));
+  assert.equal(el("oc-password").value,"");
+  assert.equal(el("oc-login").value,"");
+  await setImmediate();
+  assert.deepEqual(calls,[{path:"one-c/odata/day",body:{client_id:"test",day:"2026-11-30",
+    access:{publication:"approved",username:"synthetic",password:"test-only"}}}]);
+  assert.match(el("oc-balances").textContent,/18,00/);
+  panel.clear();
+  assert.equal(el("oc-balances").textContent,"");
+  assert.equal(el("oc-login").value,"");
+});

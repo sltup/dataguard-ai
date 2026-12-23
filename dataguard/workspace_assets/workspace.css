@@ -622,3 +622,10 @@ body:has(#signed-in:not([hidden])) .workspace { max-width: 1800px; padding: 26px
 #schema-dialog .schema-title { justify-content:flex-start; text-align:left }
 #schema-dialog .schema-title span { margin:0; text-align:left }
 #schema-dialog .schema-row input[type=number] { height:39px; padding:8px; border-radius:10px; font-size:14px }
+#oc-reader { min-width:0; margin:18px 0; padding:16px; border:1px solid #c7e4d7; border-radius:16px; background:#f4faf7 }
+#oc-reader legend { font-weight:650; color:#05644e; padding:0 6px }
+#oc-panel #oc-reader label { display:grid; grid-template-columns:minmax(0,1fr); justify-items:stretch; gap:5px; font-size:13px; font-weight:550; min-width:0 }
+#oc-panel #oc-reader :is(input,select) { font:inherit; width:100%; max-width:none; min-width:0; height:40px; padding:9px; border:1px solid #bcd6ca; border-radius:9px; background:white }
+#oc-reader .field-pair { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr)); gap:12px; margin-top:12px }
+#oc-reader .actions { display:flex; flex-wrap:wrap; align-items:end; gap:10px }
+#oc-balances { border-left:3px solid #119866; padding:10px 16px; line-height:1.9; white-space:pre-line; background:white; font-variant-numeric:tabular-nums }

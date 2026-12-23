@@ -2,6 +2,8 @@
 
 import base64
 import csv
+from datetime import date
+from decimal import Decimal
 import hashlib
 import json
 import sqlite3
@@ -10,7 +12,7 @@ from uuid import uuid4
 from typing import Literal
 
 from fastapi import Request
-from pydantic import Field
+from pydantic import Field, SecretStr, field_validator
 
 from . import one_c_files, one_c_odata
 from .one_c_api import Client, Membership, Start, change_access, notify
@@ -36,7 +38,30 @@ class Package(Inputs):
     one_c: str = Field(min_length=1, max_length=ENCODED)
 
 
+class Access(Start):
+    publication: str = Field(pattern=r"^[a-f0-9]{64}$")
+    username: str = Field(min_length=1, max_length=128)
+    password: SecretStr
+
+    @field_validator("username", "password")
+    @classmethod
+    def printable(cls, value):
+        raw = value.get_secret_value() if isinstance(value, SecretStr) else value
+        if not raw.isprintable() or not raw.strip() or len(raw)>1024 or (isinstance(value,str) and ":" in raw):
+            raise ValueError("Проверь данные доступа.")
+        return value
+
+
+class Publication(Client):
+    access: Access | None = None
+
+
+class Day(Publication):
+    day: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+
+
 class Direct(Inputs):
+    access: Access | None = None
     source: Literal["odata"]
 
 
@@ -69,7 +94,7 @@ def present(db, user, row):
     key = row["id"]
     item = {field: row[field] for field in ("id", "code", "label", "revision", "suffix")}
     item.update(owner=row["username"], role="owner" if row["user_id"] == user else "member")
-    item["odata_available"] = one_c_odata.profile(key) is not None
+    item["odata_available"], item["publications"] = one_c_odata.options(key, item["role"] == "owner")
     if item["role"] == "owner":
         item["members"] = [r[0] for r in db.execute("""
             SELECT username FROM users u JOIN one_c_members m ON m.user_id=u.id
@@ -191,8 +216,13 @@ def install_file_routes(app, state, owner, error):
             change_access(db, state, error, user, body, demo=False)
             return present(db, user, rows[0])
 
-    def read_publication(request, user, rows, day=None):
+    def read_publication(request, user, rows, access, day=None):
         key = rows[0]["id"]
+        if access is not None:
+            if rows[0]["user_id"] != user:
+                raise error(404, "Публикация не найдена.")
+            if one_c_odata.profile(key, access) is None:
+                raise error(409, "Публикация изменилась. Открой клиента заново.")
 
         def authorize():
             with state.transaction() as db:
@@ -200,19 +230,45 @@ def install_file_routes(app, state, owner, error):
                     raise error(409, "Доступ или данные изменились. Открой клиента заново.")
 
         try:
-            return one_c_odata.read(key, authorize, day=day)
+            return one_c_odata.read(key, authorize, day=day, access=access)
         except one_c_odata.Unavailable as exc:
             raise error(502, str(exc)) from None
 
     @app.post("/api/one-c/odata/check")
-    def check_schema(request: Request, body: Client):
+    def check_schema(request: Request, body: Publication):
         user = owner(request)
         with state.transaction() as db:
             rows = accessible(db, user, body.client_id)
         if not rows:
             raise error(404, "Клиент не найден.")
-        read_publication(request, user, rows)
+        read_publication(request, user, rows, body.access)
         return {"status": "schema_ready"}
+
+    @app.post("/api/one-c/odata/day")
+    def movements(request: Request, body: Day):
+        user, key = owner(request), body.client_id
+        try:
+            if date.fromisoformat(body.day) == date.max:
+                raise ValueError
+        except ValueError:
+            raise error(400, "Проверь дату движений.") from None
+        with state.transaction() as db:
+            rows = accessible(db, user, key)
+        if not rows:
+            raise error(404, "Клиент не найден.")
+        posted, pending, _ = read_publication(request, user, rows, body.access, body.day)
+        totals = one_c_files.totals(posted, 0)
+        with state.transaction() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if owner(request) != user or accessible(db, user, key) != rows:
+                raise error(409, "Доступ изменился. Открой клиента заново.")
+            state.audit(db, user, "one_c_odata_day", "read", key)
+
+        def amount(field):
+            return format(Decimal(totals[field]).scaleb(-2), ".2f")
+
+        return {"day":body.day, "currency":"RUB", "posted":len(posted), "pending":len(pending),
+                "incoming":amount("incoming"), "outgoing":amount("outgoing"), "net":amount("closing")}
 
     @app.post("/api/one-c/import")
     def process(request: Request, body: Package | Direct):
@@ -234,7 +290,7 @@ def install_file_routes(app, state, owner, error):
                 mart, _ = one_c_files.read_csv(dwh, account, client["code"], day, mart=True)
             except (UnicodeError, csv.Error):
                 raise error(400, "Проверь CSV витрины DWH.") from None
-            posted, pending, fingerprint = read_publication(request, user, rows, day)
+            posted, pending, fingerprint = read_publication(request, user, rows, body.access, day)
             report = one_c_files.reconcile_rows(statement, posted, pending, mart)
             report["one_c_source"] = "odata"
         else:

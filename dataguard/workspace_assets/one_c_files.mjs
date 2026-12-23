@@ -4,6 +4,21 @@ const inputs = ["bank", "one_c", "dwh"];
 const dateLabel = day => day.split("-").reverse().join(".");
 const kinds = {missing:"Пропуск", duplicate:"Дубль", extra:"Лишняя операция", unposted:"Не проведён"};
 
+export function daySummary(data) {
+  const money = value => {
+    const [whole, fraction] = value.split(".");
+    const sign = whole.startsWith("-") ? "-" : "";
+    const digits = sign ? whole.slice(1) : whole;
+    return sign + BigInt(digits).toLocaleString("ru-RU") + "," + fraction + " ₽";
+  };
+  if (!data.posted && !data.pending) return dateLabel(data.day) + " · Нет документов за день";
+  return [
+    dateLabel(data.day) + " · Проведено · " + data.posted + "   Не проведено · " + data.pending,
+    "Поступления    " + money(data.incoming), "Списания    " + money(data.outgoing),
+    "Чистый поток    " + money(data.net),
+  ].join("\n");
+}
+
 export async function encodePackage(files, source = "file") {
   const keys = source === "odata" ? ["bank","dwh"] : inputs;
   if (files.length !== keys.length || files.some(file => !file?.size || file.size > 1048576)) {
@@ -73,10 +88,33 @@ export function setupOneCFiles(api) {
     }
   }
 
+  function clearDay() {
+    el("balances").hidden = true;
+    el("balances").textContent = "";
+  }
+
+  function clearAccess() {
+    clearDay();
+    el("publication").replaceChildren();
+    el("login").value = el("password").value = el("date").value = "";
+  }
+
+  function credentials(item) {
+    if (!item?.publications?.length) return {};
+    const publication = el("publication").value;
+    const username = el("login").value;
+    const password = el("password").value;
+    el("password").value = el("login").value = "";
+    if (!publication || !username.trim() || !password) throw new Error("Выбери публикацию и введи логин и пароль 1С.");
+    return {access:{publication,username,password}};
+  }
+
   function wipe() {
+    clearAccess();
     clearCash();
     pending?.abort();
     pending = null;
+    el("reader").disabled = false;
     clearTimeout(timer);
     clients = [];
     el("upload").reset();
@@ -108,6 +146,7 @@ export function setupOneCFiles(api) {
   }
 
   function render() {
+    clearAccess();
     const item = activeClient(clients, active);
     el("clients").replaceChildren(...clients.map(client => {
       const label = clientTitle(client) + " · " + client.code + (client.open_days.length ? " · ⚠ " + client.open_days.length : "");
@@ -132,7 +171,16 @@ export function setupOneCFiles(api) {
     }
     active = item.id;
     el("direct").hidden = !item.odata_available;
-    el("probe").hidden = !item.odata_available;
+    el("reader").hidden = !item.odata_available;
+    el("credentials").hidden = !item.publications?.length;
+    const presets = item.publications || [];
+    const choices = presets.length > 1 ? [{id:"", label:"Выбери публикацию…"}, ...presets] : presets;
+    el("publication").replaceChildren(...choices.map(p => {
+      const option = document.createElement("option");
+      option.value = p.id;
+      option.textContent = p.label;
+      return option;
+    }));
     if (!item.odata_available) el("odata").checked = false;
     sourceMode();
     el("binding").hidden = item.role !== "owner";
@@ -156,19 +204,33 @@ export function setupOneCFiles(api) {
     const controller = new AbortController();
     const {signal} = controller;
     pending = controller;
+    el("reader").disabled = true;
     const item = activeClient(clients, active);
     el("note").textContent = path === "import" ? "Проверяю три источника…" : "";
     try {
+      if (path === "odata/day") {
+        clearDay();
+        const day = el("date").value;
+        if (!day) throw new Error("Выбери день для чтения 1С.");
+        el("note").textContent = "Проверяю полноту документов 1С…";
+        const result = await api("one-c/odata/day", {client_id:item.id,day,...credentials(item)}, signal);
+        if (signal.aborted || item.id !== active) return;
+        el("balances").textContent = daySummary(result);
+        el("balances").hidden = false;
+        el("note").textContent = "Получены итоги из 1С. Сверка с банком и DWH не запускалась.";
+        return;
+      }
       if (path === "odata/check") {
         el("note").textContent = "Проверяю схему 1С…";
-        await api("one-c/odata/check", {client_id:item.id}, signal);
+        await api("one-c/odata/check", {client_id:item.id,...credentials(item)}, signal);
         if (!signal.aborted) el("note").textContent = "Схема 1С подтверждена. Операции не запрашивались.";
         return;
       }
       if (path === "import") {
         if (item.odata_available && el("odata").checked) {
           el("note").textContent = "Читаю поступления и списания из 1С за день выписки…";
-          data = await encodePackage([el("bank").files[0], el("dwh").files[0]], "odata");
+          const access = credentials(item);
+          data = {...await encodePackage([el("bank").files[0], el("dwh").files[0]], "odata"), ...access};
         } else {
           data = await encodePackage(inputs.map(name => el(name).files[0]));
         }
@@ -197,7 +259,10 @@ export function setupOneCFiles(api) {
     } catch (error) {
       if (!signal.aborted) el("note").textContent = error.message;
     } finally {
-      if (pending === controller) pending = null;
+      if (pending === controller) {
+        pending = null;
+        el("reader").disabled = false;
+      }
     }
   }
 
@@ -224,6 +289,14 @@ export function setupOneCFiles(api) {
     event.preventDefault();
     void run("members", {action:"add", username:el("username").value.trim()});
   });
+  el("publication").addEventListener("change", () => {
+    clearDay();
+    el("password").value = el("login").value = "";
+    el("note").textContent = "";
+  });
+  el("login").addEventListener("input", clearDay);
+  el("date").addEventListener("input", clearDay);
+  el("read").addEventListener("click", () => void run("odata/day"));
   el("probe").addEventListener("click", () => void run("odata/check"));
   el("upload").addEventListener("submit", event => {
     event.preventDefault();

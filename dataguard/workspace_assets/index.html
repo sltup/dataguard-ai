@@ -191,7 +191,7 @@
           </details>
 
           <details class="card panel-demo" id="oc-panel">
-            <summary><svg class="ui-icon" aria-hidden="true"><use href="#i-swap"/></svg><span>Сверка с 1С<small>Выписка, 1С и DWH</small></span></summary>
+            <summary><svg class="ui-icon" aria-hidden="true"><use href="#i-swap"/></svg><span>Сверка с 1С<small>Движения, выписка и DWH</small></span></summary>
             <div class="onec-body">
               <p class="hint">Сравни выписку по счёту компании, проведённые документы 1С и движения в отчётной витрине. Один рублёвый счёт за день, только обезличенные данные.</p>
               <div id="oc-clients" class="actions" role="group" aria-label="Клиенты интегратора"></div>
@@ -207,7 +207,24 @@
               <p id="oc-note" role="status"></p>
               <div id="oc-detail" hidden>
                 <div id="oc-meta"></div>
-                <button class="secondary" type="button" id="oc-probe" hidden>Проверить схему 1С</button>
+                <fieldset id="oc-reader" hidden>
+                  <legend>1С · напрямую без файлов</legend>
+                  <div id="oc-credentials" hidden>
+                    <label>Разрешённая публикация<select id="oc-publication"></select></label>
+                    <div class="field-pair">
+                      <label>Логин 1С<input id="oc-login" maxlength="128" autocomplete="off" spellcheck="false"></label>
+                      <label>Пароль 1С<input type="password" id="oc-password" maxlength="1024" autocomplete="off"></label>
+                    </div>
+                    <p class="hint">Доступ на один запрос. Для следующего чтения введи логин и пароль снова.</p>
+                  </div>
+                  <div class="actions">
+                    <label>Дата движений<input type="date" id="oc-date"></label>
+                    <button class="primary" type="button" id="oc-read">Показать движения</button>
+                    <button class="secondary" type="button" id="oc-probe">Проверить схему 1С</button>
+                  </div>
+                  <p class="hint">Итоги по проведённым документам за день в рублях. Непроведённые считаем отдельно.</p>
+                  <div id="oc-balances" role="status" hidden></div>
+                </fieldset>
                 <section id="oc-overview" class="cash-view" aria-label="Обзор движения денег в 1С" hidden></section>
                 <div id="oc-result" aria-live="polite" hidden>
                   <div id="oc-state"></div>
@@ -215,6 +232,7 @@
                   <div id="oc-evidence"></div>
                 </div>
                 <div id="oc-days" class="actions"></div>
+                <h3>Сверка с банком и DWH</h3>
                 <form id="oc-upload" class="workspace-form">
                   <label id="oc-direct" class="checkbox" hidden><input id="oc-odata" type="checkbox"> Получить операции из 1С по OData за день выписки · только чтение</label>
                   <label>Выписка · TXT 1.03<input id="oc-bank" type="file" accept=".txt" required></label>

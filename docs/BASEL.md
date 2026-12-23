@@ -22,6 +22,8 @@
 
 ## Снимок от 19 декабря 2026 года
 
+[Скачать полный PDF из GitHub Releases](https://github.com/sltup/dataguard-ai/releases/download/basel-2026-12-19/basel-framework-2026-12-19.pdf) · [Источник и условия BIS](../references/bis/README.md)
+
 | Что сверено | Результат |
 |---|---|
 | Исходный PDF BIS | 8 232 007 байт, 1 430 страниц |
