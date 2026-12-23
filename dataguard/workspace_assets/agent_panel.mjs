@@ -141,7 +141,7 @@ export function setupAgentPanel({ search, openSource, loadModels, view = documen
     el("agent-project").hidden = Boolean(incident || regulation.value);
     el("agent-regulation-help").hidden = !regulation.value;
     el("agent-regulation-help").textContent = library
-      ? "Сначала ищу по ЦБ РФ. Введи Н6, «590-П, стр. 42» или «Изменения 590-П». Для международных ориентиров укажи Basel или код, например CET1."
+      ? "Локальный поиск. Попробуй «Н6», «590-П, стр. 42», «валовая прибыль», «НДС п. 38.20» или «Basel CET1»."
       : regulation.value === "basel" ? "Справочные ориентиры Basel. Для проверки требований ЦБ РФ выбери соответствующий периметр банка. Нужен отчёт Excel или CSV за 01.01–18.12.2026 в процентах."
       : !sources.size ? "Сначала загрузи отчёт Excel или CSV в «Мои подключения»."
       : regulation.value === "payment_days" ? "762-П · выбери день предъявления в 2026 году. Одна строка на попытку. Поля org, doc, kind, issued, attempt, submitted. Дата исполнения не подходит."
@@ -243,7 +243,8 @@ export function setupAgentPanel({ search, openSource, loadModels, view = documen
         const label = ({basel:"Ориентир Basel", cbr:"ЦБ РФ", minfin:"Минфин", fns:"ФНС"})[fact.framework] || "Публикация";
         const priority = fact.severity === "critical" ? "Критично · " : "";
         const detail = category && !["benchmark", "regulatory_threshold"].includes(fact.signal) ? category + " · " : "";
-        title.textContent = priority + label + " · " + detail + fact.title;
+        const issuer = fact.title.startsWith(label + " ") ? "" : label + " · ";
+        title.textContent = priority + issuer + detail + fact.title;
       }
       item.append(title);
       if (fact.summary !== response.answer || response.decision === "unknown") {

@@ -2,8 +2,9 @@ import hashlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from dataguard.finance_library import search, build
+from dataguard.finance_library import DOCUMENTS, search, build
 from dataguard.finance_controls import evaluate
 
 
@@ -12,6 +13,16 @@ class OfflineLibraryTest(unittest.TestCase):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
+
+    def _index_fixture(self, key, raw):
+        if key == "vat":
+            raw = b"\n"*4550 + raw  # Inside the VAT instructions, beyond the cover order.
+        digest = hashlib.sha256(raw).hexdigest()
+        mock = patch.dict(DOCUMENTS[key], sha256=digest)
+        mock.start()
+        self.addCleanup(mock.stop)
+        (self.root/(key+".txt")).write_bytes(raw)
+        build(self.root, {key:digest})
 
     def test_cards_without_database(self):
         for question, text, framework in (
@@ -32,8 +43,7 @@ class OfflineLibraryTest(unittest.TestCase):
 
     def test_never_substitute_a_generic_match_for_an_exact_line(self):
         data = "строка 120 налог налог\nБАЛАНС (актив) | 1600".encode()
-        (self.root/"fsbu.txt").write_bytes(data)
-        build(self.root, {"fsbu":hashlib.sha256(data).hexdigest()})
+        self._index_fixture("fsbu", data)
         facts = search("ФСБУ 4/2023 строка 1600 налог", self.root)
         self.assertIn("БАЛАНС",facts[0]["summary"])
         self.assertIn("строка снимка 2",facts[0]["clause"])
@@ -69,3 +79,116 @@ class OfflineLibraryTest(unittest.TestCase):
             with self.subTest(question=question):
                 snippets = [x for x in search(question) if "sha256" in x]
                 self.assertIn(anchor,snippets[0]["summary"])
+
+    def test_receivables_interest_is_in_cash_inflows_and_missing_is_not_zero(self):
+        data = dict(entity_id="A", date="2025-12-31", r4110=100, r4111=70, r4112=10,
+                    r4113=4, r4114=13, r4119=3)
+        args = "commercial", "flow", data["date"]
+        self.assertEqual(evaluate([data],*args)["status"], "pass")
+        self.assertEqual(evaluate([dict(data,r4110=87)],*args)["status"], "breach")
+        del data["r4114"]
+        self.assertEqual(evaluate([data],*args)["status"], "unknown")
+
+    def test_changed_formula_requires_fresh_preview(self):
+        from dataguard.finance_controls import TOTALS
+        data = dict(entity_id="A", date="2025-12-31", r4110=100, r4111=70, r4112=10,
+                    r4113=4, r4114=13, r4119=3)
+        args = [data], "commercial", "flow", data["date"]
+        with patch.dict(TOTALS["flow"], {"4110":"4111 4112 4113 4119"}):
+            old = evaluate(*args)
+        self.assertEqual(evaluate(*args,baseline=old["baseline"])["status"],"unknown")
+
+    def test_informal_reporting_names(self):
+        for question, expected in (
+            ("Как рассчитать валовую прибыль?", "2100 = 2110 + 2120"),
+            ("Из чего складывается чистая прибыль в ОФР?", "2400 = 2300"),
+            ("Проверка суммы оборотных активов", "1200 = 1210"),
+            ("Как проверить внеоборотные активы баланса?", "1100 = 1105"),
+            ("ОДДС итог поступлений от текущих операций", "4110 = 4111 + 4112 + 4113 + 4114 + 4119"),
+            ("ДДС остаток денег на конец периода", "4500 = 4450"),
+            ("Как рассчитать НДС к возмещению?", "210 = max(0, 190 − 118)"),
+            ("Форма 0503737 r450_c9", "450_c9 = 010_c9"),
+        ):
+            with self.subTest(question=question):
+                results = search(question, self.root)
+                self.assertTrue(results)
+                self.assertIn(expected,results[0]["summary"])
+
+    def test_exact_paragraph_and_no_unrelated_fallback(self):
+        from dataguard.regulations import lookup_with_hint
+        text = "38.2. Другой пункт\n38.20. Контроль вычетов по строке 190.\n38.21. Лишнее"
+        raw = text.encode()
+        self._index_fixture("vat", raw)
+        for q in ["НДС п. 38.20", "Приказ ЕД-7-3/989@ пункт 38.20"]:
+            facts = search(q,self.root)
+            self.assertEqual(len(facts),1)
+            self.assertIn("Контроль вычетов",facts[0]["summary"])
+        for q in ["НДС п. 38.2000", "НДС раздел 8 строка 190",
+                  "ФСБУ 99/2000 чистая прибыль", "ФСБУ 4/2023 и 33н", "НДС 190 графа 2",
+                  "0503737 строка 450 графа 22", "ОФР строка 1600", "НДС строка 190 и 210"]:
+            with self.subTest(q=q), patch("dataguard.regulations._lookup",return_value=[{"framework":"cbr"}]):
+                facts, hint = lookup_with_hint(q)
+                self.assertEqual(facts,[])
+                self.assertTrue(hint)
+        with patch("dataguard.regulations._lookup",return_value=[{"framework":"cbr"}]):
+            self.assertEqual(lookup_with_hint("Н6 ЦБ РФ")[0][0]["framework"],"cbr")
+
+    def test_follow_standalone_heading_only_to_next_clause(self):
+        raw = "38.17.\nОбъяснение показателя\n38.18. Другой вопрос".encode()
+        self._index_fixture("vat", raw)
+        facts = search("НДС пункт 38.17", self.root)
+        self.assertEqual(len(facts), 1)
+        self.assertIn("Объяснение", facts[0]["summary"])
+        self.assertNotIn("Другой", facts[0]["summary"])
+
+    def test_no_false_choice_or_zero_without_evidence(self):
+        from dataguard.regulations import lookup_with_hint
+        for question in ["ОФР прибыль", "ОФР валовая прибыль и чистая прибыль", "НДС 190 и 210",
+                         "НДС пункт 38.999", "0503737 строка 450 графа 10 формула"]:
+            with self.subTest(question=question):
+                results, hint = lookup_with_hint(question)
+                self.assertFalse(results)
+                self.assertTrue(hint)
+
+    @unittest.skipUnless(Path("var/finance/library.sqlite3").is_file(), "Local text archive")
+    def test_pinned_paragraph_ranges_skip_cover_orders_and_appendices(self):
+        for question, line in (("ФСБУ 4/2023 п. 1",52), ("33н пункт 1",74),
+                               ("НДС п. 38.20",4885), ("0503737 п. 40",560)):
+            with self.subTest(question=question):
+                facts = search(question)
+                self.assertEqual(len(facts),1)
+                self.assertIn(f"строка снимка {line} ·", facts[0]["clause"])
+        self.assertFalse(search("ФСБУ 4/2023 приложение 1 пункт 1"))
+        self.assertFalse(search("НДС раздел 3 п. 33.1"))
+
+    def test_conflicting_names_and_ids_do_not_suggest_a_formula(self):
+        for q in ["ОФР валовая прибыль строка 2400", "0503737 r450_c9 графа 7",
+                  "НДС к уплате строка 210", "Минфин 133н", "ДДС строка 4110 графа 3"]:
+            with self.subTest(q=q):
+                self.assertFalse(search(q, self.root))
+
+    def test_exact_paragraph_does_not_match_another_heading(self):
+        raw = "38.20.1. Иное\n38.20.2. Иное\n38.20. Искомое".encode()
+        self._index_fixture("vat", raw)
+        facts = search("НДС п. 38.20",self.root)
+        self.assertEqual(len(facts),1)
+        self.assertIn("Искомое",facts[0]["summary"])
+
+    def test_short_queries_and_unknown_standard(self):
+        self.assertIn("1600 = 1100",search("ФСБУ 1600", self.root)[0]["summary"])
+        for q in ["ФСБУ 25/2018","ФСБУ 25","Минфин приказ 1157н","ФСБУ 4/2023 неизвестный термин"]:
+            self.assertFalse(search(q, self.root),q)
+
+    def test_answer_begins_with_formula(self):
+        answer = search("как проверить валовую прибыль", self.root)[0]["summary"]
+        self.assertTrue(answer.startswith("2100 = 2110 + 2120"), answer)
+
+    def test_outdated_index_never_labeled_as_current_edition(self):
+        for key, raw, question in [
+            ("vat", b"\n"*4550 + b"38.20. stale", "НДС п. 38.20"),
+            ("fsbu", b"stale 1600", "ФСБУ 1600"),
+        ]:
+            with self.subTest(key=key):
+                (self.root / (key+".txt")).write_bytes(raw)
+                build(self.root, {key:hashlib.sha256(raw).hexdigest()})
+                self.assertFalse(any("stale" in f["summary"] for f in search(question, self.root)))

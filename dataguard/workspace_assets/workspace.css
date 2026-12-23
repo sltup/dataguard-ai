@@ -124,6 +124,7 @@
 #agent-search-status:empty { display: none; }
 #agent-search-results { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0 16px 16px; }
 #agent-search-results li { padding: 10px 12px; border: 1px solid var(--edge); border-radius: 10px; overflow-wrap: anywhere; }
+#agent-search-results li > strong { display: block; margin-bottom: 5px; }
 #agent-search-results p { margin: 5px 0 8px; color: var(--muted); font-size: 14px; }
 #agent-search-results a { color: var(--accent); font-size: 13px; text-underline-offset: 3px; }
 #agent-search-results li[data-check="outside"] { border-color: #e19c87; background: #fff7f3; }

@@ -121,8 +121,11 @@ def lookup_with_hint(question):
     requested = cbr.page_request(question)
     if requested is not None:
         return requested
-    from .finance_library import search
-    facts = search(question) or _lookup(question)
+    from .finance_library import lookup_finance
+    finance = lookup_finance(question)
+    if finance is not None:
+        return finance
+    facts = _lookup(question)
     return facts, None if facts else "Проверь код норматива или ключевые слова и наличие локального индекса PDF."
 
 

@@ -33,7 +33,7 @@ TOTALS = {
         "2410":"2411 2412", "2400":"2300 2410 2420 2460", "2500":"2400 2510 2520 2530",
     },
     "flow": {
-        "4110":"4111 4112 4113 4119", "4120":"4121 4122 4123 4124 4129",
+        "4110":"4111 4112 4113 4114 4119", "4120":"4121 4122 4123 4124 4129",
         "4210":"4211 4212 4213 4214 4219", "4220":"4221 4222 4223 4224 4229",
         "4310":"4311 4312 4313 4314 4319", "4320":"4321 4322 4323 4329",
         "4100":"4110 4120", "4200":"4210 4220", "4300":"4310 4320",
@@ -163,6 +163,9 @@ def evaluate(rows, organization, form, day, *, baseline=None):
     failures = 0
     formulas_list = list(formulas(form))
     shape = hashlib.sha256()
+    # Existing previews of the cash-flow form used a different set of operands.
+    if form == "flow":
+        shape.update(json.dumps(formulas_list).encode())
     for name in sorted(entities):
         shape.update(json.dumps([name,sorted(entities[name])]).encode())
     fingerprint = shape.hexdigest()
@@ -184,7 +187,7 @@ def evaluate(rows, organization, form, day, *, baseline=None):
     if duplicate or invalid:
         detail = "Нужны однозначные строки, entity_id, дата и коды без дублей."
     elif changed:
-        detail = "Состав отчёта изменился. Проверь данные и подтверди новый набор формул."
+        detail = "Изменился состав отчёта или формулы. Проверь данные и подтверди новый набор формул."
     elif not results:
         detail = "Нет сопоставимых полей или записей на выбранную дату."
     else:
