@@ -100,3 +100,16 @@ class ReaderTest(unittest.TestCase):
                 self.assertIn("1. Настоящий Стандарт",html)
             for n in reader.SECTIONS[key]:
                 self.assertIn(f'id="section-{n}"',html)
+
+    def test_reader_links_only_exact_cbr_references_and_keeps_mixed_titles_neutral(self):
+        card = reader.cbr_card("14-У","2020-03-04",
+            "О внесении изменений в 590 – П, 220‑И и 1590-П","Указание","pdf","")
+        self.assertEqual(card["number"],"14-У")
+        self.assertEqual(set(card["targets"]),{"590-П","220-И","1590-П"})
+        self.assertEqual(card["relation"],"amendment")
+        mixed = reader.cbr_card("15-У","","О внесении изменений в 590-П и отмене 220-И","Указание","scan","")
+        self.assertEqual(mixed["relation"],"mention")
+        self.assertNotIn("поправки",mixed["guide"].lower())
+        letter = reader.cbr_card("16-У","","О применении изменений в 590-П","Письмо","pdf","")
+        self.assertEqual(letter["relation"],"letter")
+        self.assertFalse(reader.cbr_card("590-П","","О 590-П","Положение","pdf","")["targets"])

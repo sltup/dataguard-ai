@@ -10,6 +10,7 @@ from decimal import Decimal, localcontext
 from .agent_memory import project_name
 from .excel_source import open_sandbox, quoted
 from . import cbr
+from .reporting_guides import CBR_GUIDES, normalize_numbers, references, relation_request, simple_request
 from .regulatory_index import DOCUMENTS, search_pages
 from .basel import REFERENCE, search_basel
 from .basel_updates import update_facts
@@ -117,11 +118,44 @@ BASEL_TOPICS = (
 )
 
 
+def _reader_lookup(question):
+    normalized = normalize_numbers(question)
+    docs = references(normalized)
+    if not docs:
+        # Exact editorial questions only. Don't redirect other regulatory topics.
+        titles = {title.casefold():key for key, (title,_) in CBR_GUIDES.items()}
+        key = titles.get(question.casefold().strip().rstrip("?.!"))
+        if not key:
+            return None
+    else:
+        other_act = re.search(r"\b(?:\d+Н|ФСБУ\s*\d+/\d{4}|23-01-12/111739|ЕД-7-3/989)\b", normalized)
+        if len(docs) != 1 or other_act:
+            return [], "Укажи один номер акта, чтобы не смешать публикации."
+        key, = docs
+        if re.search(r"\b(?:ДЕЙСТВУЕТ|ДЕЙСТВУЮЩ|АКТУАЛЬН|В СИЛЕ|ОТМЕН[ЕЁ]Н ЛИ)",normalized):
+            return [], "По заголовкам нельзя подтвердить действие акта. Проверь редакцию и дату вступления в силу."
+        if relation_request(normalized):
+            hits = cbr.search(normalized)
+            return hits, None if hits else "В заголовках локального каталога совпадений нет. Это не подтверждает отсутствие изменений."
+        if key not in CBR_GUIDES or not simple_request(normalized, key):
+            return None
+    originals = cbr.search(key)
+    if len(originals) != 1:
+        return [], "Для разбора нужен один исходный документ в локальном каталоге."
+    title, summary = CBR_GUIDES[key]
+    original, = originals
+    return [dict(original, title=f"{key} · {title}", summary=summary, framework="cbr",
+                 clause="Разбор DataGuard · " + original["clause"], guide=True, number=key)], None
+
+
 def lookup_with_hint(question, *, examples=None):
     options = {"examples": examples} if examples is not None else {}
     requested = cbr.page_request(question, **options)
     if requested is not None:
         return requested
+    guide = _reader_lookup(question)
+    if guide is not None:
+        return guide
     from .finance_library import lookup_finance
     finance = lookup_finance(question, **options)
     if finance is not None:
@@ -145,7 +179,7 @@ def _lookup(question, **options):
     if not only_cbr and REFERENCE.search(question) and re.search(r"\b(?:текст|PDF|BIS)\b", question, re.I):
         return search_basel(question, **options)
     codes = {canonical(x) for x in re.findall(r"\b(?:[НHN]\d+(?:\.\d+)?|[A-Z][A-Z_0-9]*)\b", question, re.I)}
-    normalized = question.upper().replace("‑", "-").replace("–", "-")
+    normalized = normalize_numbers(question)
     documents = set(cbr.CODE.findall(normalized))
     clauses = set(re.findall(r"\b[A-Z]{3}\d+\.\d+\b", question.upper()))
     sources = {"basic": "базов", "cbr": "универсальн"}

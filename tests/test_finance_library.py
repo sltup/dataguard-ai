@@ -274,3 +274,28 @@ class OfflineLibraryTest(unittest.TestCase):
         self.assertNotIn("Например",facts[0]["summary"])
         self.assertIn("Например",examples[0]["summary"])
         self.assertIn("314",examples[0]["clause"])
+
+    def test_explicit_guide_requests_never_override_precise_search(self):
+        from dataguard.regulations import lookup_with_hint
+        for question,word in (("Объясни 33н","450"),("ФСБУ 4/2023 простыми словами","1600"),
+                              ("Что такое НДС к возмещению простыми словами?","210"),
+                              ("Разбор 23-01-12/111739","администратором")):
+            with self.subTest(question=question):
+                facts, hint = lookup_with_hint(question)
+                self.assertTrue(facts)
+                self.assertIn(word,facts[0]["summary"])
+                self.assertIn("DataGuard",facts[0]["clause"])
+        for question in ("Разбор ФСБУ 99/2000","Объясни 33н и 157н","Объясни НДС раздел 8"):
+            with self.subTest(question=question):
+                self.assertFalse(lookup_with_hint(question)[0])
+        self.assertIn("2100 = 2110",lookup_with_hint("Как рассчитать валовую прибыль?")[0][0]["summary"])
+
+    def test_no_generic_walkthrough_for_other_topics_or_periods(self):
+        from dataguard.regulations import lookup_with_hint
+        for question in ("Объясни НДС на импорт","Что такое ставка НДС в 2020 году?",
+                         "Объясни отмену ФСБУ 4/2023","Объясни 33н за 2018 год",
+                         "Разбор 590-П про криптовалюту","Что такое 590-П и 33н?",
+                         "Объясни письмо Минфина 23-01-12/111739 и НДС"):
+            with self.subTest(question=question):
+                facts, _ = lookup_with_hint(question)
+                self.assertFalse(any(f.get("guide") for f in facts))

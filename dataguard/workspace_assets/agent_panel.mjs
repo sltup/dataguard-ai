@@ -141,7 +141,7 @@ export function setupAgentPanel({ search, openSource, loadModels, view = documen
     el("agent-project").hidden = Boolean(incident || regulation.value);
     el("agent-regulation-help").hidden = !regulation.value;
     el("agent-regulation-help").textContent = library
-      ? "Локальный поиск. Попробуй «Н6», «590-П, стр. 42», «валовая прибыль», «НДС п. 38.20» или «Basel CET1»."
+      ? "Попробуй «Объясни 590-П», «Поправки к 590-П», «112-П стр. 42», «Разбор 33н», «НДС п. 38.20» или «Basel CET1»."
       : regulation.value === "basel" ? "Справочные ориентиры Basel. Для проверки требований ЦБ РФ выбери соответствующий периметр банка. Нужен отчёт Excel или CSV за 01.01–18.12.2026 в процентах."
       : !sources.size ? "Сначала загрузи отчёт Excel или CSV в «Мои подключения»."
       : regulation.value === "payment_days" ? "762-П · выбери день предъявления в 2026 году. Одна строка на попытку. Поля org, doc, kind, issued, attempt, submitted. Дата исполнения не подходит."
@@ -232,6 +232,14 @@ export function setupAgentPanel({ search, openSource, loadModels, view = documen
       : response.decision === "unknown" ? "Не знаю. " + (response.hint || "Недостаточно фактов для ответа.")
       : response.evidence.length ? ({ollama:"Локальная модель · ",gemini:"Gemini · ",external:"Внешний API · "}[response.mode] || "") + response.answer
         : "По этому вопросу в твоих проектах пока нет подходящих материалов.";
+    const first = response.evidence[0];
+    const isNumber = value => /^[0-9]{1,12}-(И|П|У|ФЗ|МР|ОР)$/.test(value);
+    const related = regulation.value === "library" && first?.relation && isNumber(first.target)
+      && Number.isSafeInteger(first.related_count);
+    if (related) {
+      status.textContent = first.target + " · показано " + response.evidence.length + " из " + first.related_count
+        + ". Связи найдены по заголовкам. Действие документа и дату вступления в силу нужно сверить отдельно.";
+    }
     for (const fact of response.evidence) {
       const item = view.createElement("li");
       const title = view.createElement("strong");
@@ -248,13 +256,26 @@ export function setupAgentPanel({ search, openSource, loadModels, view = documen
         const issuer = fact.title.startsWith(label + " ") ? "" : label + " · ";
         title.textContent = priority + issuer + detail + fact.title;
       }
+      if (related) {
+        const label = {amendment:"Поправки", letter:"Письмо или рекомендации",
+          repeal:"Отмена или приостановление", mention:"Упоминание"}[fact.relation];
+        title.textContent = (label || "Публикация") + " · " + fact.title;
+      }
       item.append(title);
-      if (fact.summary !== response.answer || response.decision === "unknown") {
+      if (related) {
+        const details = view.createElement("details");
+        const more = view.createElement("summary");
+        more.textContent = "Подробнее";
+        const body = view.createElement("p");
+        body.textContent = fact.summary;
+        details.append(more, body);
+        item.append(details);
+      } else if (fact.summary !== response.answer || response.decision === "unknown") {
         const body = view.createElement("p");
         body.textContent = fact.summary;
         item.append(body);
       }
-      if (fact.kind === "regulation" && fact.next_step) {
+      if ((fact.kind === "regulation" || fact.guide) && fact.next_step) {
         const step = view.createElement("p");
         step.textContent = fact.next_step;
         item.append(step);
@@ -265,6 +286,7 @@ export function setupAgentPanel({ search, openSource, loadModels, view = documen
         link.target = "_blank";
         link.rel = "noopener noreferrer";
         link.textContent = fact.document ? fact.document + " · " + fact.clause + " ↗" : fact.clause + " ↗";
+        if (related) link.textContent = "Источник ЦБ ↗";
         item.setAttribute("data-check", fact.severity === "advisory" ? "advisory" : fact.status || "reference");
         if (/^(?:official|verified)?[0-9]+$/.test(fact.cbr_pdf) && /^[a-f0-9]{64}$/.test(fact.sha256)) {
           const local = view.createElement("a");
@@ -285,6 +307,19 @@ export function setupAgentPanel({ search, openSource, loadModels, view = documen
           item.append(local, " · ");
         }
         item.append(link);
+      }
+      const number = fact.guide ? fact.number : related && fact === first ? fact.target : null;
+      if (regulation.value === "library" && isNumber(number)) {
+        const button = view.createElement("button");
+        button.type = "button";
+        button.className = "secondary";
+        button.textContent = related ? "Исходный документ · " + number : "Связанные публикации";
+        button.addEventListener("click", () => {
+          if (regulation.value !== "library" || pending) return;
+          form.elements.question.value = related ? number : "Что связано с " + number + "?";
+          form.requestSubmit();
+        });
+        item.append(button);
       }
       if (fact.records?.length) {
         const details = view.createElement("details");

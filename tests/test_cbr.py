@@ -12,6 +12,56 @@ HTML = """<div class="results_counter">1 документ найден</div>
 
 
 class CatalogTest(unittest.TestCase):
+    def test_related_publications_are_typed_and_not_truncated_to_eight(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from dataguard.regulations import lookup_with_hint
+
+        base, = cbr.parse(HTML)
+        base = dict(base, number="590-П", title="О резервах по ссудам")
+        items = [base] + [dict(base, id=str(100+i), number=f"{500+i}-У", source="Указание Банка России",
+                              title="О внесении изменений в Положение № 590-П") for i in range(10)]
+        for idx,(title,kind) in enumerate((
+            ("О применении изменений в 590-П","Информационное письмо"),
+            ("О признании утратившим силу пункта 3 Положения 590-П","Указание"),
+            ("О внесении изменений в Положение 1590-П","Указание"),
+            ("О внесении изменений в 112-П и признании утратившим силу пункта 590-П","Указание"),
+            ("О внесении изменений в 590 – П","Указание"),
+            ("Об особенностях применения 590-П","Указание"))):
+            items.append(dict(base,id=str(200+idx),number=f"{600+idx}-У",source=kind,title=title))
+        with TemporaryDirectory() as folder, patch.object(cbr, "ROOT", Path(folder)), \
+                patch.object(cbr,"fetch",side_effect=AssertionError):
+            root=Path(folder)
+            (root/"catalog.json").write_text(json.dumps(dict(items=items,count=len(items),fetched="2026-12-21")))
+            cbr.build(root)
+            def hits(q):
+                return lookup_with_hint(q)[0]
+            amendments = hits("Какие поправки к 590‑П?")
+            self.assertEqual(len(amendments),11)
+            self.assertEqual({x["relation"] for x in amendments},{"amendment"})
+            self.assertTrue(all("сверк" in x["summary"] and "limit_pct" not in x for x in amendments))
+            self.assertTrue(hits("Письма по 590-П")[0]["title"].startswith("600-У"))
+            self.assertEqual(len(hits("Отмена 590-П")),1)
+            related = hits("Что связано с 590-П?")
+            self.assertEqual(len(related),15)
+            self.assertEqual({x["relation"] for x in related},{"amendment","letter","repeal","mention"})
+            self.assertFalse(hits("Поправки к 590-П и 112-П"))
+            for q in ("Поправки к 33н и 590-П", "Объясни 33н и 590-П"):
+                facts, hint = lookup_with_hint(q)
+                self.assertFalse(facts)
+                self.assertIn("один номер", hint)
+            self.assertFalse(hits("Действует ли сейчас 590-П?"))
+            for question in ("Что такое 590-П простыми словами?", "Как проверить резерв по ссуде?"):
+                answer = hits(question)
+                self.assertEqual(len(answer),1)
+                self.assertIn("задолженности", answer[0]["summary"])
+                self.assertIn("590-П", answer[0]["title"])
+                self.assertIn("DataGuard",answer[0]["clause"])
+                self.assertNotIn("limit_pct",answer[0])
+
+
     def test_cbr_search_filters_examples_before_limiting_hits(self):
         import json
         from pathlib import Path

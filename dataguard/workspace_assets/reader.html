@@ -18,6 +18,9 @@ h1{font-size:clamp(28px,4vw,47px);letter-spacing:-1.6px;line-height:1.13;margin:
 header p{color:#d5ede5;margin:0 0 24px;max-width:710px}
 input{display:block;width:100%;border:0;border-radius:13px;padding:17px 19px;font:inherit;color:#183932}
 nav{margin:0 0 14px}
+#related:not([hidden]){display:flex;flex-wrap:wrap;gap:8px}
+#related button{font-size:14px;padding:7px 12px}
+.badge{font-size:13px;font-weight:600;color:#48675c;margin-top:12px}
 button{border:1px solid #cadbd1;border-radius:24px;background:white;padding:10px 16px;font:inherit;font-weight:560;color:inherit;cursor:pointer}
 button[aria-pressed=true]{color:white;border-color:#087761;background:#087761}
 button:hover,a:hover{text-decoration:underline}
@@ -46,6 +49,7 @@ blockquote{margin:10px 0 0;border-left:3px solid #bae0d3;padding-left:13px}
 <main>
 <nav aria-label="Разделы"></nav>
 <p id="note"></p>
+<div id="related" role="group" aria-label="Связанные публикации" hidden></div>
 <div id="status" role="status"></div>
 <div id="cards"></div>
 <button id="more" hidden>Показать ещё</button>
@@ -63,7 +67,11 @@ const hints={
  basel:"Название темы дано по-русски. Внутри карточки доступен фрагмент на английском, если его удалось выделить. Ссылка ведёт на страницу локального PDF.",
  all:"Поиск по карточкам и доступным фрагментам. Для точной трактовки откройте исходный документ и проверьте редакцию."
 };
-const norm=s=>s.toLowerCase().replaceAll("ё","е").replace(/[–‑—]/g,"-");
+const norm=s=>s.toLowerCase().replaceAll("ё","е").replace(/[‐–‑—−]/g,"-");
+const related=document.getElementById("related");
+const labels={all:"Все",source:"Исходный акт",amendment:"Поправки",letter:"Письма и рекомендации",repeal:"Отмена или приостановление",mention:"Упоминания"};
+let target="";
+const category=r=>r.number===target?"source":r.relation;
 const index=rows.map(r=>norm([r.ref,r.title,r.date,r.guide,r.coverage,r.quote].join(" ")));
 let section="finance", hits=[], shown=0;
 function add(parent,tag,text,cls){
@@ -87,6 +95,7 @@ function showMore(){
   const top=add(card,"div","","top");
   add(top,"span",r.ref);
   if(r.date)add(top,"span",r.date);
+  if(target)add(card,"div",labels[category(r)],"badge");
   add(card,"h2",r.title);
   for(const para of r.guide.split("\n"))add(card,"p",para,"intro");
   if(r.quote){
@@ -110,13 +119,40 @@ function showMore(){
  more.hidden=shown>=hits.length;
  document.getElementById("status").textContent=hits.length?"Показано "+shown+" из "+hits.length:"Совпадений нет. Уточните номер или сократите запрос.";
 }
+function selectRelated(list,filter){
+ hits=filter==="all"?list:list.filter(r=>category(r)===filter);
+ for(const b of related.children)b.setAttribute("aria-pressed",String(b.dataset.relation===filter));
+ cards.replaceChildren();shown=0;showMore();
+}
 function refresh(){
+ const number=norm(input.value).trim().replace(/\s*-\s*/g,"-").toUpperCase();
+ const byNumber=(section==="all"||section==="cbr")&&/^\d+-(?:И|П|У|ФЗ|МР|ОР)$/.test(number);
+ target=byNumber?number:"";
+ related.hidden=true;
+ related.replaceChildren();
+ for(const b of document.querySelectorAll("nav button"))b.setAttribute("aria-pressed",String(section===b.dataset.id));
+ const note=document.getElementById("note");
+ note.textContent=hints[section];
+ if(target){
+  const list=rows.filter(r=>r.group==="cbr"&&(r.number===target||r.targets.includes(target)));
+  list.sort((a,b)=>Number(b.number===target)-Number(a.number===target));
+  note.textContent=(list[0]?.number===target?"":"Исходный акт в каталоге не найден. ")+
+   "Связи определены по заголовкам. Чтобы узнать, что изменилось и с какой даты, сверьтесь с текстом публикации.";
+  for(const [id,label] of Object.entries(labels)){
+   const count=id==="all"?list.length:list.filter(r=>category(r)===id).length;
+   if(!count)continue;
+   const btn=add(related,"button",label+" · "+count);
+   btn.dataset.relation=id;
+   btn.onclick=()=>selectRelated(list,id);
+  }
+  related.hidden=list.length===0;
+  selectRelated(list,"all");
+  return;
+ }
  const words=norm(input.value).trim().split(/\s+/).slice(0,8);
  hits=rows.filter((r,i)=>(section==="all"||r.group===section)&&words.every(w=>index[i].includes(w)));
  const score=r=>norm(r.ref)===words[0]?4:r.group==="finance"?3:norm(r.ref).endsWith(" "+words[0])?2:Number(norm(r.ref).includes(words[0]));
  if(words[0])hits.sort((a,b)=>score(b)-score(a));
- for(const b of document.querySelectorAll("nav button"))b.setAttribute("aria-pressed",String(section===b.dataset.id));
- document.getElementById("note").textContent=hints[section];
  cards.replaceChildren();shown=0;showMore();
 }
 input.oninput=()=>{section=input.value.trim()?"all":"finance";refresh()};

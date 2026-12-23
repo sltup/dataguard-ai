@@ -23,6 +23,7 @@ import httpx
 
 from .regulatory_index import normalize
 from .regulatory_text import excerpt
+from .reporting_guides import CODE, LABELS, normalize_numbers, references, relation, relation_request
 
 ROOT = Path("var/cbr")
 HOME = "https://cbr.ru/na/"
@@ -300,7 +301,7 @@ def analyze(row):
                          ("reporting", r"отчетност|отчётност|бухгалтерск")]:
         if re.search(pattern, title):
             flags.append(key)
-    refs = sorted(set(re.findall(r"\b[0-9]+-(?:И|П|У|ФЗ)\b", title.upper().replace("‑", "-"))))
+    refs = sorted(references(title))
     return dict(flags=flags, references=refs)
 
 
@@ -532,15 +533,12 @@ def pdf(doc, digest):
     return data
 
 
-CODE = re.compile(r"(?<!\w)\d+-(?:И|П|У|ФЗ|МР|ОР)(?!\w)", re.I)
-
-
 PAGE = re.compile(r"(?<!\w)(?:СТРАНИЦ[АЕУЫ]?|СТР\.?|С\.|PAGE)\s*№?\s*(\d+)(?!\w)")
 
 
 def page_request(question, *, examples=None):
     """Use physical page numbers of the standalone original, including blank pages."""
-    normalized = question.upper().replace("‑", "-").replace("–", "-")
+    normalized = normalize_numbers(question).replace("–", "-").replace("‑", "-")
     numbers = set(CODE.findall(normalized))
     requested = list(PAGE.finditer(normalized))
     if not requested or not numbers:
@@ -615,12 +613,14 @@ def search_terms(question):
 
 
 def search(question, *, examples=None):
-    question = question.upper().replace("‑", "-").replace("–", "-")
-    number = CODE.search(question)
-    exact = number[0] if number else None
-    references = exact and re.search(r"ПОПРАВК|ИЗМЕНЕН|ОТМЕН", question)
+    question = normalize_numbers(question)
+    numbers = references(question)
+    if len(numbers) > 1:
+        return []
+    exact = next(iter(numbers), None)
+    related = exact and relation_request(question)
     terms = search_terms(question)
-    if terms and exact and not references:
+    if terms and exact and not related:
         from .regulatory_index import search_pages
         for key, publication in verified_docs().items():
             if publication.title.split()[0] == exact:
@@ -637,9 +637,8 @@ def search(question, *, examples=None):
                         for r in rows]
             if not exact and re.fullmatch(r"[А-Я0-9][А-Я0-9./@-]{2,64}", question) and re.search(r"\d", question):
                 exact, terms = question, []
-            if references:
-                rows = db.execute("""SELECT acts.*, NULL AS page, '' AS excerpt FROM acts
-                    JOIN links ON act=id WHERE target=? ORDER BY stamp DESC LIMIT 8""", (exact,)).fetchall()
+            if related:
+                return _related(db, exact, related)
             elif terms:
                 query = " AND ".join(f'"{t[:48]}"*' for t in terms[:8])
                 ocr = ROOT / "ocr.sqlite3"
@@ -672,7 +671,25 @@ def search(question, *, examples=None):
                 return []
     except sqlite3.Error:
         return []
-    return [card(r, "Упоминание в названии, требуется сверка" if references else "") for r in rows]
+    return [card(r) for r in rows]
+
+
+def _related(db, target, requested):
+    # Older snapshots did not index every dash spelling. Only inspect candidate titles.
+    candidates = db.execute("""SELECT acts.*, NULL AS page, '' AS excerpt FROM acts
+        WHERE id IN (SELECT act FROM links WHERE target=?) OR instr(title,?)>0
+        ORDER BY stamp DESC,id""", (target, target.split("-")[0]))
+    hits = []
+    for row in candidates:
+        if normalize_numbers(row["number"]) == target or target not in references(row["title"]):
+            continue
+        category = relation(row["title"], row["kind"])
+        if requested not in ("all", category):
+            continue
+        note = f"{LABELS[category]} по заголовку · требуется сверка с {target}"
+        hits.append((row, category, note))
+    return [dict(card(row, note), relation=category, target=target, related_count=len(hits))
+            for row, category, note in hits[:24]]
 
 
 def _passages(rows, terms, examples, note=""):

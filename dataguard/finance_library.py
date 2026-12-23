@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .regulatory_text import remember, separate
+from .reporting_guides import GUIDES, simple_request
 
 ROOT = Path("var/finance")
 DOCUMENTS = {
@@ -237,6 +238,10 @@ def lookup_finance(question, root=ROOT, *, examples=None):
                              (r"\bбаланс\w*", "1")):
             if re.search(form, question) and not code.startswith(prefix):
                 return [], AMBIGUOUS
+    if source in GUIDES and simple_request(question, source):
+        title, guide, note = GUIDES[source]
+        fact = _fact(source, "Разбор DataGuard", guide)
+        return [dict(fact, guide=True, title=title, summary=guide, next_step=note)], None
     if not code and re.search(r"\bприбыл\w*", question):
         return [], "Уточни вид прибыли. Например, валовая, от продаж или чистая."
     prefer_card = bool(inferred or column or re.search(r"формул|провер|счита|расчет", question))

@@ -457,3 +457,37 @@ test("examples are collapsed after the answer, even when no requirement was foun
   assert.ok(details.children.some(node=>node.textContent.includes("999")));
   assert.deepEqual(details.children.filter(node=>node.href).map(node=>node.href),["https://legalacts.ru/doc/one/"]);
 });
+
+test("guide opens related publications through a fixed local query with coverage", async () => {
+  const {view,el,question,submit} = workspace();
+  const requests = [];
+  el("agent-search").requestSubmit = submit;
+  const agent = setupAgentPanel({view, search: async body => {
+    requests.push(body);
+    const fact = requests.length === 1
+      ? {guide:true, number:"590-П", title:"590-П", summary:"Сверьте резерв"}
+      : {relation:"letter",target:"590-П",related_count:1,title:"12-У",summary:"Письмо"};
+    return {answer:fact.summary, evidence:[{...fact,kind:"publication",framework:"cbr"}]};
+  }});
+  agent.setAccount("owner");
+  el("agent-regulation").value = "library";
+  el("agent-regulation").dispatchEvent(new Event("change"));
+  question.value = "Объясни 590-П";
+  submit();
+  await setImmediate();
+  const button = el("agent-search-results").children[0].children.find(node=>/Связанные/.test(node.textContent));
+  assert.ok(button);
+  button.click();
+  await setImmediate();
+  assert.equal(requests[1].question,"Что связано с 590-П?");
+  assert.equal(requests[1].regulation,"library");
+  assert.equal(requests[1].provider,undefined);
+  assert.match(el("agent-search-status").textContent,/1 из 1/);
+  assert.match(el("agent-search-status").textContent,/заголовк/);
+  const row = el("agent-search-results").children[0];
+  assert.match(row.children[0].textContent,/Письмо.*12-У/);
+  const info = row.children[1];
+  assert.equal(info.children[0].textContent,"Подробнее");
+  assert.equal(info.children[1].textContent,"Письмо");
+  assert.ok(!info.open);
+});
