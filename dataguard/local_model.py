@@ -51,6 +51,24 @@ def unique_keys(pairs):
     return result
 
 
+def checked_content(message):
+    if (not isinstance(message, dict) or message.get("role", "assistant") != "assistant"
+            or any(message.get(key) for key in ("tool_calls", "function_call", "refusal"))
+            or not isinstance(message.get("content"), str)):
+        raise ValueError("Unexpected model message.")
+    return json.loads(message["content"], object_pairs_hook=unique_keys)
+
+
+def valid_selection(result, allowed):
+    if not isinstance(result, dict) or set(result) != {"decision", "evidence_ids"}:
+        return False
+    ids = result["evidence_ids"]
+    if result["decision"] == "unknown":
+        return ids == []
+    return (result["decision"] == "select" and isinstance(ids, list) and 1 <= len(ids) <= 4
+            and all(isinstance(i, str) and i in allowed for i in ids) and len(ids) == len(set(ids)))
+
+
 def local_json(model, system, data, schema, *, timeout=10, output_tokens=140):
     require_local(model)
     payload = {
@@ -66,5 +84,14 @@ def local_json(model, system, data, schema, *, timeout=10, output_tokens=140):
         response = connection.getresponse()
         if response.status != 200:
             return None
-        content = json.loads(response.read(65536))["message"]["content"]
-        return json.loads(content, object_pairs_hook=unique_keys)
+        raw = response.read(65537)
+        if len(raw) > 65536:
+            raise ValueError("Oversized model response.")
+        try:
+            envelope = json.loads(raw, object_pairs_hook=unique_keys)
+            if (not isinstance(envelope, dict) or envelope.get("done", True) is not True
+                    or envelope.get("done_reason", "stop") != "stop" or "error" in envelope):
+                raise ValueError("Incomplete model response.")
+            return checked_content(envelope.get("message"))
+        except RecursionError as exc:
+            raise ValueError("Nested model response.") from exc

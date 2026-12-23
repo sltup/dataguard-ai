@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from .local_model import unique_keys
+from .local_model import checked_content, unique_keys, valid_selection
 
 
 # Emit only server-owned vocabulary. Trying to recognize every possible name,
@@ -118,8 +118,14 @@ def external_selection(question, facts, *, provider="external", model=None):
                 raw.extend(chunk)
                 if len(raw) > 65536:
                     return None
-        content = json.loads(raw)["choices"][0]["message"]["content"]
-        result = json.loads(content, object_pairs_hook=unique_keys)
-        return result if isinstance(result, dict) else None
+        envelope = json.loads(raw, object_pairs_hook=unique_keys)
+        if not isinstance(envelope, dict) or "error" in envelope:
+            return None
+        choices = envelope.get("choices")
+        if (not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict)
+                or choices[0].get("finish_reason", "stop") != "stop"):
+            return None
+        result = checked_content(choices[0].get("message"))
+        return result if valid_selection(result, {item["id"] for item in context["facts"]}) else None
     except (httpx.HTTPError, httpx.InvalidURL, ValueError, UnicodeError, IndexError, KeyError, TypeError, RecursionError):
         return None

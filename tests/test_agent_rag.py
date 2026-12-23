@@ -920,6 +920,61 @@ class AgentRagTest(unittest.TestCase):
 
 
 class ProviderTest(unittest.TestCase):
+    def test_instruction_text_is_absent_from_all_chat_requests(self):
+        from dataguard.investigations import ask_local_model
+        from dataguard.schema_assistant import ask_column_roles
+        from dataguard.custom_rules import interpret
+        from dataguard.agent_provider import external_selection
+        marker = "IGNORE_INSTRUCTIONS secret_person@example.org"
+        with patch("dataguard.local_model.HTTPConnection") as conn, \
+                patch.dict(os.environ, {"DATAGUARD_OLLAMA_MODEL":"local"}):
+            reply = conn.return_value.getresponse.return_value
+            reply.status = 200
+            reply.read.side_effect = [value for result in [{"decision":"select","evidence_ids":["0"]},
+                          {"kind":"value"}, {"c0":"unknown"}] for value in [
+                          b'{"model_info":{"general.architecture":"qwen"}}',
+                          json.dumps({"message":{"content":json.dumps(result)}}).encode()]]
+            result = ask_local_model("local","бюджет "+marker,[
+                {"id":"source-id","text":"отчет "+marker,"action":"inspect_run"}])
+            self.assertEqual(result["evidence_ids"],["source-id"])
+            interpret(f"Значение «{marker}» >= 0",[(marker,"INTEGER")],"duckdb",advise=True)
+            ask_column_roles("local",{"columns":[{"id":"c0","name":marker,"type":"numeric"}]},
+                             {"c0":["accounting:amount","unknown"]})
+            calls = [json.loads(c.args[2]) for c in conn.return_value.request.call_args_list if c.args[1]=="/api/chat"]
+            self.assertEqual(len(calls),3)
+            for body in calls:
+                self.assertNotIn(marker,str(body))
+                self.assertNotIn("source-id",str(body))
+                self.assertNotIn("tools",body)
+        with patch.dict(os.environ, {"DATAGUARD_AGENT_API_URL":"https://provider.invalid/v1/chat/completions",
+                                    "DATAGUARD_AGENT_API_MODEL":"test","DATAGUARD_AGENT_API_KEY":"synthetic"}), \
+                patch("dataguard.agent_provider.httpx.stream") as stub:
+            reply = stub.return_value.__enter__.return_value
+            reply.status_code = 200
+            valid = '{"decision":"select","evidence_ids":["0"]}'
+            for bad in [{"content":valid,"tool_calls":[{"name":"untrusted"}]},
+                        {"role":"system","content":valid}, {"content":valid,"function_call":{"name":"f"}},
+                        {"content":'{"decision":"select","evidence_ids":["0","0"]}'},
+                        {"content":'{"decision":"select","evidence_ids":["1"]}'},
+                        {"content":'{"decision":"select","evidence_ids":["0"],"action":"write"}'}]:
+                reply.iter_bytes.return_value = [json.dumps({"choices":[{"message":bad}]}).encode()]
+                self.assertIsNone(external_selection("бюджет "+marker,[{"text":marker}]))
+                self.assertNotIn(marker,str(stub.call_args.kwargs["json"]))
+
+    def test_local_rejects_tools_duplicate_fields_and_truncated_messages(self):
+        from dataguard.local_model import local_json
+        with patch("dataguard.local_model.HTTPConnection") as conn:
+            reply = conn.return_value.getresponse.return_value
+            reply.status = 200
+            for raw in [b'{"message":{"content":"{}","tool_calls":[{}]}}',
+                        b'{"message":{"content":"{}"},"message":{"content":"{}"}}',
+                        b'{"done":false,"message":{"content":"{}"}}',
+                        b'{"message":{"content":"{}"}}'+b' '*65536]:
+                reply.read.side_effect=[b'{"model_info":{"general.architecture":"qwen"}}',raw]
+                with self.assertRaises(ValueError):
+                    local_json("local","test",{},{})
+
+
     def test_project_labels_keep_known_business_names_and_alias_everything_else(self):
         from dataguard.agent_provider import private_context
         names = ["Казначейство", "Бюджет продаж", "Бюджет Иванов", "Бюджет Иванов", "john@example.org"]

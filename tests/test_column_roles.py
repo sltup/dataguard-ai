@@ -78,7 +78,7 @@ class ColumnRolesTest(unittest.TestCase):
                 self.assertNotIn("private", str(conn.request.call_args_list))
 
     def test_transport_uses_loopback_and_sends_a_closed_json_schema(self):
-        context = {"columns": [{"id": "c1", "name": "Запас", "type": "numeric"}]}
+        context = {"columns": [{"id": "c1", "name": "private amount 2025 запас", "type": "numeric"}]}
         options = {"c1": ["bank:deposit_balance", "unknown"]}
         with patch("dataguard.local_model.HTTPConnection") as connect:
             response = connect.return_value.getresponse.return_value
@@ -89,6 +89,9 @@ class ColumnRolesTest(unittest.TestCase):
             connect.assert_called_once_with("127.0.0.1", 11434, timeout=6)
             method, path, body, _ = connect.return_value.request.call_args.args
             self.assertEqual((method, path), ("POST", "/api/chat"))
+            request = json.loads(json.loads(body)["messages"][1]["content"])
+            self.assertEqual(request["columns"][0]["hints"],["amount"])
+            self.assertNotIn("private", str(request))
             schema = json.loads(body)["format"]
             self.assertFalse(schema["additionalProperties"])
             self.assertEqual(schema["properties"]["c1"]["enum"], options["c1"])
