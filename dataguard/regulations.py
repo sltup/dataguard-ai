@@ -9,7 +9,7 @@ from decimal import Decimal, localcontext
 
 from .agent_memory import project_name
 from .excel_source import open_sandbox, quoted
-from . import cbr
+from . import cbr, cbr_notes
 from .reporting_guides import CBR_GUIDES, normalize_numbers, references, relation_request, simple_request
 from .regulatory_index import DOCUMENTS, search_pages
 from .basel import REFERENCE, search_basel
@@ -136,6 +136,9 @@ def _reader_lookup(question):
             return [], "По заголовкам нельзя подтвердить действие акта. Проверь редакцию и дату вступления в силу."
         if relation_request(normalized):
             hits = cbr.search(normalized)
+            if not hits and cbr_notes.point_filter(normalized) is not None:
+                return [], ("Нет точного разбора с этими условиями. Попробуйте один пункт без даты, например "
+                            "«Поправки к 590-П п. 3.21». Список разборов неполный.")
             return hits, None if hits else "В заголовках локального каталога совпадений нет. Это не подтверждает отсутствие изменений."
         if key not in CBR_GUIDES or not simple_request(normalized, key):
             return None

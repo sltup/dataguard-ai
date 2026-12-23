@@ -32,6 +32,7 @@ h2{font-size:23px;margin:12px 0 16px;line-height:1.24;letter-spacing:-.55px}
 article p{margin:0 0 14px}
 .intro{color:#2e4943}
 .tip{margin-top:auto;padding:14px;background:#edf6ef;border-radius:12px;font-size:14px}
+.pages{display:flex;flex-wrap:wrap;gap:8px 18px}
 article a{align-self:flex-start;margin-top:16px;color:#07634d;font-weight:560;font-size:14px;text-decoration:none}
 details{margin:0 0 14px;font-size:14px}summary{cursor:pointer;color:#086952}
 blockquote{margin:10px 0 0;border-left:3px solid #bae0d3;padding-left:13px}
@@ -104,6 +105,15 @@ function showMore(){
    add(details,"blockquote",r.quote);
   }
   add(card,"div",r.coverage,"tip");
+  if(r.reading){
+   const links=add(card,"div","","pages");
+   for(const [label,page] of [["Изменение",r.reading.page],["Сроки",r.reading.timing_page]]){
+    const link=add(links,"a",label+" · с. "+page+" PDF");
+    link.href=r.original+"#page="+page;
+    link.target="_blank";
+    link.rel="noreferrer noopener";
+   }
+  }
   if(r.local){
    const local=add(card,"a","Читать разбор и пункты офлайн →");
    local.href=r.local;
@@ -133,11 +143,20 @@ function refresh(){
  for(const b of document.querySelectorAll("nav button"))b.setAttribute("aria-pressed",String(section===b.dataset.id));
  const note=document.getElementById("note");
  note.textContent=hints[section];
+ const point=number.match(/^590-П,?\s+(?:П\.?|ПУНКТ)\s*(\d+(?:\.\d+)*)\.?$/);
+ if(point&&(section==="all"||section==="cbr")){
+  note.textContent="Показаны только разобранные пункты из сохранённых PDF. Подборка не охватывает все изменения.";
+  hits=rows.filter(r=>r.reading?.point===point[1]);
+  cards.replaceChildren();shown=0;showMore();
+  return;
+ }
  if(target){
   const list=rows.filter(r=>r.group==="cbr"&&(r.number===target||r.targets.includes(target)));
   list.sort((a,b)=>Number(b.number===target)-Number(a.number===target));
   note.textContent=(list[0]?.number===target?"":"Исходный акт в каталоге не найден. ")+
-   "Связи определены по заголовкам. Чтобы узнать, что изменилось и с какой даты, сверьтесь с текстом публикации.";
+   (list.some(r=>r.reading)
+    ?"Связи определены по заголовкам. Для отдельных пунктов есть разборы и страницы PDF. Попробуйте «590-П п. 3.21»."
+    :"Связи определены по заголовкам. Чтобы узнать, что изменилось и с какой даты, сверьтесь с текстом публикации.");
   for(const [id,label] of Object.entries(labels)){
    const count=id==="all"?list.length:list.filter(r=>category(r)===id).length;
    if(!count)continue;

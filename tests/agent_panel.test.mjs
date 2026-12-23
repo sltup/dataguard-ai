@@ -491,3 +491,24 @@ test("guide opens related publications through a fixed local query with coverage
   assert.equal(info.children[1].textContent,"Письмо");
   assert.ok(!info.open);
 });
+
+test("amendment notes link to two pages of the same pinned PDF", async () => {
+  const {view,el,question,submit} = workspace();
+  const sha256 = "a".repeat(64);
+  const reading = {page:2,timing_page:5,change:"Ипотека · п. 3.21",timing:"Сроки отдельно"};
+  const fact = {kind:"publication", framework:"cbr", relation:"amendment", target:"590-П",
+    related_count:1,title:"6377-У",summary:"Разбор",reading,cbr_pdf:"42",sha256,
+    url:"https://cbr.ru/Crosscut/LawActs/File/42"};
+  const agent = setupAgentPanel({view,search: async ()=>({answer:"Разбор",evidence:[fact]})});
+  agent.setAccount("owner");
+  el("agent-regulation").value = "library";
+  el("agent-regulation").dispatchEvent(new Event("change"));
+  question.value = "Поправки к 590-П п. 3.21";
+  submit();
+  await setImmediate();
+  const nodes=el("agent-search-results").children[0].children;
+  assert.ok(nodes.some(n=>n.textContent===reading.change));
+  assert.ok(nodes.some(n=>n.textContent===reading.timing));
+  const links=nodes.filter(n=>n.href).map(n=>n.href);
+  assert.deepEqual(links,[2,5].map(p=>"/api/agent/cbr/42/"+sha256+".pdf#page="+p).concat(fact.url));
+});

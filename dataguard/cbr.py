@@ -21,6 +21,7 @@ from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile, ZipInfo
 
 import httpx
 
+from . import cbr_notes
 from .regulatory_index import normalize
 from .regulatory_text import excerpt
 from .reporting_guides import CODE, LABELS, normalize_numbers, references, relation, relation_request
@@ -638,7 +639,7 @@ def search(question, *, examples=None):
             if not exact and re.fullmatch(r"[А-Я0-9][А-Я0-9./@-]{2,64}", question) and re.search(r"\d", question):
                 exact, terms = question, []
             if related:
-                return _related(db, exact, related)
+                return _related(db, exact, related, cbr_notes.point_filter(question))
             elif terms:
                 query = " AND ".join(f'"{t[:48]}"*' for t in terms[:8])
                 ocr = ROOT / "ocr.sqlite3"
@@ -674,7 +675,23 @@ def search(question, *, examples=None):
     return [card(r) for r in rows]
 
 
-def _related(db, target, requested):
+def reviewed_amendment(row, root, target, category):
+    """Return a page guide and the exact bytes it describes, or no guide."""
+    number = row["number"]
+    if (target != "590-П" or category != "amendment" or number not in cbr_notes.PINS
+            or row["status"] not in ("pdf", "scan") or row["digest"] != cbr_notes.PINS[number]
+            or not re.fullmatch(r"(?:official)?[0-9]+", row["id"]) or not allowed(row["url"])):
+        return None
+    try:
+        raw = checked(local_path(row, root))
+    except (OSError, ValueError):
+        return None
+    if hashlib.sha256(raw).hexdigest() != row["digest"]:
+        return None
+    return cbr_notes.reading(number), raw
+
+
+def _related(db, target, requested, point):
     # Older snapshots did not index every dash spelling. Only inspect candidate titles.
     candidates = db.execute("""SELECT acts.*, NULL AS page, '' AS excerpt FROM acts
         WHERE id IN (SELECT act FROM links WHERE target=?) OR instr(title,?)>0
@@ -687,9 +704,18 @@ def _related(db, target, requested):
         if requested not in ("all", category):
             continue
         note = f"{LABELS[category]} по заголовку · требуется сверка с {target}"
-        hits.append((row, category, note))
-    return [dict(card(row, note), relation=category, target=target, related_count=len(hits))
-            for row, category, note in hits[:24]]
+        reviewed = reviewed_amendment(row, ROOT, target, category)
+        if point is not None and (not reviewed or reviewed[0]["point"] != point):
+            continue
+        hit = dict(card(row, note), relation=category, target=target)
+        if reviewed:
+            reading = reviewed[0]
+            hit.update(reading=reading, clause="Выбранный пункт · разбор DataGuard",
+                       summary=f"{hit['title']}. {reading['change']} (с. {reading['page']}). "
+                               f"{reading['timing']} (с. {reading['timing_page']}). "
+                               "Сверьте редакцию на дату отчёта. Разбор охватывает один пункт.")
+        hits.append(hit)
+    return [dict(hit, related_count=len(hits)) for hit in hits[:24]]
 
 
 def _passages(rows, terms, examples, note=""):

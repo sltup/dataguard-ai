@@ -238,7 +238,9 @@ export function setupAgentPanel({ search, openSource, loadModels, view = documen
       && Number.isSafeInteger(first.related_count);
     if (related) {
       status.textContent = first.target + " · показано " + response.evidence.length + " из " + first.related_count
-        + ". Связи найдены по заголовкам. Действие документа и дату вступления в силу нужно сверить отдельно.";
+        + (response.evidence.some(f=>f.reading)
+          ? ". Разобраны отдельные пункты. Сверьте редакцию на дату отчёта."
+          : ". Связи найдены по заголовкам. Действие документа и дату вступления в силу нужно сверить отдельно.");
     }
     for (const fact of response.evidence) {
       const item = view.createElement("li");
@@ -262,7 +264,14 @@ export function setupAgentPanel({ search, openSource, loadModels, view = documen
         title.textContent = (label || "Публикация") + " · " + fact.title;
       }
       item.append(title);
-      if (related) {
+      const reading = related && fact.reading;
+      if (reading) {
+        for (const line of [reading.change,reading.timing]) {
+          const body = view.createElement("p");
+          body.textContent = line;
+          item.append(body);
+        }
+      } else if (related) {
         const details = view.createElement("details");
         const more = view.createElement("summary");
         more.textContent = "Подробнее";
@@ -289,15 +298,19 @@ export function setupAgentPanel({ search, openSource, loadModels, view = documen
         if (related) link.textContent = "Источник ЦБ ↗";
         item.setAttribute("data-check", fact.severity === "advisory" ? "advisory" : fact.status || "reference");
         if (/^(?:official|verified)?[0-9]+$/.test(fact.cbr_pdf) && /^[a-f0-9]{64}$/.test(fact.sha256)) {
-          const local = view.createElement("a");
-          const page = Number.isInteger(fact.page) && fact.page > 0 ? fact.page : null;
-          local.href = `/api/agent/cbr/${fact.cbr_pdf}/${fact.sha256}.pdf` + (page ? "#page=" + page : "");
-          local.target = "_blank";
-          local.rel = "noopener noreferrer";
-          const total = page && Number.isInteger(fact.page_count) && fact.page_count >= page
-            ? " из " + fact.page_count : "";
-          local.textContent = "Открыть локальный PDF" + (page ? " · с. " + page + total : "");
-          item.append(local, " · ");
+          const pages = reading ? [["Изменение",reading.page],["Сроки",reading.timing_page]]
+            : [["Открыть локальный PDF",fact.page]];
+          for (const [label,n] of pages) {
+            const local = view.createElement("a");
+            const page = Number.isSafeInteger(n) && n > 0 ? n : null;
+            local.href = `/api/agent/cbr/${fact.cbr_pdf}/${fact.sha256}.pdf` + (page ? "#page=" + page : "");
+            local.target = "_blank";
+            local.rel = "noopener noreferrer";
+            const total = page && Number.isInteger(fact.page_count) && fact.page_count >= page
+              ? " из " + fact.page_count : "";
+            local.textContent = label + (page ? " · с. " + page + total : "");
+            item.append(local, " · ");
+          }
         } else if (fact.local_pdf && Number.isInteger(fact.page)) {
           const local = view.createElement("a");
           local.href = "/api/agent/basel.pdf#page=" + fact.page;

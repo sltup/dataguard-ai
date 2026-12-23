@@ -96,7 +96,7 @@ def basel_card(ref, body, page, date):
                 url=f"basel.pdf#page={int(page)}")
 
 
-def catalog(root):
+def catalog(root, staging=None):
     for key, (title, guide, note) in GUIDES.items():
         doc = DOCUMENTS[key]
         yield dict(group="finance",title=title,guide=guide,coverage=note,quote="",ref=doc["title"],
@@ -104,8 +104,21 @@ def catalog(root):
     index = root/"cbr/index.sqlite3"
     if index.is_file():
         with closing(sqlite3.connect(index.resolve().as_uri()+"?mode=ro",uri=True)) as db:
-            for row in db.execute("SELECT number,stamp,title,kind,status,url FROM acts ORDER BY stamp DESC,id"):
-                yield cbr_card(*row)
+            from .cbr import reviewed_amendment
+            db.row_factory = sqlite3.Row
+            for row in db.execute("SELECT number,stamp,title,kind,status,url,id,digest FROM acts ORDER BY stamp DESC,id"):
+                item = cbr_card(*row[:6])
+                if staging and "590-П" in item["targets"]:
+                    reviewed = reviewed_amendment(row, root/"cbr", "590-П", item["relation"])
+                    if reviewed:
+                        reading, raw = reviewed
+                        name = "cbr-" + row["number"].split("-")[0] + ".pdf"
+                        (staging/name).write_bytes(raw)
+                        item.update(reading=reading, original=name, quote=row["title"],
+                                    title=reading["topic"],
+                                    guide=reading["change"] + "\n" + reading["timing"],
+                                    coverage="Выбран один пункт. Сверьте редакцию на дату отчёта.")
+                yield item
     index = root/"regulations/index.sqlite3"
     if index.is_file():
         with closing(sqlite3.connect(index.resolve().as_uri()+"?mode=ro",uri=True)) as db:
@@ -186,10 +199,10 @@ def reading_copy(key, raw):
 
 
 def export(root, out):
-    cards = list(catalog(root))
-    counts = collections.Counter(c["group"] for c in cards)
     out.parent.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(dir=out.parent) as temp:
+        cards = list(catalog(root, Path(temp)))
+        counts = collections.Counter(c["group"] for c in cards)
         path = Path(temp)/"index.html"
         for key, card in zip(GUIDES, cards):
             original = root/"finance"/(key+".txt")

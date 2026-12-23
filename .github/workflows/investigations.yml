@@ -38,6 +38,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_agent_rag.py
       - run: python -m unittest discover -s tests -p test_analysis_cache.py
       - run: python -m unittest discover -s tests -p test_cbr.py
+      - run: python -m unittest discover -s tests -p test_cbr_notes.py
       - run: python -m unittest discover -s tests -p test_regulations.py
       - run: python -m unittest discover -s tests -p test_finance_library.py
       - run: python -m unittest discover -s tests -p test_document_reader.py
