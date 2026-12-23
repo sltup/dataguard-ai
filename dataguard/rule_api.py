@@ -12,6 +12,7 @@ from fastapi import Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from .custom_rules import extract, interpret
+from . import finance_controls as finance
 from .table_source import MAX_DISTRIBUTED_FIELDS, read_columns, rule_columns, source_cursor
 from .monitoring import MAX_INTERVAL, MIN_INTERVAL, credential_key
 
@@ -61,6 +62,12 @@ class Document(Body):
 class Source(Body):
     id: int = Field(gt=0, lt=2**63)
     table: str = Field(min_length=1, max_length=256)
+
+
+class FinancialReport(Source):
+    organization: str = Field(max_length=32)
+    form: str = Field(max_length=16)
+    day: str = Field(max_length=10)
 
 
 class SchemaRequest(Source):
@@ -133,8 +140,12 @@ def install_rule_routes(app, server, owner, error):
         spec = interpret(body.text, json.loads(row[1]), profile["engine"], body.day_column, body.day, body.advise)
         if spec["status"] != "ready":
             return spec
-        token = uuid4().hex
         key = credential_key(body.id, user, row[0]) if row[2] else None
+        return create_draft(user, body, row[0], spec, key)
+
+    def create_draft(user, body, stored, spec, key=None):
+        profile = json.loads(stored)
+        token = uuid4().hex
         with state.transaction() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("DELETE FROM custom_rules WHERE interval_seconds IS NULL AND expires < ?", (time.time(),))
@@ -144,11 +155,38 @@ def install_rule_routes(app, server, owner, error):
                 raise error(429, "Слишком много черновиков. Повтори через 10 минут.")
             saved = db.execute("""INSERT INTO custom_rules(token,connection_id,table_name,spec,expires,secret_key)
                 SELECT ?,id,?,?,?,? FROM connections WHERE id=? AND user_id=? AND profile=?""",
-                (token, body.table, json.dumps(spec, ensure_ascii=False), time.time()+600, key, body.id, user, row[0]))
+                (token, body.table, json.dumps(spec, ensure_ascii=False), time.time()+600, key, body.id, user, stored))
             if not saved.rowcount:
                 raise error(409, "Источник изменился. Открой профиль ещё раз.")
         return {**spec, "token": token, "source": f'{profile["label"]} · {profile["schema"]}.{body.table}',
                 "credential_env": key if key and not os.getenv(key) else None}
+
+    @app.post("/api/rules/finance")
+    def finance_preview(request: Request, body: FinancialReport):
+        user = owner(request)
+        with state.transaction() as db:
+            row = db.execute("SELECT profile FROM connections WHERE user_id=? AND id=?",
+                             (user,body.id)).fetchone()
+        if not row:
+            raise error(404, "Подключение не найдено.")
+        profile = state.source_profile(user, json.loads(row[0]))
+        finance.perimeter(body.organization, body.form, body.day)
+        doc_id, name = finance.FORMS[body.form]
+        doc = finance.DOCUMENTS[doc_id]
+        spec = {"engine":"finance", "day_column":"date", "day":body.day, "form":body.form,
+                "organization":body.organization, "boundary_ok":True,
+                "summary":f"{name} · {doc['title']} · ред. {doc['edition']}",
+                "scope":f"{finance.ORGS[body.organization]} · {body.day} · отдельно по entity_id"}
+        with server.jobs.monitor_slot(user, profile, body.id) as acquired:
+            if not acquired:
+                raise error(409,"Подключение занято. Повтори проверку позже.")
+            result = finance.run(profile, body.table, spec)
+        spec["baseline"] = result.pop("baseline")
+        draft = {}
+        if result["checks"] and not result["incomplete"]:
+            draft = create_draft(user, body, row[0], spec)
+        return {"result":result, "reference":doc["url"], "summary":spec["summary"], "scope":spec["scope"],
+                "token":draft.get("token")}
 
     def update(request, body, action):
         user = owner(request)

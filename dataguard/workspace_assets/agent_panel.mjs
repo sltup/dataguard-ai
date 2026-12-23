@@ -240,7 +240,7 @@ export function setupAgentPanel({ search, openSource, loadModels, view = documen
         benchmark: "Отклонение от ориентира Basel", review: "Уточнить условия" }[fact.signal];
       if (category) title.textContent = category + " · " + fact.title;
       if (fact.framework && fact.kind !== "sheet") {
-        const label = fact.framework === "basel" ? "Ориентир Basel" : "ЦБ РФ";
+        const label = ({basel:"Ориентир Basel", cbr:"ЦБ РФ", minfin:"Минфин", fns:"ФНС"})[fact.framework] || "Публикация";
         const priority = fact.severity === "critical" ? "Критично · " : "";
         const detail = category && !["benchmark", "regulatory_threshold"].includes(fact.signal) ? category + " · " : "";
         title.textContent = priority + label + " · " + detail + fact.title;
@@ -256,7 +256,7 @@ export function setupAgentPanel({ search, openSource, loadModels, view = documen
         step.textContent = fact.next_step;
         item.append(step);
       }
-      if (["regulation", "publication"].includes(fact.kind) && /^https:\/\/((?:www\.)?cbr\.ru|www\.bis\.org)\//.test(fact.url)) {
+      if (["regulation", "publication"].includes(fact.kind) && /^https:\/\/((?:www\.)?cbr\.ru|www\.bis\.org|legalacts\.ru\/doc|minfin\.gov\.ru\/common\/upload\/library)\//.test(fact.url)) {
         const link = view.createElement("a");
         link.href = fact.url;
         link.target = "_blank";

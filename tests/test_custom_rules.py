@@ -193,6 +193,85 @@ class ApiTest(unittest.TestCase):
     call = live.LiveMonitoringTest.call
     signup = live.LiveMonitoringTest.signup
 
+    def test_finance_rules_scoped_by_period_and_entity_and_never_approve_missing_values(self):
+        from dataguard.finance_controls import evaluate
+        def row(entity, **values):
+            return {"date":"2025-12-31","entity_id":entity,**values}
+        def verify(rows):
+            return evaluate(rows, "commercial", "balance", "2025-12-31")
+        a = row("A",r1100=1,r1200=2,r1600=4,r1700=3)
+        b = row("B",r1100=1,r1200=2,r1600=2,r1700=3)
+        report = verify([a,b])
+        self.assertEqual(report["status"],"breach")
+        self.assertEqual(report["breaches"],4)
+        self.assertEqual(verify([a,a])["status"],"unknown")
+        self.assertEqual(verify([{**a,"date":"2024-12-31"}])["status"],"unknown")
+        self.assertEqual(verify([row("A",r1600=None,r1700=0)])["status"],"unknown")
+        self.assertEqual(verify([row("A",r1600=1,r1700="1.00000000000000000001")])["status"],"breach")
+        for org, form, day in [("budget","balance","2025-12-31"), ("commercial","vat","2026-03-30"),
+                               ("commercial","balance","2024-12-31"), ("commercial","f0503737","2025-12-31")]:
+            with self.assertRaises(ValueError):
+                evaluate([a],org,form,day)
+
+    def test_finance_three_areas_long_form_signs_and_vat_exclusions(self):
+        from dataguard.finance_controls import evaluate
+        def run(form, org="commercial", day="2025-12-31", **values):
+            return evaluate([{"date":day,"entity_id":"01", "code":k,"amount":v} for k,v in values.items()],
+                            org,form,day)
+        for form, args in [("profits",dict(r2110=10,r2120=-3,r2100=7)),
+                           ("flow",dict(r4450=100,r4400=14,r4490=-3,r4500=111)),
+                           ("f0503737",dict(r010_c9=90,r200_c9=40,r450_c9=50,r730_c9=0))]:
+            org = "autonomous" if form == "f0503737" else "commercial"
+            self.assertEqual(run(form,org,**args)["status"],"pass")
+            args[next(reversed(args))] += 1
+            self.assertEqual(run(form,org,**args)["status"],"breach")
+        vat = dict(r118=105,r190=110,r200=0,r210=5,r120=100,r125=35,r130=10,r135=0,
+                   r140=0,r150=0,r160=0,r170=0,r180=0,r185=0)
+        self.assertEqual(run("vat",day="2026-03-31",**vat)["status"],"pass")
+        vat["r200"]=1
+        self.assertEqual(run("vat",day="2026-03-31",**vat)["status"],"breach")
+        self.assertEqual(run("f0503737","budget",r710_c5=4)["status"],"breach")
+
+    def test_finance_preview_confirmation_and_worker_link_owned_source(self):
+        self.prepare()
+        book = self.server.state.import_excel(1, "balance.json",
+            b'[{"entity_id":"sensitive-A","date":"2025-12-31","r1600":100,"r1700":99}]')
+        source = {"id": book["id"], "table":"balance", "organization":"commercial",
+                  "form":"balance","day":"2025-12-31"}
+        self.assertEqual(self.call("rules/finance",source,self.other)[0],404)
+        status,_,draft = self.call("rules/finance",source,self.owner)
+        self.assertEqual(status,200,draft)
+        self.assertEqual(draft["result"]["status"],"breach")
+        self.assertNotIn("sensitive-A",str(draft))
+        self.assertTrue(draft["reference"].startswith("https://legalacts.ru/doc/"))
+        confirm = dict(token=draft["token"],boundary_ok=True,interval_seconds=600,confirmed=True)
+        self.assertEqual(self.call("rules",cookie=self.owner)[2],[])
+        self.assertEqual(self.call("rules/confirm",confirm,self.other)[0],404)
+        self.assertEqual(self.call("rules/confirm",confirm,self.owner)[0],200)
+        self.server.rule_worker.check_due()
+        self.assertEqual(self.call("rules",cookie=self.owner)[2][0]["status"],"breach")
+        self.assertEqual(len(self.call("monitor/incidents",cookie=self.owner)[2]),1)
+        self.assertFalse(self.call("monitor/incidents",cookie=self.other)[2])
+
+    def test_finance_index_offline_search_and_integrity(self):
+        from dataguard.finance_library import build, search
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        import hashlib
+        with TemporaryDirectory() as folder:
+            root=Path(folder)
+            data="Баланс актив 1600\nБАЛАНС пассив 1700".encode()
+            (root/"fsbu.txt").write_bytes(data)
+            build(root, {"fsbu":hashlib.sha256(data).hexdigest()})
+            matches = search("ФСБУ 1600", root)
+            self.assertTrue(matches)
+            self.assertIn("1600",matches[0]["summary"])
+            self.assertEqual(matches[0]["framework"],"minfin")
+            (root/"fsbu.txt").write_bytes(b"bad")
+            with self.assertRaises(ValueError):
+                build(root, {"fsbu":hashlib.sha256(data).hexdigest()})
+            self.assertTrue(search("ФСБУ 1600",root))
+
     def test_metadata_only_path_never_samples_or_schedules(self):
         for engine in ("impala", "greenplum"):
             with self.subTest(engine=engine):

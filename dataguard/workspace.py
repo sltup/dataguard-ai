@@ -861,6 +861,8 @@ class State:
                         db.execute(f"UPDATE {table} SET next_at=? WHERE connection_id=? AND enabled=1",
                                    (time.time(), connection_id))
                     db.execute("DELETE FROM rule_schemas WHERE connection_id=?", (connection_id,))
+                    db.execute("DELETE FROM custom_rules WHERE connection_id=? AND interval_seconds IS NULL",
+                               (connection_id,))
                 else:
                     connection_id = db.execute(
                         "INSERT INTO connections (user_id, profile) VALUES (?, ?)", (owner, json.dumps(profile)),

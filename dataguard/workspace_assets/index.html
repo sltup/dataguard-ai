@@ -642,6 +642,40 @@
                   <tbody id="accounting-months"></tbody></table>
               </div>
             </article>
+            <details id="finance-editor" class="card table-panel setup-panel" hidden>
+              <summary>Финансовая отчётность · Минфин и ФНС</summary>
+              <p class="hint">Один отчёт на организацию и дату. Нужны entity_id, date и колонки по кодам строк, например r1600, либо code и amount. Для формы 0503737 укажи и графу, например r450_c9.</p>
+              <div class="finance-fields">
+                <label>Организация<select id="finance-org">
+                  <option value="">Выбери тип</option>
+                  <option value="commercial">Коммерческая</option>
+                  <option value="budget">Бюджетное учреждение</option>
+                  <option value="autonomous">Автономное учреждение</option>
+                </select></label>
+                <label>Отчёт<select id="finance-form">
+                  <option value="">Выбери форму</option>
+                  <option value="balance">Бухгалтерский баланс</option>
+                  <option value="profits">Финансовые результаты</option>
+                  <option value="flow">Движение денежных средств</option>
+                  <option value="f0503737">План ФХД · 0503737</option>
+                  <option value="vat">НДС · раздел 3</option>
+                </select></label>
+                <label>Дата отчёта<input id="finance-day" type="date" required></label>
+                <button class="secondary" type="button" id="finance-preview">Проверить отчёт</button>
+              </div>
+              <p class="hint" id="finance-hint"></p>
+              <div id="finance-result" hidden>
+                <a id="finance-reference" target="_blank" rel="noopener noreferrer"></a>
+                <p id="finance-coverage"></p>
+                <div id="finance-findings"></div>
+                <p class="hint">Сигнал для сверки с источником. Формулы без полного набора полей пропускаются. На мониторинг попадут только показанные проверки за выбранную дату.</p>
+                <div class="finance-fields">
+                  <label>Интервал в секундах<input id="finance-interval" type="number" value="3600" min="5" max="86400" required></label>
+                  <button type="button" class="primary" id="finance-confirm" disabled>Подтвердить и включить мониторинг</button>
+                </div>
+              </div>
+              <p id="finance-note" class="hint" role="status"></p>
+            </details>
             <details id="rule-editor" class="card table-panel setup-panel">
               <summary>Добавить своё правило</summary>
               <details id="rule-fields" hidden>
@@ -842,7 +876,7 @@
         <label id="agent-regulation-field">Режим агента
           <select id="agent-regulation">
             <option value="">Вопрос по проектам и таблицам</option>
-            <option value="library">Поиск по нормативам ЦБ и Basel</option>
+            <option value="library">Поиск по нормативам ЦБ, Минфина, ФНС и Basel</option>
             <optgroup label="ЦБ РФ · продукты">
               <option value="payment_days">Платежи · срок предъявления</option>
               <option value="mpl_universal">Лимиты выдач · универсальный банк</option>

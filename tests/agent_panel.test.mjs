@@ -402,3 +402,20 @@ test("model picker explains tradeoffs and never sends an unlisted model", async 
   assert.equal(calls[2].provider,undefined);
   assert.equal(calls[2].model,undefined);
 });
+
+test("the library distinguishes the Ministry of Finance and FNS from CBR", async () => {
+  const { view, el, submit } = workspace();
+  const url = "https://minfin.gov.ru/common/upload/library/test.pdf";
+  const agent = setupAgentPanel({ view, search: async () => ({answer:"Акт",evidence:
+    ["minfin","fns"].map(framework=>({framework,kind:"publication",title:"Документ",clause:"редакция",url,summary:"Акт"}))}) });
+  agent.setAccount("owner");
+  el("agent-regulation").value = "library";
+  el("agent-regulation").dispatchEvent(new Event("change"));
+  el("agent-question").value = "ФСБУ";
+  submit();
+  await setImmediate();
+  const [a,b]=el("agent-search-results").children;
+  assert.match(a.children[0].textContent,/Минфин/);
+  assert.match(b.children[0].textContent,/ФНС/);
+  assert.equal(a.children.find(node=>node.href)?.href,url);
+});

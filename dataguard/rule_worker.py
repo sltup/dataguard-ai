@@ -68,8 +68,12 @@ class RuleWorker:
                 raise SourceInputError("Нет секрета для фонового чтения.")
             source = self.state.source_profile(first["user_id"], profile)
             args = (source, password, first["table_name"])
-            results = ([custom_rules.evaluate(*args, specs[0])] if len(specs) == 1
-                       else custom_rules.evaluate_batch(*args, specs))
+            if specs[0]["engine"] == "finance":
+                from .finance_controls import run
+                results = [run(source, first["table_name"], spec) for spec in specs]
+            else:
+                results = ([custom_rules.evaluate(*args, specs[0])] if len(specs) == 1
+                           else custom_rules.evaluate_batch(*args, specs))
         except (SourceInputError, SourceError) as exc:
             results = [{"status": "error", "detail": str(exc)}] * len(group)
         except Exception:
@@ -90,7 +94,7 @@ class RuleWorker:
         if failed:
             delay = min(86400, delay * 2 ** min(failures, 5))
         unknown = result["status"] in ("unknown", "error")
-        conditions = {"rule_unavailable:" + token: unknown}
+        conditions = {"rule_unavailable:" + token: unknown or result.get("incomplete",False)}
         if not unknown:
             conditions["rule_breach:" + token] = result["status"] == "breach"
         now = datetime.fromtimestamp(finished, timezone.utc).isoformat()

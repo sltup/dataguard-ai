@@ -565,6 +565,7 @@ async function startIncidentFeed(continuing = false) {
 
 function resetSelection() {
   rules.reset();
+  clearFinance(true);
   activeMart = null;
   activeMonitoring = null;
   activeMonitorDemo = null;
@@ -1228,7 +1229,78 @@ function renderPsk(report) {
   }
 }
 
+const finance = id => el("finance-" + id);
+let financePlan = null;
+let financeRevision = 0;
+function clearFinance(reset = false) {
+  financeRevision++;
+  financePlan = null;
+  finance("confirm").disabled = true;
+  finance("result").hidden = true;
+  finance("findings").replaceChildren();
+  finance("note").textContent = "";
+  if (reset) {
+    for (const id of ["org","form","day"]) finance(id).value = "";
+    finance("editor").open = false;
+    finance("editor").hidden = true;
+  }
+  finance("hint").textContent = ({
+    vat:"Конец квартала 2026 года. Для плательщика НДС. Суммы налога в целых рублях, строки 200 и 210 заполни явно, включая ноль.",
+    f0503737:"Пилот по форме 0503737 за 2025 год. Сохрани знаки строк. Для одного учреждения выгрузи один вид деятельности.",
+  })[finance("form").value] || "Годовой отчёт за 2025 или 2026 год по полной форме. Расходы и выплаты укажи со знаком минус.";
+}
+for (const id of ["org","form","day"]) finance(id).addEventListener("input", () => clearFinance());
+finance("preview").onclick = () => perform(async () => {
+  clearFinance();
+  if (!activeMart || !finance("org").value || !finance("form").value || !finance("day").value) {
+    finance("note").textContent = "Выбери организацию, форму и дату отчёта.";
+    return;
+  }
+  const revision = financeRevision;
+  try {
+    const plan = await api("rules/finance", {...activeMart,organization:finance("org").value,
+      form:finance("form").value,day:finance("day").value});
+    if (revision !== financeRevision) return;
+    finance("reference").textContent = plan.summary + " ↗";
+    finance("reference").href = plan.reference;
+    finance("coverage").textContent = plan.result.detail;
+    finance("findings").replaceChildren(...plan.result.checks.map(item => {
+      const row = document.createElement("div");
+      const title = document.createElement("b");
+      const state = document.createElement("span");
+      title.textContent = item.formula;
+      state.textContent = "Совпало " + item.passed + " · Расхождений " + item.failed + " · Нет данных " + item.unknown;
+      row.dataset.attention = String(Boolean(item.failed || item.unknown));
+      row.append(title, state);
+      return row;
+    }));
+    financePlan = plan.token;
+    finance("confirm").disabled = !financePlan;
+    finance("result").hidden = false;
+  } catch (error) {
+    if (revision === financeRevision) finance("note").textContent = error.message;
+  }
+}, "Сверяю отчётные строки…");
+finance("confirm").onclick = () => perform(async () => {
+  if (!financePlan || !finance("interval").reportValidity()) return;
+  const revision = financeRevision;
+  finance("confirm").disabled = true;
+  try {
+    await api("rules/confirm", {token:financePlan, interval_seconds:Number(finance("interval").value),
+      confirmed:true, boundary_ok:true});
+    if (revision === financeRevision) {
+      financePlan = null;
+      finance("note").textContent = "Мониторинг включён. Расписание и пауза доступны в разделе «Мои правила».";
+    }
+    await refreshMonitorList();
+  } catch (error) {
+    if (revision === financeRevision) finance("note").textContent = error.message;
+  }
+}, "Сохраняю расписание…");
+
 function renderReport(report) {
+  clearFinance(true);
+  finance("editor").hidden = selectedProfile()?.engine !== "duckdb";
   rules.open(activeMart, selectedProfile()?.engine, report.rule_columns ?? report.columns);
   el("report-title").textContent = report.mart.name;
   el("sample-explanation").textContent = [
@@ -1463,6 +1535,7 @@ add.addEventListener("submit", (event) => {
 
 selection.addEventListener("change", resetSelection);
 tableName.addEventListener("input", () => {
+  clearFinance(true);
   if (el("rule-dock").childElementCount) rules.reset();
   controlState();
 });
@@ -1576,6 +1649,7 @@ el("show-tables").addEventListener("click", () => perform(async () => {
 
 el("schema-rule").addEventListener("click", () => perform(async () => {
   const selected = { id: Number(selection.value), table: tableName.value };
+  clearFinance(true);
   activeMart = null;
   rules.reset();
   el("report").hidden = true;
@@ -1590,6 +1664,7 @@ analysis.addEventListener("submit", (event) => {
   el("report").hidden = true;
   renderDbtLineage(null);
   rules.reset();
+  clearFinance(true);
   activeMart = null;
   perform(async () => {
     const selected = { id: Number(selection.value), table: tableName.value };

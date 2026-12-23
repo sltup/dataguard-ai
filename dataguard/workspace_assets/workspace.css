@@ -629,3 +629,14 @@ body:has(#signed-in:not([hidden])) .workspace { max-width: 1800px; padding: 26px
 #oc-reader .field-pair { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr)); gap:12px; margin-top:12px }
 #oc-reader .actions { display:flex; flex-wrap:wrap; align-items:end; gap:10px }
 #oc-balances { border-left:3px solid #119866; padding:10px 16px; line-height:1.9; white-space:pre-line; background:white; font-variant-numeric:tabular-nums }
+
+#finance-editor { padding:18px 22px; min-width:0 }
+#finance-editor summary { cursor:pointer; font-weight:650; color:#136148 }
+.finance-fields { display:flex; flex-wrap:wrap; gap:12px; align-items:end; margin:16px 0 }
+.finance-fields label { display:grid; gap:6px; min-width:0; flex:1 1 175px; font-size:13px }
+#finance-editor :is(input,select) { width:100%; min-width:0; height:40px; border:1px solid #c9ded6; border-radius:9px; padding:6px 10px; font-size:14px; background:white }
+#finance-reference { color:#00674d; font-weight:600; overflow-wrap:anywhere }
+#finance-findings { max-height:380px; overflow:auto }
+#finance-findings>div { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; background:#edf8f3; font-size:14px; margin:6px 0; padding:12px; border-radius:10px }
+#finance-findings>[data-attention=true] { background:#fff0df; color:#893414 }
+#finance-findings span { font-size:13px }
