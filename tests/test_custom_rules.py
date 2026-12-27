@@ -507,3 +507,199 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(latest()["failures"], 0)
         self.assertEqual(len(self.call("monitor/incidents", cookie=self.owner)[2]), 4)
         self.assertEqual(self.call("monitor/incidents", cookie=self.other)[2], [])
+
+    def test_cross_product_dry_run_separates_signals_without_creating_tickets(self):
+        self.prepare()
+        def limit(key,terms,op,threshold,authority="internal",unit="RUB"):
+            return dict(id=key,terms=terms,op=op,threshold=threshold,unit=unit,entity="firm",
+                        valid_from="2024-01-01",valid_to=None,authority=authority)
+        body=dict(day="2024-02-29",rules=[
+            limit("a",{"payments.net":"1","treasury.cash":"-1"},">=","0"),
+            limit("b",{"treasury.cash":"1","loans.drawn":"-1"},">=","0"),
+            limit("c",{"loans.drawn":"1","payments.net":"-1"},">=","0.01"),
+            limit("d",{"invoices.orders":"2","payments.legs":"-1"},"=","0",unit="COUNT"),
+            limit("e",{"payments.legs":"1"},"=","17",unit="COUNT"),
+            limit("f",{"budget.cost":"1"},">","50"),
+            limit("g",{"budget.cost":"1"},"<=","50","basel")])
+        endpoint="rules/compatibility"
+        self.assertIn(self.call(endpoint,body)[0],(401,403))
+        code,_,data=self.call(endpoint,body,self.owner)
+        self.assertEqual(code,200)
+        self.assertEqual(data["findings"],[dict(status="conflict",core=["a","b","c"]),
+            dict(status="conflict",core=["d","e"]),dict(status="benchmark_gap",core=["f","g"])])
+        self.assertNotIn("treasury",str(data))
+        self.assertEqual(self.call("rules/conflicts",cookie=self.owner)[2]["items"],[])
+        body["rules"][0]["terms"]={"private_marker":"1"}
+        code,_,error=self.call(endpoint,body,self.owner)
+        self.assertEqual(code,400)
+        self.assertNotIn("private_marker",str(error))
+
+    def test_graph_dry_run_and_owner_bound_candidate_confirmation(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from dataguard import regulatory_corpus as corpus
+        from dataguard.source_markdown import markdown
+        self.prepare()
+        self.assertEqual(self.call("rules/graph")[0],401)
+        body=dict(key="cbr:universal:Н6",day="2026-03-31",format="json",payload='{"risk":26}',fields={"Н6":"risk"})
+        status,_,check=self.call("rules/try",body,self.owner)
+        self.assertEqual(status,200)
+        self.assertEqual(check["status"],"outside")
+        body.update(payload='{"risk":1234,"risk":"private_marker"}')
+        status,_,failure=self.call("rules/try",body,self.owner)
+        self.assertEqual(status,400)
+        self.assertNotIn("private_marker",str(failure))
+        with TemporaryDirectory() as d,patch.object(corpus,"ROOT",Path(d)):
+            src=("cbr","590-П","a"*64,markdown("a"*64,["Резерв должен быть выше порога."]))
+            corpus.build(Path(d),[src])
+            found=self.call("rules/candidates",dict(query="резерв"),self.owner)[2]["items"]
+            ref=found[0]["id"]
+            spec={**self.source,"text":TEXT,"candidate":ref,"valid_from":"2026-01-01","report_date":"2026-01-31"}
+            self.assertEqual(self.call("rules/preview",spec,self.other)[0],404)
+            draft=self.call("rules/preview",spec,self.owner)[2]
+            self.assertEqual(draft["evidence"]["digest"],"a"*64)
+            self.assertEqual(self.call("rules",cookie=self.owner)[2],[])
+            confirm=dict(token=draft["token"],boundary_ok=draft["boundary_ok"],interval_seconds=60,confirmed=True)
+            corpus.build(Path(d),[("cbr","590-П","b"*64,markdown("b"*64,["Новая редакция"]))])
+            self.assertEqual(self.call("rules/confirm",confirm,self.owner)[0],409)
+            corpus.build(Path(d),[src])
+            self.assertEqual(self.call("rules/confirm",confirm,self.owner)[0],200)
+            for cookie,expected in [(self.owner,True),(self.other,False)]:
+                data=self.call("rules/graph",cookie=cookie)[2]
+                self.assertEqual(any(n.get("candidate")==ref for n in data["nodes"]),expected)
+                self.assertNotIn(draft["token"],str(data))
+
+    def test_revision_half_open_slice_recheck_preserves_original_and_isolation(self):
+        self.prepare()
+        def proposal(text,**extra):
+            return self.call("rules/preview",{**self.source,"text":text,"valid_from":"2026-01-01",
+                             "valid_to":"2026-04-01","report_date":"2026-01-01",**extra},self.owner)
+        def confirm(item):
+            return self.call("rules/confirm",dict(token=item["token"],boundary_ok=item["boundary_ok"],
+                             confirmed=True,interval_seconds=60),self.owner)[0]
+        status,_,first=proposal("Количество строк >= 2")
+        self.assertEqual(status,200)
+        self.assertEqual(proposal(TEXT,report_date="2026-04-01")[0],400)
+        self.assertEqual(proposal(TEXT,valid_from="2026-06-01")[0],400)
+        self.assertEqual(confirm(first),200)
+        self.server.rule_worker.check_due()
+        previous,=self.call("rules",cookie=self.owner)[2]
+        self.assertEqual(previous["status"],"pass")
+        status,_,next_rule=proposal("Количество строк > 2",replaces=previous["rule_id"])
+        self.assertEqual(next_rule["affected"],["2026-01-01"])
+        self.assertEqual(self.call("rules",cookie=self.owner)[2][0]["status"],"pass")
+        self.assertEqual(confirm(next_rule),200)
+        self.server.rule_worker.check_due()
+        current,=self.call("rules",cookie=self.owner)[2]
+        self.assertEqual(current["status"],"breach")
+        self.assertEqual(current["rule_id"],previous["rule_id"])
+        history=self.call("rules/history",cookie=self.owner)[2]["items"]
+        self.assertEqual([x["status"] for x in history],["breach","pass"])
+        self.assertEqual(history[1]["superseded_at"],history[0]["recorded_at"])
+        self.assertEqual(history[1]["valid_to"],"2026-04-01")
+        self.assertEqual(self.call("rules/history",cookie=self.other)[2]["items"],[])
+        self.assertEqual(confirm(next_rule),404)
+
+    def test_conflict_checked_again_under_confirmation_lock(self):
+        self.prepare()
+        def proposal(text):
+            return self.call("rules/preview",{**self.source,"text":text,"valid_from":"2026-01-01",
+                    "valid_to":"2027-01-01","report_date":"2026-05-01"},self.owner)[2]
+        def confirm(draft):
+            return self.call("rules/confirm",dict(token=draft["token"],boundary_ok=draft["boundary_ok"],
+                             confirmed=True,interval_seconds=60),self.owner)[0]
+        upper=proposal("Количество строк < 10")
+        lower=proposal("Количество строк >= 10")
+        self.assertEqual(confirm(lower),200)
+        self.assertEqual(confirm(upper),200)
+        again=proposal("Количество строк < 10")
+        self.assertEqual(again["status"],"ready")
+        self.assertIn("2026-05-01",again["conflict"])
+        self.assertEqual(len(self.call("rules",cookie=self.owner)[2]),2)
+        self.assertEqual(self.call("support/tickets",cookie=self.other)[0],403)
+        self.assertEqual(self.call("support/tickets",cookie=self.owner)[0],403)
+        self.assertEqual(self.call("rules/conflicts",cookie=self.other)[2]["items"],[])
+        with self.server.state.transaction() as db:
+            db.execute("INSERT INTO support_staff(user_id) VALUES(2)")
+        items=self.call("support/tickets",cookie=self.other)[2]["items"]
+        ticket,=items
+        self.assertNotIn(lower["token"],str(items))
+        self.assertNotIn(self.source["table"],str(items))
+        self.assertNotIn("connection_id",ticket)
+        self.assertEqual(ticket["status"],"open")
+        update={"id":ticket["id"],"status":"reviewing","version":1}
+        self.assertEqual(self.call("support/update",update,self.owner)[0],403)
+        self.assertEqual(self.call("support/update",update,self.other)[0],200)
+        self.assertEqual(self.call("support/update",update,self.other)[0],409)
+        update.update(version=2,status="check_scope")
+        self.assertEqual(self.call("support/update",update,self.other)[0],200)
+        self.assertEqual(self.call("rules/conflicts",cookie=self.owner)[2]["items"][0]["status"],"check_scope")
+        with self.server.state.transaction() as db:
+            db.execute("DELETE FROM support_staff WHERE user_id=2")
+        self.assertEqual(self.call("support/tickets",cookie=self.other)[0],403)
+        self.assertEqual(self.call("support/update",update,self.other)[0],403)
+        self.server.rule_worker.check_due()
+        self.assertEqual({x["status"] for x in self.call("rules",cookie=self.owner)[2]},{"pass","breach"})
+
+    def test_support_receives_joint_conflict_without_column_names(self):
+        self.prepare()
+        book=self.server.state.import_excel(1,"sample.json",b'[{"part_a":60,"part_b":50}]')
+        source=dict(id=book["id"],table=book["sheets"][0]["table"])
+        self.assertEqual(self.call("profile",source,self.owner)[0],200)
+        for condition in ("Значение «part_a» >= 60","Значение «part_b» >= 50","Сумма «part_a» и «part_b» <= 100"):
+            proposal=self.call("rules/preview",{**source,"text":condition},self.owner)[2]
+            self.assertEqual(proposal["status"],"ready",proposal)
+            self.assertEqual(self.call("rules/confirm",dict(token=proposal["token"],
+                boundary_ok=True,interval_seconds=60,confirmed=True),self.owner)[0],200)
+        ticket,=self.call("rules/conflicts",cookie=self.owner)[2]["items"]
+        self.assertEqual(ticket["reason"],"joint_conflict")
+        self.assertEqual(len(ticket["rules"]),3)
+        self.assertNotIn("part_a",str(ticket))
+        self.assertNotIn("part_b",str(ticket))
+
+    def test_changed_evidence_aborts_revision_and_preserves_history(self):
+        self.prepare()
+        def propose(text, **changes):
+            return self.call("rules/preview",dict(**self.source,text=text,valid_from="2026-01-01",
+                report_date="2026-01-01",**changes),self.owner)
+        def confirm(item):
+            return self.call("rules/confirm",dict(token=item["token"],boundary_ok=item["boundary_ok"],
+                 confirmed=True,interval_seconds=60),self.owner)[0]
+        self.assertEqual(confirm(propose("Количество строк >= 2")[2]),200)
+        self.server.rule_worker.check_due()
+        previous,=self.call("rules",cookie=self.owner)[2]
+        history=self.call("rules/history",cookie=self.owner)[2]
+        def change():
+            return propose("Количество строк > 2",replaces=previous["rule_id"])
+        draft=change()[2]
+        self.assertNotIn("plan",draft)
+        with patch("dataguard.monitoring.confirmed_import",return_value="b"*64):
+            self.assertEqual(confirm(draft),409)
+            self.assertEqual(change()[0],409)
+        self.assertEqual(history,self.call("rules/history",cookie=self.owner)[2])
+        self.assertEqual(self.call("rules",cookie=self.owner)[2][0]["status"],"pass")
+
+    def test_retroactive_change_only_recalculates_covered_dates(self):
+        self.prepare()
+        book=self.server.state.import_excel(1,"slices.json",b'[{"date":"2026-01-01","amount":7},{"date":"2026-02-01","amount":8},{"date":"2026-03-01","amount":9}]')
+        source=dict(id=book["id"],table=book["sheets"][0]["table"])
+        self.assertEqual(self.call("profile",source,self.owner)[0],200)
+        def preview(day,**kw):
+            body=dict(**source,text="Значение «amount» >= 5",day_column="date",day=day,valid_from="2026-01-01")
+            body.update(kw)
+            return self.call("rules/preview",body,self.owner)[2]
+        def approve(item):
+            return self.call("rules/confirm",dict(token=item["token"],boundary_ok=True,interval_seconds=60,confirmed=True),self.owner)[0]
+        for month in ("01","02","03"):
+            self.assertEqual(approve(preview("2026-"+month+"-01")),200)
+            self.server.rule_worker.check_due()
+        previous={r["report_date"]:r["rule_id"] for r in self.call("rules",cookie=self.owner)[2]}
+        change=preview("2026-01-01",text="Значение «amount» >= 10",replaces=previous["2026-01-01"],valid_to="2026-03-01")
+        self.assertEqual(change["affected"],["2026-01-01","2026-02-01"])
+        self.assertEqual(approve(change),200)
+        for _ in range(2):
+            self.server.rule_worker.check_due()
+        rows=self.call("rules",cookie=self.owner)[2]
+        self.assertEqual({r["report_date"]:r["status"] for r in rows},
+                         {"2026-01-01":"breach","2026-02-01":"breach","2026-03-01":"pass"})
+        self.assertEqual(len(self.call("rules/history",cookie=self.owner)[2]["items"]),5)

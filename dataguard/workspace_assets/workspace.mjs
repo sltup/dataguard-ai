@@ -189,6 +189,7 @@ function showAccount(username) {
   el("incidents-link").hidden = !username;
   el("investigations-link").hidden = !username;
   agentPanel.setAccount(username);
+  if (username) rules.tickets();
   el("account-name").textContent = username || "";
   if (!username) {
     for (const id of ["stat-connections", "stat-watches", "stat-alerts"]) el(id).textContent = "—";

@@ -16,11 +16,159 @@ export async function openSchema(api, editor, source, engine, password) {
   editor.open(source, engine, columns, {limited});
 }
 
+export function reference(item) {
+  if (!item) return {};
+  if (!/^[a-f0-9]{64}$/.test(item.id)) throw new Error("Повторите поиск источника.");
+  return {candidate:item.id};
+}
+
+export function referenceLabel(item) {
+  const name = {cbr:"ЦБ РФ",minfin:"Минфин",fns:"ФНС",basel:"Ориентир Basel"}[item.authority];
+  const place = item.locator === "paragraph" ? "фрагмент главы " : item.locator === "text" ? "фрагмент " : "с. ";
+  return name + " · " + item.document + " · " + place + item.page;
+}
+
+export function sourceURL(item) {
+  try {
+    const url = new URL(item.url);
+    if (url.protocol !== "https:" || url.username || url.password ||
+        !["cbr.ru","www.cbr.ru","minfin.gov.ru","www.bis.org","legalacts.ru"].includes(url.host)) return null;
+    if (item.locator === "page" && Number.isSafeInteger(item.page)) url.hash = "page=" + item.page;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+export function ticketTitle(ticket) {
+  if (ticket.reason === "review") return "Нужна ручная сверка";
+  return ticket.reason === "joint_conflict" ? "Условия невыполнимы вместе" : "Конфликт границ";
+}
+
 export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, message }) {
   const el = id => document.getElementById("rule-" + id);
   const editor = el("editor"), form = el("form"), verify = el("confirm"), note = el("note");
   const home = editor.nextElementSibling;
   let source = null, revision = 0, draft = null, rendered = "", session = 0;
+  let selected = null, searchVersion = 0;
+  const matches = el("matches");
+  let monitors = [], ticketVersion = 0;
+  const states = {open:"Новая",reviewing:"В работе",check_scope:"Сверить периметр",
+    check_units:"Сверить единицы",check_edition:"Сверить редакции",compatible:"Условия уточнены",escalated:"Передано эксперту"};
+  const append = (parent,tag,text) => {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    parent.append(node);
+    return node;
+  };
+  async function tickets() {
+    const version = ++ticketVersion;
+    try {
+      const {staff} = await api("support/access");
+      const own = await api("rules/conflicts");
+      const queue = staff ? await api("support/tickets") : {items:[]};
+      if (version !== ticketVersion) return;
+      el("support-link").hidden = el("support").hidden = !staff;
+      el("personal").hidden = !own.items.length;
+      for (const [section,items] of [["queue",queue.items],["tickets",own.items]]) {
+        const panel = el(section);
+        panel.replaceChildren();
+        if (!items.length) panel.textContent = "Обращений пока нет.";
+        for (const t of items) {
+          const row = append(panel,"article","");
+          append(row,"small","№ " + t.id.slice(0,8) + " · " + states[t.status]);
+          append(row,"strong",ticketTitle(t));
+          append(row,"p",t.conditions.join("  /  "));
+          append(row,"small",(t.day || "Вся витрина") + (t.valid_from ? " · [" + t.valid_from + ", " + t.valid_to + ")" : ""));
+          if (section !== "queue") {
+            append(row,"small","Правила " + t.rules.join(", ") + " · мониторинг не приостановлен");
+            continue;
+          }
+          const select=append(row,"select","");
+          select.setAttribute("aria-label","Решение по заявке "+t.id.slice(0,8));
+          for (const [id,label] of Object.entries(states)) if (id!=="open") select.add(new Option(label,id));
+          const save=append(row,"button","Сохранить");
+          save.className="secondary";
+          save.onclick=async()=>{
+            save.disabled=true;
+            try {
+              await api("support/update",{id:t.id,status:select.value,version:t.version});
+            } catch {
+              if (version===ticketVersion) message("Проверьте доступ и состояние заявки.",true);
+            }
+            if (version===ticketVersion) await tickets();
+          };
+        }
+      }
+    } catch {
+      if (version!==ticketVersion) return;
+      el("support").hidden=el("support-link").hidden=el("personal").hidden=true;
+      el("queue").replaceChildren();
+      el("tickets").replaceChildren();
+    }
+  }
+  el("reload").onclick=tickets;
+  el("archive").ontoggle=async()=>{
+    const current=session, panel=el("history");
+    panel.replaceChildren();
+    if (!el("archive").open) return;
+    try {
+      const {items}=await api("rules/history");
+      if (session!==current || !el("archive").open) return;
+      for (const x of items) append(panel,"p","#"+x.rule_id+" · "+(x.report_date||"вся витрина")+
+        " · "+(x.op||"")+" "+(x.threshold||"")+" · "+reading(x).split(" · ")[0]+
+        " · редакция от "+monitorTime(x.recorded_at)+(x.superseded_at?" · заменена "+monitorTime(x.superseded_at):""));
+    } catch { if (session===current) panel.textContent="История недоступна."; }
+  };
+
+  function choose(item) {
+    invalidate();
+    selected = item;
+    el("reference").hidden = !item;
+    el("citation").textContent = item ? referenceLabel(item) : "";
+    el("library").open = false;
+    if (item) el("validity").open=true;
+    el("text").focus();
+  }
+  el("detach").onclick = () => choose(null);
+  el("search").addEventListener("input", () => { searchVersion++; matches.replaceChildren(); });
+  el("search").addEventListener("submit", async event => {
+    event.preventDefault();
+    const version = ++searchVersion;
+    matches.textContent = "Ищу в локальной библиотеке…";
+    try {
+      const {items} = await api("rules/candidates", {
+        query: el("query").value.trim(), authority: el("authority").value || null
+      });
+      if (version !== searchVersion || !source) return;
+      matches.textContent = items.length ? "" : "В локальной подборке совпадений нет.";
+      for (const item of items) {
+        const row = document.createElement("article");
+        const heading = document.createElement("strong");
+        heading.textContent = referenceLabel(item);
+        const body = document.createElement("p");
+        body.textContent = item.text;
+        const select = document.createElement("button");
+        select.type = "button";
+        select.className = "secondary";
+        select.textContent = "Связать с условием";
+        select.onclick = () => { if (version === searchVersion) choose(item); };
+        row.append(heading,body,select);
+        const href = sourceURL(item);
+        if (href) {
+          const link = document.createElement("a");
+          link.href = href;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = "Сверить источник ↗";
+          row.append(link);
+        }
+        matches.append(row);
+      }
+    } catch {
+      if (version === searchVersion) matches.textContent = "Поиск временно недоступен.";
+    }
+  });
 
   function status(text = "", error = false) {
     note.classList.toggle("error", error);
@@ -39,8 +187,17 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
 
   function reset() {
     invalidate();
+    selected = null;
+    searchVersion++;
+    el("reference").hidden = true;
+    el("citation").textContent = "";
+    el("library").open = false;
+    el("search").reset();
+    matches.replaceChildren();
     source = null;
     form.reset();
+    el("validity").open=false;
+    el("edit").replaceChildren();
     editor.open = false;
     editor.hidden = true;
     el("fields").hidden = true;
@@ -57,6 +214,19 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
     editor.hidden = !mart || !["duckdb", "postgres", "greenplum", "impala"].includes(engine);
     if (editor.hidden) return;
     source = { id: mart.id, table: mart.table };
+    const selector=el("edit");
+    selector.add(new Option("Новое правило",""));
+    for (const m of monitors) if (m.id===mart.id && m.table===mart.table && m.report_date && m.next_at)
+      selector.add(new Option("#"+m.rule_id+" · "+m.report_date+" · "+m.summary,m.rule_id));
+    el("edit-label").hidden=selector.options.length<2;
+    selector.onchange=()=>{
+      const prior=monitors.find(m=>m.rule_id===Number(selector.value));
+      if (!prior) return;
+      el("validity").open=true;
+      el("valid-from").value=prior.valid_from;
+      el("valid-to").value=prior.valid_to||"";
+      el(el("slice").hidden?"report-date":"date").value=prior.report_date;
+    };
     const field = columns.find(c => /int|decimal|numeric|float|double|real/i.test(c.type))?.name;
     const example = "Доля пропусков в «" + (field || columns[0]?.name || "amount") + "» не более 5%";
     el("text").placeholder = example;
@@ -73,7 +243,8 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
       editor.scrollIntoView({block: "start"});
     }
     const distributed = ["impala", "greenplum"].includes(engine);
-    el("slice").hidden = !distributed;
+    el("slice").hidden = !distributed && !columns.some(c=>/^date$/i.test(c.type));
+    el("report-label").hidden = !el("slice").hidden;
     el("column").required = el("date").required = distributed;
     el("column").add(new Option("Выбери поле DATE", ""));
     for (const c of columns) if (/^date$/i.test(c.type)) el("column").add(new Option(c.name, c.name));
@@ -122,14 +293,19 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
     el("preview").disabled = true;
     status("Сверяю условие со схемой витрины…");
     try {
-      const result = await api("rules/preview", {...source, text, advise: el("advise").checked,
+      const result = await api("rules/preview", {...source, ...reference(selected), text, advise: el("advise").checked,
+        valid_from:el("valid-from").value,valid_to:el("valid-to").value,
+        report_date:el("report-label").hidden?"":el("report-date").value,replaces:Number(el("edit").value)||null,
         day_column: el("column").value, day: el("date").value});
       if (version !== revision) return;
       if (result.status !== "ready") return status(result.question, true);
       draft = result;
       el("target").textContent = result.source + "   ·   " + result.scope;
+      if (result.evidence) el("target").textContent += " · " + referenceLabel(result.evidence);
       el("meaning").textContent = result.summary;
       el("policy").textContent = result.policy;
+      if (result.affected?.length) el("policy").textContent+=" После подтверждения пересчитаем срезы "+result.affected.join(", ")+".";
+      if (result.conflict) el("policy").textContent+=" "+result.conflict+" Проверки продолжат работу. Создадим заявку в поддержку.";
       el("example").textContent = result.examples;
       el("boundary").textContent = "При значении " + result.boundary + " всё в порядке?";
       verify.hidden = false;
@@ -171,6 +347,8 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
     const signature = JSON.stringify(items);
     if (signature === rendered) return;
     rendered = signature;
+    monitors=items;
+    if (items.length) tickets();
     const list = el("list");
     list.replaceChildren();
     el("list-panel").hidden = !items.length;
@@ -185,7 +363,7 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
         return node;
       };
       cell(sourceLink(item.id, item.table, item.label), item.label);
-      cell(item.summary, item.scope);
+      cell("#"+item.rule_id+" · "+item.summary, item.scope);
       cell(reading(item), item.checked_at ? monitorTime(item.checked_at) : "").dataset.status = item.status;
       cell(item.interval_seconds + " с", item.next_at ? "Далее " + monitorTime(item.next_at * 1000) : "");
       const action = document.createElement("button");
@@ -206,5 +384,10 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
     }
   }
 
-  return { open, reset, render, clear() { session++; reset(); render([]); } };
+  return { open, reset, render, tickets, clear() {
+    session++; ticketVersion++; reset(); render([]);
+    el("support").hidden=el("support-link").hidden=el("personal").hidden=true;
+    el("archive").open=false;
+    for (const id of ["queue","tickets","history"]) el(id).replaceChildren();
+  } };
 }

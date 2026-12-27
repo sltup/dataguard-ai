@@ -47,6 +47,7 @@
         <a class="nav-link" id="incidents-link" href="#live-incidents" hidden><svg class="ui-icon" aria-hidden="true"><use href="#i-alert"/></svg>Инциденты</a>
         <a class="nav-link" id="investigations-link" href="#investigations" hidden><svg class="ui-icon" aria-hidden="true"><use href="#i-search"/></svg>Расследования</a>
         <button type="button" class="nav-link" id="agent-link" aria-controls="workspace-agent" aria-expanded="false" aria-haspopup="dialog" hidden><svg class="ui-icon" aria-hidden="true"><use href="#i-star"/></svg>Мой агент</button>
+        <a class="nav-link" id="rule-support-link" hidden href="#rule-support">Поддержка</a>
         <a class="nav-link" href="/demo/"><svg class="ui-icon" aria-hidden="true"><use href="#i-lab"/></svg>Демо моделей</a>
       </nav>
       <div class="sidebar-footer">
@@ -138,9 +139,20 @@
                 <thead><tr><th>Источник</th><th>Условие</th><th>Результат</th><th>Расписание</th><th>Действие</th></tr></thead>
                 <tbody id="rule-list"></tbody>
               </table></div>
+              <details id="rule-archive"><summary>История редакций и проверок</summary>
+                <div id="rule-history" class="hint"></div></details>
             </article>
           </section>
 
+          <section id="rule-support" class="card table-panel" hidden>
+            <div class="panel-header"><div><h2>Кабинет поддержки</h2>
+              <p>Совместимость правил · решение увидит владелец, мониторинг продолжит работу.</p></div>
+              <button type="button" class="secondary" id="rule-reload">Обновить</button></div>
+            <div id="rule-queue" class="ticket-grid"></div>
+          </section>
+          <section id="rule-personal" class="card table-panel" hidden>
+            <h2>Мои обращения по правилам</h2><div id="rule-tickets" class="ticket-grid"></div>
+          </section>
           <section id="live-incidents" class="card table-panel" aria-labelledby="incidents-title">
             <div class="panel-header">
               <h2 id="incidents-title">Лента инцидентов</h2>
@@ -678,11 +690,42 @@
             </details>
             <details id="rule-editor" class="card table-panel setup-panel">
               <summary>Добавить своё правило</summary>
+              <details id="rule-library">
+                <summary>Найти основание в документах</summary>
+                <form id="rule-search" class="workspace-form">
+                  <label>Слова из документа
+                    <input id="rule-query" type="search" required minlength="2" maxlength="120" placeholder="Например, ликвидность">
+                  </label>
+                  <div class="actions">
+                    <select id="rule-authority" aria-label="Источник требования">
+                      <option value="">Все источники</option>
+                      <option value="cbr">ЦБ РФ</option><option value="minfin">Минфин</option>
+                      <option value="fns">ФНС</option><option value="basel">Ориентиры Basel</option>
+                    </select>
+                    <button class="secondary" type="submit">Найти</button>
+                  </div>
+                  <p class="hint">Фрагменты требуют сверки с оригиналом. Проверьте редакцию и исключения, затем запишите одно условие своими словами.</p>
+                  <div id="rule-matches" aria-live="polite"></div>
+                </form>
+              </details>
+              <div id="rule-reference" hidden>
+                <span id="rule-citation"></span>
+                <button class="secondary" type="button" id="rule-detach">Убрать связь</button>
+              </div>
               <details id="rule-fields" hidden>
                 <summary id="rule-field-count"></summary>
                 <pre id="rule-field-list" tabindex="0"></pre>
               </details>
               <form id="rule-form" class="workspace-form">
+                <label id="rule-edit-label" hidden>Редакция правила<select id="rule-edit"></select></label>
+                <details id="rule-validity"><summary>Период действия и отчётная дата</summary>
+                  <div class="field-pair">
+                    <label>Действует с<input id="rule-valid-from" type="date"></label>
+                    <label>До, не включая<input id="rule-valid-to" type="date"></label>
+                  </div>
+                  <label id="rule-report-label">Дата всего снимка<input id="rule-report-date" type="date"></label>
+                  <p class="hint">Пустая дата окончания оставляет срок открытым. Для смешанных дат выберите поле DATE и один срез ниже.</p>
+                </details>
                 <label>Одно условие для этой витрины
                   <textarea id="rule-text" rows="3" maxlength="16000" required placeholder="Доля пропусков в «amount» не более 5%"></textarea>
                 </label>

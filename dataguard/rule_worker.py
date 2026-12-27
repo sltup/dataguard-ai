@@ -118,6 +118,10 @@ class RuleWorker:
         if not unknown:
             conditions["rule_breach:" + token] = result["status"] == "breach"
         now = datetime.fromtimestamp(finished, timezone.utc).isoformat()
+        db.execute("""INSERT INTO rule_results(edition,checked_at,status)
+                      SELECT e.id,?,? FROM rule_editions e JOIN custom_rules r
+                      ON r.rowid=e.rule_id AND e.connection_id=r.connection_id
+                      WHERE r.token=? AND e.superseded_at IS NULL""",(now,result["status"],token))
         evidence = {"rule": spec["summary"], "scope": spec["scope"], "detail": result["detail"]}
         issues = transition(db, user, task["connection_id"], task["table_name"], now,
                             {"active_issues": json.loads(task["issues"])}, conditions, evidence)

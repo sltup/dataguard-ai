@@ -13,12 +13,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .custom_rules import extract, interpret
 from . import finance_controls as finance
+from . import regulatory_corpus as corpus, rule_graph, rule_timeline as timeline, support
 from .table_source import MAX_DISTRIBUTED_FIELDS, read_columns, rule_columns, source_cursor
 from .monitoring import MAX_INTERVAL, MIN_INTERVAL, credential_key
 
 
 def setup_rules(state):
     with state.transaction() as db:
+        db.executescript(timeline.DDL+support.DDL)
         db.executescript("""
             CREATE TABLE IF NOT EXISTS rule_schemas (
                 connection_id INTEGER NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
@@ -79,6 +81,11 @@ class SchemaRequest(Source):
 
 
 class Preview(Source):
+    valid_from: str = Field(default="",max_length=10)
+    valid_to: str = Field(default="",max_length=10)
+    report_date: str = Field(default="",max_length=10)
+    replaces: int | None = Field(default=None,ge=1,lt=2**63)
+    candidate: str | None = Field(default=None,pattern=r"^[a-f0-9]{64}$")
     text: str = Field(min_length=1, max_length=700)
     day_column: str = Field(default="", max_length=256)
     day: str = Field(default="", max_length=10)
@@ -95,9 +102,115 @@ class Confirmation(Token):
     interval_seconds: int = Field(ge=MIN_INTERVAL, le=MAX_INTERVAL)
 
 
+class CandidateSearch(Body):
+    query: str = Field(min_length=2,max_length=120)
+    authority: Literal["minfin","cbr","basel","fns"] | None = None
+    product: str | None = Field(default=None,max_length=32)
+
+
+class Portfolio(Body):
+    rules: list[dict] = Field(min_length=1,max_length=32,repr=False)
+    day: str = Field(max_length=10)
+
+
+class Sample(Body):
+    key: str = Field(max_length=280)
+    day: str = Field(max_length=10)
+    format: Literal["json","xml","jsonl","ndjson","table"]
+    payload: str | list[dict] = Field(repr=False)
+    fields: dict[str,str] | None = None
+    layout: Literal["wide","long"] = "wide"
+    organization: str | None = Field(default=None,max_length=32)
+
+
 def install_rule_routes(app, server, owner, error):
     state = server.state
     setup_rules(state)
+    support.install(app,state,owner,error)
+
+    @app.get("/api/rules/history")
+    def history(request: Request):
+        user=owner(request)
+        with state.transaction() as db:
+            db.row_factory=sqlite3.Row
+            items=[dict(r) for r in db.execute("""SELECT e.rule_id,e.report_date,e.valid_from,e.valid_to,
+                e.recorded_at,e.superseded_at,e.revision,e.op,e.threshold,x.status,x.checked_at
+                FROM rule_editions e JOIN connections c ON c.id=e.connection_id
+                LEFT JOIN rule_results x ON x.edition=e.id WHERE c.user_id=?
+                ORDER BY e.id DESC,x.checked_at DESC LIMIT 200""",(user,))]
+        if owner(request)!=user:
+            raise error(403,"Доступ изменился.")
+        return {"items":items}
+
+    @app.get("/api/rules/graph")
+    def graph(request: Request, product: str | None = None, day: str | None = None):
+        user = owner(request)
+        data = rule_graph.graph(product,day)
+        if not product:
+            with state.transaction() as db:
+                rows = db.execute("""SELECT r.rowid,r.connection_id,r.table_name,r.enabled,
+                    json_extract(r.spec,'$.kind'),json_extract(r.spec,'$.evidence'),
+                    json_extract(r.spec,'$.report_date'),json_extract(r.spec,'$.valid_from'),json_extract(r.spec,'$.valid_to')
+                    FROM custom_rules r JOIN connections c ON c.id=r.connection_id
+                    WHERE c.user_id=? AND r.interval_seconds IS NOT NULL AND json_extract(r.spec,'$.evidence') IS NOT NULL""",
+                    (user,)).fetchall()
+            seen = set()
+            for number,source,table,enabled,method,raw,stamp,start,end in rows:
+                if day and stamp!=day:
+                    continue
+                ref = json.loads(raw)
+                key = "monitor:"+str(number)
+                evidence = "candidate:"+ref["id"]
+                mart = "mart:"+rule_graph.fingerprint([source,table])
+                data["nodes"].append(dict(id=key,kind="monitor",candidate=ref["id"],method=method,enabled=bool(enabled),
+                                          report_date=stamp,valid_from=start,valid_to=end))
+                if evidence not in seen:
+                    data["nodes"].append(dict(id=evidence,kind="candidate",source=ref))
+                if mart not in seen:
+                    data["nodes"].append(dict(id=mart,kind="mart",connection_id=source,table=table))
+                seen.update((evidence,mart))
+                data["edges"].extend([{"from":evidence,"type":"interpreted_as","to":key},
+                                      {"from":key,"type":"checks","to":mart}])
+        if owner(request)!=user:
+            raise error(403,"Доступ изменился.")
+        return data
+
+    @app.post("/api/rules/compatibility")
+    def compatibility(request: Request, body: Portfolio):
+        from .consistency import portfolio
+        user=owner(request)
+        try:
+            result=portfolio(body.rules,body.day)
+        except Exception:
+            raise error(400,"Проверьте даты, идентификаторы, единицы и коэффициенты.") from None
+        if owner(request)!=user:
+            raise error(403,"Доступ изменился.")
+        return result
+
+    @app.post("/api/rules/try")
+    def sample(request: Request, body: Sample):
+        user = owner(request)
+        try:
+            result = rule_graph.run(body.key,body.day,body.format,body.payload,body.fields,body.layout,body.organization)
+        except Exception:
+            raise error(400,"Проверьте правило, периметр, дату и структуру одного наблюдения.") from None
+        if owner(request)!=user:
+            raise error(403,"Доступ изменился.")
+        return result
+
+    @app.post("/api/rules/candidates")
+    def candidates(request: Request, body: CandidateSearch):
+        user = owner(request)
+        items = corpus.search(corpus.ROOT,body.query,body.authority,body.product)
+        if owner(request)!=user:
+            raise error(403,"Доступ изменился.")
+        return {"items":items}
+
+    @app.get("/api/rules/publications")
+    def publications(request: Request):
+        from .publications import changes
+        owner(request)
+        return {"items":changes(corpus.ROOT)}
 
     @app.post("/api/rules/schema")
     def schema(request: Request, body: SchemaRequest):
@@ -144,8 +257,26 @@ def install_rule_routes(app, server, owner, error):
         spec = interpret(body.text, json.loads(row[1]), profile["engine"], body.day_column, body.day, body.advise)
         if spec["status"] != "ready":
             return spec
+        timeline.apply_window(spec,body)
+        if body.candidate:
+            ref=corpus.citation(corpus.ROOT,body.candidate)
+            if not ref:
+                raise error(409,"Фрагмент недоступен. Повторите поиск.")
+            spec["evidence"]=ref
         key = credential_key(body.id, user, row[0]) if row[2] else None
         return create_draft(user, body, row[0], spec, key)
+
+    def verify_import(db, user, profile, connection, plan):
+        if profile["engine"] != "duckdb":
+            return
+        from .monitoring import confirmed_import
+        version = confirmed_import(state.source_profile(user, profile))
+        for entry in plan:
+            previous = db.execute("""SELECT confirmed_input FROM custom_rules
+                WHERE rowid=? AND connection_id=? AND enabled=1""", (entry["id"], connection)).fetchone()
+            if not version or not previous or previous[0] != version:
+                raise error(409, "Версия выгрузки изменилась или не подтверждена. Сверьте срезы и повторите проверку.")
+            entry["input_version"] = version
 
     def create_draft(user, body, stored, spec, key=None):
         profile = json.loads(stored)
@@ -157,12 +288,25 @@ def install_rule_routes(app, server, owner, error):
                               WHERE c.user_id=? AND interval_seconds IS NULL""", (user,)).fetchone()[0]
             if n >= 50:
                 raise error(429, "Слишком много черновиков. Повтори через 10 минут.")
+            if not db.execute("SELECT 1 FROM connections WHERE id=? AND user_id=? AND profile=?",
+                              (body.id,user,stored)).fetchone():
+                raise error(409, "Источник изменился. Открой профиль ещё раз.")
+            others=timeline.active(db,body.id,body.table)
+            if getattr(body,"replaces",None):
+                spec["replaces"]=body.replaces
+                spec["plan"]=timeline.replacement(spec,body.replaces,others)
+                verify_import(db,user,profile,body.id,spec["plan"])
+                for entry in spec["plan"]:
+                    others.pop(entry["id"])
+            conflict=timeline.conflict_text(spec,others.values())
             saved = db.execute("""INSERT INTO custom_rules(token,connection_id,table_name,spec,expires,secret_key)
                 SELECT ?,id,?,?,?,? FROM connections WHERE id=? AND user_id=? AND profile=?""",
                 (token, body.table, json.dumps(spec, ensure_ascii=False), time.time()+600, key, body.id, user, stored))
             if not saved.rowcount:
                 raise error(409, "Источник изменился. Открой профиль ещё раз.")
-        return {**spec, "token": token, "source": f'{profile["label"]} · {profile["schema"]}.{body.table}',
+        plan = spec.pop("plan", [])
+        return {**spec, "token": token, "affected":[x["day"] for x in plan],
+                "conflict":conflict, "source": f'{profile["label"]} · {profile["schema"]}.{body.table}',
                 "credential_env": key if key and not os.getenv(key) else None}
 
     @app.post("/api/rules/finance")
@@ -197,7 +341,7 @@ def install_rule_routes(app, server, owner, error):
         with state.transaction() as db:
             db.row_factory = sqlite3.Row
             db.execute("BEGIN IMMEDIATE")
-            rule = db.execute("""SELECT r.*, c.profile FROM custom_rules r JOIN connections c ON c.id=r.connection_id
+            rule = db.execute("""SELECT r.rowid AS rid,r.*, c.profile FROM custom_rules r JOIN connections c ON c.id=r.connection_id
                               WHERE r.token=? AND c.user_id=?""", (body.token, user)).fetchone()
             if not rule:
                 raise error(404, "Правило не найдено.")
@@ -213,9 +357,31 @@ def install_rule_routes(app, server, owner, error):
                 raise error(409, "Состояние правила изменилось. Обнови список.")
             enabled = action != "pause"
             if enabled:
+                ref=spec.get("evidence")
+                if ref and corpus.citation(corpus.ROOT,ref["id"])!=ref:
+                    raise error(409,"Источник изменился. Сверьте редакцию и создайте новый черновик.")
                 key = rule["secret_key"]
                 if key and not os.getenv(key):
                     raise error(409, "Для фоновой проверки задай переменную сервера " + key)
+                connection,table=rule["connection_id"],rule["table_name"]
+                if action=="confirm" and spec.get("plan"):
+                    active=timeline.active(db,connection,table)
+                    plan=timeline.replacement(spec,spec["replaces"],active)
+                    verify_import(db,user,json.loads(rule["profile"]),connection,plan)
+                    if plan!=spec["plan"]:
+                        raise error(409,"Набор срезов изменился. Повторите предпросмотр.")
+                    for entry in plan:
+                        i=entry["id"]
+                        replacement=timeline.for_slice(spec,entry["day"])
+                        db.execute("""UPDATE custom_rules SET spec=?,secret_key=?,interval_seconds=?,next_at=?,
+                            confirmed_input=NULL,status='pending',checked_at=NULL,failures=0,detail=''
+                            WHERE rowid=? AND connection_id=?""",
+                            (json.dumps(replacement,ensure_ascii=False),key,interval,time.time(),i,connection))
+                        timeline.edition(db,connection,i,replacement)
+                    for entry in plan:
+                        support.register(db,connection,table,entry["id"],timeline.for_slice(spec,entry["day"]))
+                    db.execute("DELETE FROM custom_rules WHERE token=?",(body.token,))
+                    return {"enabled":True,"queued":[x["day"] for x in plan]}
                 count = db.execute("""SELECT count(*) FROM custom_rules r JOIN connections c ON c.id=r.connection_id
                                     WHERE c.user_id=? AND r.enabled=1""", (user,)).fetchone()[0]
                 if count >= 32:
@@ -228,6 +394,10 @@ def install_rule_routes(app, server, owner, error):
             db.execute("""UPDATE custom_rules SET enabled=?, interval_seconds=?, next_at=?, status=?,
                         failures=0,detail='',confirmed_input=NULL WHERE token=?""",
                        (enabled, interval, time.time(), "pending" if enabled else "paused", body.token))
+            if action=="confirm":
+                timeline.edition(db,connection,rule["rid"],spec)
+            if enabled:
+                support.register(db,connection,table,rule["rid"],spec)
         return {"enabled": enabled}
 
     @app.post("/api/rules/confirm")
@@ -247,7 +417,9 @@ def install_rule_routes(app, server, owner, error):
         user = owner(request)
         with state.transaction() as db:
             db.row_factory = sqlite3.Row
-            rows = db.execute("""SELECT token, connection_id AS id, table_name AS 'table',
+            rows = db.execute("""SELECT r.rowid AS rule_id, token, connection_id AS id, table_name AS 'table',
+                    json_extract(spec,'$.report_date') AS report_date,json_extract(spec,'$.valid_from') AS valid_from,
+                    json_extract(spec,'$.valid_to') AS valid_to,
                     json_extract(profile,'$.label') AS label, json_extract(spec,'$.summary') AS summary,
                     json_extract(spec,'$.scope') AS scope, status, detail, checked_at, failures, interval_seconds,
                     CASE WHEN enabled THEN next_at END AS next_at FROM custom_rules r

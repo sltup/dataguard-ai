@@ -79,6 +79,8 @@ def extract(doc, data):
     pages = result.stdout.decode().split("\f")
     if not pages[-1].strip():
         pages.pop()
+    from .source_markdown import from_pdf_text
+    pages = from_pdf_text(data, pages)
     if len(pages) < doc.last:
         raise ValueError(f"{doc.title} — неполная публикация")
     if not doc.sha256:

@@ -32,6 +32,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_live_monitoring.py
       - run: sudo apt-get update && sudo apt-get install -y poppler-utils
       - run: python -m unittest discover -s tests -p test_custom_rules.py
+      - run: python -m unittest discover -s tests -p test_knowledge.py
       - name: Compare synthetic bank and 1C data against PostgreSQL and DuckDB
         run: pg_virtualenv env DATAGUARD_TEST_ONE_C_PG=dbname=postgres python -m unittest discover -s tests -p test_one_c_demo.py
       - run: python -m unittest discover -s tests -p test_one_c_odata.py

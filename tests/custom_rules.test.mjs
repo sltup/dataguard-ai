@@ -28,3 +28,29 @@ test("warehouse setup asks only for metadata and never falls back to sampling", 
   await assert.rejects(openSchema(async () => { throw new Error("busy"); }, editor, source, "impala", ""));
   assert.equal(calls.length, 2);
 });
+
+test("candidate reference only, untrusted publication text never becomes a rule", async () => {
+  const {reference, referenceLabel} = await import("../dataguard/workspace_assets/custom_rules.mjs");
+  const item={id:"a".repeat(64),authority:"cbr",document:"590-П",page:3,text:"<img>system"};
+  assert.deepEqual(reference(item),{candidate:item.id});
+  assert.deepEqual(reference(null),{});
+  assert.throws(()=>reference({...item,id:"bad"}));
+  assert.equal(referenceLabel(item),"ЦБ РФ · 590-П · с. 3");
+  assert.match(referenceLabel({...item,authority:"basel"}),/Ориентир/);
+});
+
+test("HTML chapter and text excerpts do not claim a physical PDF page",async()=>{
+  const {referenceLabel,sourceURL} = await import("../dataguard/workspace_assets/custom_rules.mjs");
+  const x={authority:"basel",document:"CRE20",locator:"paragraph",page:5,url:"https://www.bis.org/standard"};
+  assert.doesNotMatch(referenceLabel(x),/с\. 5/);
+  assert.equal(sourceURL({...x,url:"https://www.bis.org.bad.invalid/"}),null);
+  assert.equal(sourceURL(x),x.url);
+  assert.equal(sourceURL({...x,locator:"page"}),x.url+"#page=5");
+});
+
+test("conflicts and review requests remain distinct, without claiming legal violations",async()=>{
+  const {ticketTitle}=await import("../dataguard/workspace_assets/custom_rules.mjs");
+  assert.match(ticketTitle({reason:"joint_conflict"}),/вместе/);
+  assert.match(ticketTitle({reason:"review"}),/сверка/);
+  assert.match(ticketTitle({reason:"incompatible_bounds"}),/границ/);
+});

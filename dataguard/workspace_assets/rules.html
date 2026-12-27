@@ -1,0 +1,59 @@
+<!doctype html><html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@HASH@'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>DataGuard · Карта проверок</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#113e35;background:#f3f6f3;font:16px/1.5 system-ui}
+header{background:#053d35;color:white}header>div,main{max-width:1120px;padding:28px;margin:auto}small{font-weight:620;font-size:13px;letter-spacing:.04em}
+h1{font-size:clamp(28px,4vw,48px);letter-spacing:-.04em;margin:20px 0 6px}header p{margin:0 0 22px;color:#c7e4dc}
+input,select,button{padding:12px 14px;font:inherit;border:1px solid #d5e0dc;border-radius:12px;background:white;color:inherit;min-width:0}
+form{display:flex;flex-wrap:wrap;gap:10px;color:#16483a}input[type=search]{flex:1;min-width:190px}
+#results{display:grid;grid-template-columns: minmax(0,2fr) minmax(0,3fr);gap:22px}
+aside{display:grid;gap:8px;max-height:62vh;overflow:auto;align-content:start}button{cursor:pointer;text-align:left;overflow-wrap:anywhere}
+button[aria-pressed=true]{background:#d9f4e3;border-color:#228866}strong,span{display:block}button span,.hint{color:#526a63;font-size:14px}
+article{background:white;border:1px solid #dee8e1;padding:22px 26px;border-radius:20px;align-self:start;overflow-wrap:anywhere}
+article div{position:relative;padding:0 0 20px 22px;border-left:2px solid #c6e8d4}article div:before{content:"";position:absolute;left:-7px;top:6px;border-radius:50%;width:12px;height:12px;background:#158260}
+article div:last-child{border-color:transparent;padding-bottom:0}article small{color:#09715c}h2{font-size:22px;margin:0 0 20px}
+@media(max-width:700px){#results{grid-template-columns:1fr}aside{max-height:205px}main,header>div{padding:16px}article{padding:18px}}
+</style></head>
+<body><header><div><small>DataGuard AI　/　Локальный каталог</small>
+<h1>Карта проверок</h1><p>Выберите правило, чтобы увидеть его основание, период расчёта и нужные данные.</p>
+<form><input type="search" id="q" placeholder="Например, Н6, ипотека, 1600" aria-label="Поиск">
+<select id="org" aria-label="Источник"><option value="">Все источники</option></select>
+<input type="date" id="day" aria-label="Дата отчёта"></form></div></header>
+<main><p id="count" role="status"></p><section id="results"><aside></aside><article></article></section>
+<p class="hint">Показаны периоды, поддерживаемые программой. Юридическую силу и применимость к организации проверьте по оригиналу. Личные правила и заявки доступны только в приложении.</p></main>
+<script type="application/json" id="data">@RULES@</script>
+<script>
+"use strict";
+const rules=JSON.parse(document.querySelector("#data").textContent), $=s=>document.querySelector(s);
+const groups={cbr:"Банк России",minfin:"Минфин",fns:"ФНС",basel:"Basel · ориентир"};
+const names={universal:"Универсальная лицензия",basic:"Базовая лицензия",systemic:"СЗКО",systemic_group:"Группа с СЗКО",group:"Банковская группа",basel:"Ориентиры Basel",f0503737:"Бюджетные и автономные учреждения",vat:"НДС · раздел 3",balance:"Бухгалтерский баланс",flow:"Движение денежных средств",profits:"Финансовые результаты",payment_days:"Платежи",mpl_universal:"Универсальная лицензия",mpl_mfo:"МФО"};
+for(const [id,title] of Object.entries(groups))$("#org").add(new Option(title,id));
+const add=(el,tag,text)=>{const a=document.createElement(tag);a.textContent=text;el.append(a);return a};
+const label=r=>r.kind==="threshold"?r.code+" · "+r.title+" "+r.bound+"%":r.title;
+function apply(){
+ const query=$("#q").value.trim().toLowerCase(),auth=$("#org").value,d=$("#day").value;
+ const list=$("aside"), detail=$("article");list.replaceChildren();detail.replaceChildren();
+ for(const r of Object.values(rules)){
+  if(auth&&auth!==r.authority||d&&(d<r.valid_from||d>=r.valid_to))continue;
+  if(d&&r.kind==="formula"&&r.scope!=="f0503737"&&!(r.scope==="vat"?["03-31","06-30","09-30","12-31"]:["12-31"]).includes(d.slice(5)))continue;
+  if(![label(r),r.document,r.clause,names[r.scope],...r.fields].join(" ").toLowerCase().includes(query))continue;
+  const btn=add(list,"button","");add(btn,"strong",label(r));add(btn,"span",groups[r.authority]+" · "+names[r.scope]);
+  btn.onclick=()=>{
+   for(const b of list.children)b.setAttribute("aria-pressed",String(b===btn));
+   detail.replaceChildren();add(detail,"h2",label(r));
+   const stage=(title,text)=>{const box=add(detail,"div","");add(box,"small",title);add(box,"span",text)};
+   stage("01　Основание",r.document+" · "+r.clause);
+   stage("02　Периметр",names[r.scope]+" · с "+r.valid_from+" до "+r.valid_to+" (не включая)");
+   stage("03　Поля",r.fields.join(", "));
+   stage("04　Проверка","Полнота данных → "+({threshold:"сравнение с порогом",formula:"сверка по формуле",mpl:"доли групп",payment:"срок предъявления"})[r.kind]);
+   stage("05　Представления","Колонки или пары «код — значение» · таблица, JSON, JSONL, XML");
+  };
+ }
+ $("#count").textContent="Найдено конфигураций · "+list.children.length;
+ detail.hidden=!list.children.length;list.firstChild?.click();
+}
+$("form").addEventListener("submit",e=>e.preventDefault());
+$("form").oninput=apply;apply();
+</script></body></html>

@@ -239,6 +239,12 @@ body:has(#signed-in:not([hidden])) .workspace { max-width: 1800px; padding: 26px
 #rule-editor summary { color: var(--accent); }
 #rule-text { width: 100%; padding: 12px; border: 1px solid var(--edge); border-radius: 12px; color: var(--text); font: inherit; font-size: 16px; resize: vertical; }
 #rule-form .actions { gap: 12px; }
+#rule-library { margin: 10px 0; padding: 12px; background: #f3f7f5; border-radius: 12px; }
+#rule-matches { max-height: 340px; overflow: auto; overflow-wrap: anywhere; }
+#rule-matches article { background: white; margin-bottom: 10px; padding: 14px; border-radius: 10px; }
+#rule-matches a { margin-inline: 12px; color: #15583a; display: inline-block; font-size: 14px; }
+#rule-matches p { margin: 8px 0; font-size: 14px; line-height: 1.5; }
+#rule-reference:not([hidden]) { display:flex; flex-wrap:wrap; gap: 12px; align-items:center; padding:12px; color:#15583a; background:#e9f6ef; border-radius:12px; }
 #rule-form label[for="rule-file"] { cursor: pointer; color: var(--text); }
 #rule-form .rule-upload { position: absolute; width: 1px; min-height: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 #rule-form label:has(+ input:focus-visible) { outline: 2px solid var(--accent); }
@@ -641,3 +647,11 @@ body:has(#signed-in:not([hidden])) .workspace { max-width: 1800px; padding: 26px
 #finance-findings>div { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; background:#edf8f3; font-size:14px; margin:6px 0; padding:12px; border-radius:10px }
 #finance-findings>[data-attention=true] { background:#fff0df; color:#893414 }
 #finance-findings span { font-size:13px }
+.ticket-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr)); gap:14px; padding:16px; }
+.ticket-grid article { background:#f6faf8; border:1px solid var(--edge); border-radius:16px; padding:18px; overflow-wrap:anywhere; }
+.ticket-grid article strong { display:block; font-size:17px }
+.ticket-grid p { margin:8px 0 12px; line-height:1.55; }
+.ticket-grid small { color:#526960; display:block; margin-bottom:12px; }
+.ticket-grid select { max-width:100%; margin-bottom:8px; }
+#rule-validity,#rule-archive { padding:12px; border:1px solid var(--edge); border-radius:12px; }
+#rule-history { max-height:330px; overflow:auto; }

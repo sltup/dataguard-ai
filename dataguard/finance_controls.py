@@ -74,7 +74,7 @@ def formulas(form):
     if form == "f0503737":
         for col in "456789":
             yield "450_c"+col,"difference",["010_c"+col,"200_c"+col]
-        for line in ("010","200","500","590","591","592","731","732"):
+        for line in ("010","200","500","590","591","592"):
             yield line+"_c9","sum",[line+"_c"+c for c in "5678"]
         for line in ("010","200","500"):
             yield line+"_c10","difference",[line+"_c4",line+"_c9"]

@@ -74,6 +74,24 @@ def examples(kind, threshold, op, unit):
 
 def interpret(text, columns, engine, day_column="", day="", advise=False):
     text = clean(text)
+    pair = re.fullmatch(r'Сумма «([^«»\n]+)» и «([^«»\n]+)» (.+)', text, re.I)
+    if pair:
+        a,b,condition=pair.groups()
+        if a==b or advise:
+            return clarify("Для суммы нужны два разных поля и точное условие без подсказки модели.")
+        types=dict(columns)
+        for name in (a,b):
+            kind=types.get(name,"").lower()
+            dec=re.fullmatch(r"(?:decimal|numeric)\((\d+), *(\d+)\)",kind)
+            exact=dec and int(dec[2])<=9 and int(dec[1])-int(dec[2])<=28
+            if sum(n==name for n,_ in columns)!=1 or not (kind in ("tinyint","smallint","int","integer","bigint") or exact):
+                return clarify("Уточните числовые поля суммы. Нужны целые или точные десятичные значения.")
+        result=interpret(f"Значение «{a}» "+condition,columns,engine,day_column,day)
+        if result["status"]=="ready":
+            result.update(kind="sum",second=b,summary=f"Сумма «{a}» и «{b}» {result['op']} {result['limit']}",
+                          policy="Сумма двух полей в одной строке. Сверьте единицы. Любой NULL нарушает условие.")
+            result["types"][b]=types[b]
+        return result
     match = CLAUSE.fullmatch(normalize_clause(text))
     if not match:
         return clarify("Укажи одно условие с точным именем поля, знаком и порогом. "
@@ -145,6 +163,12 @@ def aggregate(engine, metadata, spec):
     field = identifier(spec["field"], engine)
     if kind == "null_share":
         return f"COUNT({field})"
+    if kind == "sum":
+        if spec.get("second") not in spec["types"]:
+            raise SourceInputError("Не найдено второе поле суммы.")
+        second=identifier(spec["second"],engine)
+        total=f"CAST({field} AS DECIMAL(37,9)) + CAST({second} AS DECIMAL(37,9))"
+        return f"COUNT(CASE WHEN {field} IS NULL OR {second} IS NULL OR ({total}) {INVERSE[spec['op']]} {spec['limit']} THEN 1 END)"
     invalid = f"{field} IS NULL"
     if spec["types"][spec["field"]].lower() in ("float", "real", "double", "double precision"):
         cast = "STRING" if engine == "impala" else "VARCHAR"
@@ -205,7 +229,7 @@ def assess(spec, total, count):
     kind, op, limit = spec["kind"], spec["op"], spec["limit"]
     if kind != "rows" and not total:
         return {"status": "unknown", "detail": "Нет строк для оценки условия."}
-    if kind == "value":
+    if kind in ("value","sum"):
         passed = count == 0
         detail = f"Нарушений {count} из {total} строк."
     else:

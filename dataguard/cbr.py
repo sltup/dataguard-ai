@@ -286,6 +286,8 @@ def pages(data, cache):
     parts = result.stdout.decode().split("\f")
     if parts and not parts[-1].strip():
         parts.pop()
+    from .source_markdown import from_pdf_text
+    parts = from_pdf_text(data, parts)
     texts = [normalize(t) for t in parts]
     save(path, gzip.compress(json.dumps(texts, ensure_ascii=False).encode(), compresslevel=2))
     return texts

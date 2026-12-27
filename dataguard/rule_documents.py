@@ -70,6 +70,8 @@ def pdf(data):
                        stderr=subprocess.DEVNULL, env={"PATH": os.defpath})
         output.seek(0)
         pages = output.read(131072).decode().rstrip("\n").removesuffix("\f").split("\f")
+    from .source_markdown import from_pdf_text
+    pages = from_pdf_text(data, pages)
     if len(pages) > 5 or any(not page.strip() for page in pages):
         raise ValueError
     return "\n".join(pages)
