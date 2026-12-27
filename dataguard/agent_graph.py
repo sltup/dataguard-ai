@@ -10,6 +10,7 @@ from .agent_history import intent, locate_sheet, recall, safe_question
 from .agent_provider import external_selection, topics
 from .agent_tables import read_sheet, sheet_plan
 from .regulations import check_sheet, lookup_with_hint
+from .reporting_guides import references
 from .investigations import evidence_for, investigation_answer
 
 
@@ -18,6 +19,7 @@ class AgentState(TypedDict, total=False):
     query: dict
     facts: list[dict]
     examples: list[dict]
+    discovery: dict
     revision: int
     retrieval: str
     status: str
@@ -40,7 +42,13 @@ def route(state):
         return "history"
     if re.match(r"^(?:сумма по\b|сколько строк\b|число строк\b|най(?:ди|ти)\s+[«“\"])", query["question"], re.I):
         return "sheet"
-    return "sheet" if sheet_plan(query["question"]) else "projects"
+    if sheet_plan(query["question"]):
+        return "sheet"
+    if not query.get("project"):
+        from .discovery import readings
+        if references(query["question"]) or any(readings(query["question"])):
+            return "library"
+    return "projects"
 
 
 def build_graph(server, error_type):
@@ -72,6 +80,8 @@ def build_graph(server, error_type):
         return {"facts": recall(workspace, state["owner"], state["query"]), "retrieval": "history"}
 
     def library(state):
+        from . import regulatory_corpus
+        from .discovery import discover
         examples = []
         facts, hint = lookup_with_hint(state["query"]["question"], examples=examples)
         if examples and not facts:
@@ -84,7 +94,9 @@ def build_graph(server, error_type):
             elif url.startswith("https://www.bis.org/"):
                 item = dict(item, framework="basel")
             labelled.append(item)
-        return {"facts": labelled, "retrieval": "regulations", "hint": hint, "examples": examples}
+        review=discover(regulatory_corpus.ROOT,state["query"]["question"],limit=5)
+        return {"facts": labelled, "retrieval": "regulations", "hint": hint, "examples": examples,
+                "discovery":review}
 
     def sheet(state):
         query = state["query"]
@@ -111,7 +123,7 @@ def build_graph(server, error_type):
     def compose(state):
         query, facts = state["query"], state["facts"]
         branch = route(state)
-        if query.get("regulation"):
+        if query.get("regulation") or branch == "library":
             return {"mode": "regulations", "selected": list(range(len(facts)))}
         if branch == "sheet":
             return {"mode": "duckdb", "selected": [0] if facts else []}
@@ -169,6 +181,7 @@ def build_graph(server, error_type):
         return {"result": {"status": status, "decision": "select" if evidence else "unknown",
                            "mode": state["mode"], "retrieval": state["retrieval"],
                            "answer": answer, "evidence": evidence, "hint": state.get("hint"),
+                           **({"discovery": state["discovery"]} if "discovery" in state and status=="ready" else {}),
                            **({"examples": state["examples"]} if state.get("examples") and status=="ready" else {})}}
 
     graph = StateGraph(AgentState)

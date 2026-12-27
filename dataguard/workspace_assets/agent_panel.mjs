@@ -1,4 +1,6 @@
-export function setupAgentPanel({ search, openSource, loadModels, view = document }) {
+import {reviewPanel} from "./discovery.mjs";
+
+export function setupAgentPanel({ search, discover, openSource, loadModels, view = document }) {
   const el = (id) => view.getElementById(id);
   const panel = el("workspace-agent");
   const launcher = el("agent-launcher");
@@ -70,6 +72,7 @@ export function setupAgentPanel({ search, openSource, loadModels, view = documen
   let incident = null;
   let opener = launcher;
   let pending = null;
+  let reviewVersion = 0;
 
   function close(restoreFocus = false) {
     resetExternal();
@@ -109,6 +112,7 @@ export function setupAgentPanel({ search, openSource, loadModels, view = documen
 
   function clearAnswer() {
     resetExternal();
+    reviewVersion++;
     pending?.abort();
     pending = null;
     submit.disabled = false;
@@ -226,7 +230,7 @@ export function setupAgentPanel({ search, openSource, loadModels, view = documen
 
   const trustedSource = /^https:\/\/((?:www\.)?cbr\.ru|www\.bis\.org|legalacts\.ru\/doc|minfin\.gov\.ru\/common\/upload\/library)\//;
 
-  function showAnswer(response) {
+  function showAnswer(response,query) {
     status.textContent = response.status === "indexing"
       ? "Обновляю индекс проектов. Повтори поиск через несколько секунд."
       : response.decision === "unknown" ? "Не знаю. " + (response.hint || "Недостаточно фактов для ответа.")
@@ -382,7 +386,15 @@ export function setupAgentPanel({ search, openSource, loadModels, view = documen
       item.append(details);
       results.append(item);
     }
-    results.hidden = !response.evidence.length && !response.examples?.length;
+    if (response.discovery) {
+      if (response.hint && response.evidence.length) status.textContent+=" "+response.hint;
+      const version=reviewVersion;
+      const block=view.createElement("li");
+      const pane=reviewPanel(view,block,response.discovery,{query},discover,()=>account && version===reviewVersion);
+      pane.open=!response.evidence.length;
+      results.append(block);
+    }
+    results.hidden = !response.evidence.length && !response.examples?.length && !response.discovery;
   }
 
   form.addEventListener("submit", async (event) => {
@@ -405,6 +417,8 @@ export function setupAgentPanel({ search, openSource, loadModels, view = documen
     results.replaceChildren();
     results.hidden = true;
     const { question, project } = form.elements;
+    const query=question.value.trim();
+    reviewVersion++;
     const model = !regulation.value && !source && models.get(choice.value);
     const sendExternal = !incident && ["gemini","external"].includes(model?.provider);
     resetExternal();
@@ -418,7 +432,7 @@ export function setupAgentPanel({ search, openSource, loadModels, view = documen
         use_model: model?.provider === "ollama",
         ...(sendExternal ? { provider: model.provider, model: model.model } : {}),
       }, request.signal);
-      if (pending === request) showAnswer(response);
+      if (pending === request) showAnswer(response,query);
     } catch (error) {
       if (pending === request) status.textContent = error.message || "Не удалось получить ответ.";
     } finally {

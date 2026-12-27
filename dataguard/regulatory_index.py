@@ -65,7 +65,8 @@ def download(doc):
 
 def normalize(text):
     text = unicodedata.normalize("NFKC", text)
-    text = re.sub(r"(?<=\w)[\u00ad-]\s*\n(?=\w)", "", text)
+    text = re.sub(r"(?<=\d)[\u00ad-]\s*\n\s*(?=\w)", "-", text)
+    text = re.sub(r"(?<=[^\W\d_])[\u00ad-]\s*\n(?=\w)", "", text)
     return " ".join(text.replace("\u00ad", "").split())
 
 

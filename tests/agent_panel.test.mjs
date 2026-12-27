@@ -512,3 +512,43 @@ test("amendment notes link to two pages of the same pinned PDF", async () => {
   const links=nodes.filter(n=>n.href).map(n=>n.href);
   assert.deepEqual(links,[2,5].map(p=>"/api/agent/cbr/42/"+sha256+".pdf#page="+p).concat(fact.url));
 });
+
+test("broad public review is distinct from an answer, paged, and drops late results after logout",async()=>{
+  const {view,el,question,submit}=workspace();
+  let resolvePage,requested;
+  const entry={authority:"cbr",match:"mention",document:"7334-У",page:1,text:"<img> см. 596-П",url:"javascript:noop"};
+  const discovery={total:6,offset:0,counts:{mention:6},items:[entry]};
+  const panel=setupAgentPanel({view,openSource(){},
+    search:async()=>({evidence:[],decision:"unknown",hint:"Нужна сверка.",discovery}),
+    discover:data=>new Promise(resolve=>{requested=data;resolvePage=resolve;})
+  });
+  const all=element=>[element,...(element.children||[]).flatMap(all)];
+  panel.setAccount("owner");
+  question.value="5 96-П";
+  submit();
+  await setImmediate();
+  const results=el("agent-search-results");
+  assert.equal(results.hidden,false);
+  assert.match(el("agent-search-status").textContent,/Не знаю/);
+  const elements=all(results);
+  assert.ok(elements.some(el=>el.textContent.includes("Упоминание")));
+  assert.ok(elements.some(el=>el.textContent.includes("<img> см.")));
+  assert.equal(elements.some(el=>el.href||el.textContent.includes("Связать")),false);
+  elements.find(el=>el.textContent==="Дальше").click();
+  assert.equal(requested.query,"5 96-П");
+  assert.equal(requested.offset,1);
+  panel.setAccount(null);
+  resolvePage({...discovery,items:[{...entry,text:"late"}]});
+  await setImmediate();
+  assert.equal(results.children.length,0);
+  assert.equal(all(results).some(el=>el.textContent==="late"),false);
+});
+
+test("model abstention distinguishes no suitable option from ambiguity and unavailable verifier",async()=>{
+  const {searchVerdict}=await import("../dataguard/workspace_assets/discovery.mjs");
+  const items=[{id:"A",title:"Состав показателя"}];
+  assert.match(searchVerdict({decision:"none",items}),/нет подходящего/i);
+  assert.match(searchVerdict({decision:"unknown",items}),/не знаю/i);
+  assert.match(searchVerdict({agent:"unavailable",decision:"unknown",items}),/недоступ/i);
+  assert.match(searchVerdict({decision:"suggested",suggestion:"A",items}),/Состав показателя/);
+});

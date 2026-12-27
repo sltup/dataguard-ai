@@ -693,8 +693,8 @@
               <details id="rule-library">
                 <summary>Найти основание в документах</summary>
                 <form id="rule-search" class="workspace-form">
-                  <label>Слова из документа
-                    <input id="rule-query" type="search" required minlength="2" maxlength="120" placeholder="Например, ликвидность">
+                  <label>Свойство, номер или слова из документа
+                    <input id="rule-query" type="search" required minlength="2" maxlength="120" placeholder="Например, мгновенная ликвидность или 220- И">
                   </label>
                   <div class="actions">
                     <select id="rule-authority" aria-label="Источник требования">
@@ -704,7 +704,8 @@
                     </select>
                     <button class="secondary" type="submit">Найти</button>
                   </div>
-                  <p class="hint">Фрагменты требуют сверки с оригиналом. Проверьте редакцию и исключения, затем запишите одно условие своими словами.</p>
+                  <label class="inline"><input id="rule-verify-search" type="checkbox"> Уточнить выбор свойства у локальной модели</label>
+                  <p class="hint">Сверьте редакцию и исключения в первоисточнике. Связать с условием можно только фрагмент из раздела «Кандидаты на проверку».</p>
                   <div id="rule-matches" aria-live="polite"></div>
                 </form>
               </details>
@@ -931,6 +932,7 @@
               <option value="systemic">СЗКО вне группы</option>
               <option value="group">Группа · головной банк без статуса СЗКО</option>
               <option value="systemic_group">Группа · головной банк СЗКО</option>
+              <option value="settlement_group">Группа с головной РНКО · три специальных порога</option>
             </optgroup>
             <optgroup label="Отдельное справочное сравнение">
               <option value="basel">Basel · международные ориентиры</option>

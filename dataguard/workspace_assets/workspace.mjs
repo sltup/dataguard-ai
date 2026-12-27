@@ -25,6 +25,7 @@ const investigations = setupInvestigations({ api, perform, message, submitAnalys
 const agentPanel = setupAgentPanel({
   loadModels: () => api("agent/models"),
   search: (data, signal) => api("agent/search", data, signal),
+  discover: data => api("rules/discover",data),
   openSource: (fact) => perform(async () => {
     if (fact.kind === "sheet") {
       const profile = connections.find((item) => item.id === fact.ref && item.engine === "duckdb");

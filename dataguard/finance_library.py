@@ -88,7 +88,9 @@ def _fact(key, clause, text, digest=None):
 def _card(key, code, column):
     # Derive explanations from the executable rules so descriptions stay in sync.
     from .finance_controls import FORMS, compare, formulas
+    from .properties import BALANCE, BALANCE_ROLES, finance_case
     examples = []
+    meaning = []
     if code:
         for form, (source, _) in FORMS.items():
             if source != key:
@@ -97,10 +99,15 @@ def _card(key, code, column):
                 if target.split("_")[0] != code or column and not target.endswith("_c"+column):
                     continue
                 formula, _ = compare(target, op, parts, dict.fromkeys([target, *parts]))
-                examples.append(formula)
+                if op!="equal":
+                    examples.append(formula)
+                    meaning.append(finance_case(form,target,op,parts)["property"]["statement"].rstrip("."))
         if not examples:
             return []
-    text = ". ".join([*examples, CARDS[key]])
+    if key=="fsbu" and code in BALANCE_ROLES.values():
+        meaning.insert(0,BALANCE.title+". Сравните суммы одной организации за одну дату в одной версии и единицах. "
+                       "В форме итог актива указан в позиции 1600, итог пассива в позиции 1700")
+    text = ". ".join([*dict.fromkeys(meaning),*(["Проверка по полям формы"]+examples if examples else []),CARDS[key]])
     return [_fact(key, "Карточка DataGuard", text)]
 
 

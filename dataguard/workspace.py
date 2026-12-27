@@ -924,6 +924,7 @@ FILES = {
     "/one_c_files.mjs": (STATIC / "one_c_files.mjs", "text/javascript; charset=utf-8"),
     "/one_c_demo.mjs": (STATIC / "one_c_demo.mjs", "text/javascript; charset=utf-8"),
     "/custom_rules.mjs": (STATIC / "custom_rules.mjs", "text/javascript; charset=utf-8"),
+    "/discovery.mjs": (STATIC / "discovery.mjs", "text/javascript; charset=utf-8"),
     "/monitor_dashboard.mjs": (STATIC / "monitor_dashboard.mjs", "text/javascript; charset=utf-8"),
     "/schema_monitor.mjs": (STATIC / "schema_monitor.mjs", "text/javascript; charset=utf-8"),
     "/agent_panel.mjs": (STATIC / "agent_panel.mjs", "text/javascript; charset=utf-8"),

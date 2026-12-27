@@ -1,3 +1,6 @@
+import {referenceLabel,sourceURL,reviewPanel,searchVerdict} from "./discovery.mjs";
+export {referenceLabel,sourceURL};
+
 export function confirmation(draft, answer, seconds) {
   if (!draft || !["yes", "no"].includes(answer) || draft.boundary_ok !== (answer === "yes")) {
     throw new Error("На границе получается другой ответ. Проверь знак сравнения и исправь условие.");
@@ -20,24 +23,6 @@ export function reference(item) {
   if (!item) return {};
   if (!/^[a-f0-9]{64}$/.test(item.id)) throw new Error("Повторите поиск источника.");
   return {candidate:item.id};
-}
-
-export function referenceLabel(item) {
-  const name = {cbr:"ЦБ РФ",minfin:"Минфин",fns:"ФНС",basel:"Ориентир Basel"}[item.authority];
-  const place = item.locator === "paragraph" ? "фрагмент главы " : item.locator === "text" ? "фрагмент " : "с. ";
-  return name + " · " + item.document + " · " + place + item.page;
-}
-
-export function sourceURL(item) {
-  try {
-    const url = new URL(item.url);
-    if (url.protocol !== "https:" || url.username || url.password ||
-        !["cbr.ru","www.cbr.ru","minfin.gov.ru","www.bis.org","legalacts.ru"].includes(url.host)) return null;
-    if (item.locator === "page" && Number.isSafeInteger(item.page)) url.hash = "page=" + item.page;
-    return url.href;
-  } catch {
-    return null;
-  }
 }
 
 export function ticketTitle(ticket) {
@@ -137,11 +122,43 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
     const version = ++searchVersion;
     matches.textContent = "Ищу в локальной библиотеке…";
     try {
-      const {items} = await api("rules/candidates", {
-        query: el("query").value.trim(), authority: el("authority").value || null
-      });
+      const params={query:el("query").value.trim(),authority:el("authority").value || null};
+      const [conditions,properties,archive]=await Promise.allSettled([
+        api("rules/candidates",params),
+        api("rules/search",{...params,verify:el("verify-search").checked}),
+        api("rules/discover",{...params,limit:5})
+      ]);
       if (version !== searchVersion || !source) return;
-      matches.textContent = items.length ? "" : "В локальной подборке совпадений нет.";
+      matches.replaceChildren();
+      const line=(container,tag,text)=>{
+        const part=document.createElement(tag);
+        part.textContent=text;
+        container.append(part);
+        return part;
+      };
+      if (properties.status==="fulfilled") {
+        const result=properties.value;
+        line(matches,"strong",searchVerdict(result));
+        if (result.items.length) {
+          const variants=line(matches,"details","");
+          line(variants,"summary","Свойства и признаки совпадения · "+result.items.length);
+          for (const property of result.items) {
+            const row=line(variants,"article","");
+            line(row,"strong",property.title);
+            line(row,"p",property.statement);
+            line(row,"small",property.matched.join(" · "));
+          }
+        }
+      } else line(matches,"p","Поиск по свойствам недоступен.");
+      const items=conditions.value?.items || [];
+      if (archive.status==="fulfilled") {
+        const pane=reviewPanel(document,matches,archive.value,params,data=>api("rules/discover",data),
+          ()=>version===searchVersion && Boolean(source));
+        pane.open=!items.length;
+      } else line(matches,"p","Широкий поиск по архиву недоступен.");
+      line(matches,"h4","Кандидаты на проверку · "+items.length);
+      if (!items.length) line(matches,"p",conditions.status==="fulfilled"?
+        "Фрагментов для привязки нет. Посмотрите похожие места в архиве.":"Подбор условий временно недоступен.");
       for (const item of items) {
         const row = document.createElement("article");
         const heading = document.createElement("strong");

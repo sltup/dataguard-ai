@@ -8,6 +8,14 @@ from dataguard.regulatory_index import DOCUMENTS, build, download, extract, sear
 
 
 class RegulationsTest(unittest.TestCase):
+    def test_group_disclosure_does_not_confuse_dbf_code_separator_with_duplicate_suffix(self):
+        # Form 805 uses H20_2 as the reporter's code. A second alias is still a duplicate.
+        values=self.results("group",{"H20_2":"10.90","H20.1":"10.65","H20_4":None})
+        self.assertEqual(values["Н20.2"]["status"],"within")
+        self.assertEqual(values["Н20.4"]["status"],"missing")
+        doubled=self.results("group",{"H20_2":"10.90","Н20.2":"10.90"})
+        self.assertEqual(doubled["Н20.2"]["status"],"invalid")
+        self.assertEqual(self.results("basic",{"Н6":2,"Н6_2":2})["Н6"]["status"],"invalid")
     def test_examples_are_not_basel_requirements(self):
         import sqlite3
         from contextlib import closing

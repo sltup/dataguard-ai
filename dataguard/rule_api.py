@@ -74,6 +74,7 @@ class FinancialReport(Source):
     organization: str = Field(max_length=32)
     form: str = Field(max_length=16)
     day: str = Field(max_length=10)
+    fields: dict[str,str] | None = Field(default=None,max_length=9,repr=False)
 
 
 class SchemaRequest(Source):
@@ -106,6 +107,19 @@ class CandidateSearch(Body):
     query: str = Field(min_length=2,max_length=120)
     authority: Literal["minfin","cbr","basel","fns"] | None = None
     product: str | None = Field(default=None,max_length=32)
+
+
+class PropertySearch(CandidateSearch):
+    day: str | None = Field(default=None,max_length=10)
+    scope: str | None = Field(default=None,max_length=32)
+    verify: bool = False
+
+
+class DiscoverySearch(CandidateSearch):
+    query: str = Field(min_length=1,max_length=700,repr=False)
+    offset: int = Field(default=0,ge=0,le=10**8)
+    limit: int = Field(default=12,ge=1,le=50)
+    category: Literal["source","mention","alternative","text","example"] | None = None
 
 
 class Portfolio(Body):
@@ -195,6 +209,24 @@ def install_rule_routes(app, server, owner, error):
             result = rule_graph.run(body.key,body.day,body.format,body.payload,body.fields,body.layout,body.organization)
         except Exception:
             raise error(400,"Проверьте правило, периметр, дату и структуру одного наблюдения.") from None
+        if owner(request)!=user:
+            raise error(403,"Доступ изменился.")
+        return result
+
+    @app.post("/api/rules/search")
+    def search_properties(request: Request, body: PropertySearch):
+        from .property_search import search
+        user=owner(request)
+        result=search(**body.model_dump())
+        if owner(request)!=user:
+            raise error(403,"Доступ изменился.")
+        return result
+
+    @app.post("/api/rules/discover")
+    def discover(request: Request, body: DiscoverySearch):
+        from .discovery import discover
+        user=owner(request)
+        result=discover(corpus.ROOT,**body.model_dump())
         if owner(request)!=user:
             raise error(403,"Доступ изменился.")
         return result
@@ -326,6 +358,11 @@ def install_rule_routes(app, server, owner, error):
                 "organization":body.organization, "boundary_ok":True,
                 "summary":f"{name} · {doc['title']} · ред. {doc['edition']}",
                 "scope":f"{finance.ORGS[body.organization]} · {body.day} · отдельно по entity_id"}
+        if body.fields is not None:
+            if not body.fields or body.form!="balance":
+                raise error(400,"Уточните привязку итогов баланса.")
+            spec["fields"]={k:v.lower() for k,v in body.fields.items()}
+            spec["summary"]=finance.BALANCE.title+" · "+doc["title"]+" · п. 24"
         with server.jobs.monitor_slot(user, profile, body.id) as acquired:
             if not acquired:
                 raise error(409,"Подключение занято. Повтори проверку позже.")

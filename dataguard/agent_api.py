@@ -29,7 +29,7 @@ class AgentQuery(BaseModel):
     connection_id: int | None = Field(default=None, gt=0, lt=2**63)
     table: str | None = Field(default=None, min_length=1, max_length=120)
 
-    regulation: Literal["library", "basic", "universal", "systemic", "group", "systemic_group", "basel",
+    regulation: Literal["library", "basic", "universal", "systemic", "group", "systemic_group", "settlement_group", "basel",
                         "payment_days", "mpl_universal", "mpl_mfo"] | None = None
     product_confirmed: bool = False
     report_date: str | None = Field(default=None, pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")

@@ -387,6 +387,34 @@ class AgentRagTest(unittest.TestCase):
             empty = self.ask(question="НДС п. 99",regulation="library")
             self.assertFalse(empty.get("examples"))
 
+    def test_agent_discovery_review_candidates_do_not_become_answers_or_leave_the_server(self):
+        from dataguard import regulatory_corpus
+        from dataguard.source_markdown import markdown
+        root=Path(self.enterContext(TemporaryDirectory()))
+        regulatory_corpus.build(root,[
+            ("cbr","596-П","a"*64,markdown("a"*64,["Коэффициент стабильного фондирования."])),
+            ("cbr","220-И","b"*64,markdown("b"*64,["Определение нормативов."])),
+            ("cbr","96-П","c"*64,markdown("c"*64,["Другая тема."])),
+            ("cbr","1234-У","d"*64,markdown("d"*64,["См. Положение 5 96-П.","Пример расчёта 596-П."])),
+        ])
+        with patch.object(regulatory_corpus,"ROOT",root),patch("dataguard.agent_graph.external_selection") as external, \
+                patch("dataguard.agent_graph.investigation_answer") as local:
+            for q,n in (("5 96-П","596-П"),("596-Пначало другого предложения","596-П"),("220- И","220-И")):
+                for explicit in (True,False):
+                    answer=self.ask(question=q,regulation="library" if explicit else None,provider="external")
+                    self.assertEqual(answer["retrieval"],"regulations")
+                    self.assertEqual(answer["decision"],"select")
+                    self.assertTrue(answer["evidence"][0]["title"].startswith(n))
+                    self.assertEqual(answer["discovery"]["items"][0]["document"],n)
+                    self.assertNotIn("Другая тема",answer["answer"])
+                    self.assertNotIn("Пример",answer["answer"])
+            wrong=self.ask(question="59б-П",regulation="library")
+            self.assertEqual(wrong["decision"],"unknown")
+            self.assertEqual(wrong["discovery"]["items"][0]["match"],"alternative")
+            self.assertFalse(wrong["evidence"])
+            external.assert_not_called()
+            local.assert_not_called()
+
     def ask(self, **body):
         response = self.client.post("/api/agent/search", json=body)
         self.assertEqual(response.status_code, 200, response.text)
@@ -456,6 +484,15 @@ class AgentRagTest(unittest.TestCase):
             with patch.object(basel, "SNAPSHOT", folder / "wrong.pdf"):
                 basel.SNAPSHOT.write_bytes(b"%PDF-incorrect")
                 self.assertEqual(self.client.get(url).status_code, 503)
+
+    def test_settlement_group_can_be_selected_and_is_not_an_ordinary_bank_group(self):
+        book = self.upload(workbook([["date", "Н20.0", "Н21", "Н22"], ["2026-07-01", 11.6, 12, 0]]))
+        result = self.ask(question="Сверка", connection_id=book["id"], table="Платежи",
+                          regulation="settlement_group", report_date="2026-07-01")
+        flags = [r["code"] for r in result["evidence"] if r.get("signal") == "regulatory_threshold"]
+        self.assertCountEqual(flags, ["Н20.0", "Н21"])
+        html = (Path(__file__).parents[1] / "dataguard/workspace_assets/index.html").read_text()
+        self.assertRegex(html, r'<option value="settlement_group">[^<]*РНКО')
 
     def test_regulation_scope_separates_historical_jump_and_breach_without_future_data(self):
         rows = [[f"2026-{n:02}-01", 18 if n < 7 else 1800] for n in range(1, 13)]

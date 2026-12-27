@@ -179,9 +179,11 @@ class OfflineLibraryTest(unittest.TestCase):
         for q in ["ФСБУ 25/2018","ФСБУ 25","Минфин приказ 1157н","ФСБУ 4/2023 неизвестный термин"]:
             self.assertFalse(search(q, self.root),q)
 
-    def test_answer_begins_with_formula(self):
+    def test_answer_explains_the_property_before_its_signed_form_formula(self):
         answer = search("как проверить валовую прибыль", self.root)[0]["summary"]
-        self.assertTrue(answer.startswith("2100 = 2110 + 2120"), answer)
+        self.assertTrue(answer.startswith("Валовая прибыль равна выручке за вычетом себестоимости продаж."), answer)
+        self.assertIn("Проверка по полям формы. 2100 = 2110 + 2120", answer)
+        self.assertIn("со знаком минус", answer)
 
     def test_outdated_index_never_labeled_as_current_edition(self):
         for key, raw, question in [

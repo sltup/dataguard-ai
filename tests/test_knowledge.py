@@ -54,6 +54,132 @@ class CorpusTests(unittest.TestCase):
             self.assertEqual(search(root,"резерв"),[item])
 
 class GraphTests(unittest.TestCase):
+    def test_budget_statement_dates_not_every_day_of_the_calendar_year(self):
+        from dataguard.rule_graph import graph
+        from dataguard.finance_controls import perimeter
+        for day in ("2025-04-01","2025-07-01","2025-10-01","2026-01-01","2025-12-31"):
+            perimeter("budget","f0503737",day)
+            self.assertTrue(graph("f0503737",day)["nodes"])
+        for day in ("2025-01-01","2025-12-15","2026-01-02"):
+            self.assertFalse(graph("f0503737",day)["nodes"])
+            with self.assertRaises(ValueError):
+                perimeter("budget","f0503737",day)
+    def test_perimeters_and_case_specific_reasons_are_explicit(self):
+        from dataguard.rule_graph import catalog, run
+        from dataguard import regulations
+        self.assertIn("банком",regulations.SCOPES["group"].lower())
+        self.assertIn("РНКО",regulations.SCOPES["settlement_group"])
+        for key,value in (("Н20.0",9),("Н21",20),("Н22",50)):
+            def result(scope):
+                return run("cbr:"+scope+":"+key,"2026-03-31","table",[{key:value}])["status"]
+            self.assertEqual(result("group"),"within")
+            self.assertEqual(result("settlement_group"),"outside")
+        for case in catalog().values():
+            self.assertGreater(len(case["review"]),25)
+            self.assertTrue(case["method"])
+            self.assertNotIn("Проверить правило",case["review"])
+            if case["authority"]=="basel":
+                self.assertEqual(case["basis"],"benchmark")
+        self.assertIn("стресс",catalog()["basel:basel:LCR"]["review"].lower())
+        self.assertNotEqual(catalog()["cbr:mpl_universal:card"]["review"],
+                            catalog()["cbr:mpl_mfo:card"]["review"])
+
+    def test_vat_ambiguous_line_has_a_review_state_instead_of_a_false_pass_or_breach(self):
+        from dataguard.rule_graph import catalog,run
+        from dataguard.finance_controls import evaluate
+        key, = [k for k in catalog() if k.startswith("fns:vat:118-sum")]
+        data=dict.fromkeys(catalog()[key]["fields"],0)
+        data["003"]=20
+        data["010"]=10
+        def verify(amount):
+            data["118"]=amount
+            row={"r"+k:v for k,v in data.items()}
+            facts=evaluate([dict(row,entity_id="firm",date="2026-03-31")],"commercial","vat","2026-03-31")
+            hit=run(key,"2026-03-31","table",[data],organization="commercial")
+            return facts,hit
+        for total in (30,10):
+            facts,hit=verify(total)
+            self.assertEqual(hit["status"],"review")
+            self.assertEqual(facts["status"],"unknown")
+            self.assertIn("38.10",facts["detail"])
+            self.assertEqual(facts["breaches"],0)
+        self.assertEqual(verify(40)[0]["status"],"breach")
+        data["003"]=0
+        self.assertEqual(verify(10)[0]["status"],"pass")
+    def test_graph_distinguishes_properties_roles_configurations_and_results(self):
+        from dataguard.rule_graph import graph, catalog
+        data = graph()
+        nodes = {n["id"]:n for n in data["nodes"]}
+        properties = {k:n for k,n in nodes.items() if n["kind"] == "property"}
+        self.assertIn("property:balance.identity",properties)
+        self.assertLess(len(properties),len(catalog()))
+        connections = {(e["from"],e["type"],e["to"]) for e in data["edges"]}
+        for key,s in catalog().items():
+            identity="property:"+s["property_id"]
+            rule = properties[identity]
+            self.assertIn((identity,"tested_by",key),connections)
+            self.assertNotRegex(rule["title"],r"\d|[=<>≤≥]")
+            self.assertFalse({"fields","code","limit","scope","valid_from","threshold","status"} & rule.keys())
+            self.assertTrue(rule["roles"])
+            self.assertTrue(rule["statement"])
+            self.assertTrue(s["basis"])
+            self.assertTrue(s["mapping"])
+            self.assertEqual(set(rule["roles"]),set(s["mapping"]))
+            self.assertEqual(set(s["fields"]),{f for lst in s["mapping"].values() for f in lst})
+            for role in rule["roles"]:
+                self.assertIn((identity,"requires","role:"+s["property_id"]+":"+role),connections)
+        self.assertEqual(catalog()["cbr:basic:Н6"]["property_id"],catalog()["cbr:universal:Н6"]["property_id"])
+        self.assertNotEqual(catalog()["basel:basel:LEX"]["property_id"],catalog()["cbr:universal:Н6"]["property_id"])
+        self.assertEqual(catalog()["cbr:universal:Н1.1"]["product"],"capital")
+        self.assertEqual(catalog()["basel:basel:NSFR"]["product"],"liquidity")
+        for key,s in catalog().items():
+            if s["kind"]=="formula":
+                self.assertNotRegex(s["title"],r"\d+\s*=\s*\d+")
+            if s["kind"]=="threshold":
+                self.assertNotIn(s["title"],("Концентрация","Прочее"))
+
+    def test_balance_is_an_invariant_not_the_sum_of_one_field(self):
+        from dataguard.rule_graph import catalog,graph
+        from dataguard import finance_controls as finance
+        ids = [r for r in catalog().values() if r.get("property_id")=="balance.identity"]
+        binding, = ids
+        self.assertEqual(binding["operation"],"equal")
+        self.assertEqual(binding["mapping"],dict(assets_total=["1600"],liabilities_and_equity=["1700"]))
+        self.assertIn("24",binding["clause"])
+        identity = next(n for n in graph("balance")["nodes"] if n["id"]=="property:balance.identity")
+        self.assertNotIn("1600",str(identity))
+        self.assertNotIn("1700",str(identity))
+        self.assertNotIn(("1600","sum",["1700"]),list(finance.formulas("balance")))
+
+    def test_only_compare_one_report_across_rows_and_do_not_mix_units(self):
+        from dataguard.rule_graph import run
+        key="minfin:balance:1600-sum-1700"  # compatibility with bookmarks
+        def verify(rows):
+            return run(key,"2025-12-31","table",rows,layout="long",organization="commercial")
+        a = dict(code="1600",value=10,entity_id="unitA",date="2025-12-31",unit="RUB",currency="RUB",version=1)
+        b = dict(a,code="1700")
+        self.assertEqual(verify([a,b])["status"],"within")
+        for mismatch in (dict(entity_id="unitB"),dict(date="2024-12-31"),dict(unit="kRUB"),
+                         dict(unit=None),dict(currency="EUR"),dict(version=2),dict(branch="branchB")):
+            hit=verify([a,dict(b,**mismatch)])
+            self.assertEqual(hit["signal"],"data_quality",mismatch)
+            self.assertNotIn("unitA",str(hit))
+        c=dict(a,date="2024-12-31")
+        self.assertEqual(verify([c,dict(c,code="1700")])["signal"],"data_quality")
+
+    def test_semantic_roles_map_to_named_and_nested_financial_fields(self):
+        from dataguard.rule_graph import run
+        def check(fmt,rows,fields):
+            return run("balance.identity","2025-12-31",fmt,rows,fields=fields,organization="commercial")
+        mapping={"assets_total":"report.assets","liabilities_and_equity":"report.funding"}
+        for fmt, rows in (("json",'{"report":{"assets":"8.1","funding":"8.10"}}'),
+                          ("xml","<rows><row><report><assets>8.1</assets><funding>8.10</funding></report></row></rows>")):
+            self.assertEqual(check(fmt,rows,mapping)["status"],"within")
+        self.assertEqual(check("table",[dict(assets_total=1,liabilities_and_equity=2)],{})["status"],"outside")
+        self.assertEqual(check("table",[dict(r1600=100,r1700=100)],{})["status"],"within")
+        self.assertEqual(check("table",[dict(r1600=5,assets_total=6,r1700=5)],{})["signal"],"data_quality")
+        with self.assertRaises(ValueError):
+            check("table",[dict(x=1)],dict(assets_total="x",liabilities_and_equity="x"))
     def test_bad_date_does_not_echo_input(self):
         from dataguard.rule_graph import graph
         with self.assertRaisesRegex(ValueError,"Проверьте отчётную дату"):

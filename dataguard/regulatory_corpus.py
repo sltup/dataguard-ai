@@ -10,7 +10,7 @@ from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
-from . import cbr
+from . import cbr, discovery
 from .finance_library import DOCUMENTS as FINANCE
 from .regulatory_index import DOCUMENTS
 from .source_markdown import candidates, convert, quality, read_pages, write_doc
@@ -54,6 +54,7 @@ def build(root, sources):
                 CREATE INDEX by_fragment ON products(fragment);
                 CREATE TABLE stats(name PRIMARY KEY, count INTEGER);
             """)
+            db.executescript(discovery.SCHEMA)
             for authority, document, digest, doc, *meta in sources:
                 url,locator=meta or ("","page")
                 if url:
@@ -79,16 +80,20 @@ def build(root, sources):
                 stats["documents"] += 1
                 stats[authority] += 1
                 db.execute("INSERT INTO versions VALUES(?,?,?,?,?)", (*key,sum(counts.values()),counts["review"]+counts["empty"]))
+                number=discovery.add(db,key,doc,url,locator,PATTERNS,stats)
                 for i,item in enumerate(candidates(doc,english)):
                     content = item["text"]
                     identity = hashlib.sha256(json.dumps([*key,i,item],sort_keys=True).encode()).hexdigest()
                     row = db.execute("INSERT INTO fragments VALUES(?,?,?,?,?,?,?,?)",
                                      (content,*key,item["page"],identity,url,locator)).lastrowid
+                    if number and not discovery.outside(digest,item["page"]):
+                        db.execute("INSERT INTO rule_sources VALUES(?,?)",(number,row))
                     tags = [k for k,p in PATTERNS.items() if p.search(content)] or ["other"]
                     db.executemany("INSERT INTO products VALUES(?,?)",[(tag,row) for tag in tags])
                     stats["candidates"] += 1
             if not stats["documents"]:
                 raise ValueError("No verified Markdown files")
+            discovery.finish(db)
             db.executemany("INSERT INTO stats VALUES(?,?)", stats.items())
         os.replace(path, root/"index.sqlite3")
     return dict(stats)
@@ -105,24 +110,94 @@ def citation(root, key):
         with closing(sqlite3.connect(path,uri=True)) as db:
             db.row_factory=sqlite3.Row
             row=db.execute("SELECT id,authority,document,digest,page,url,locator FROM fragments WHERE id=? LIMIT 1",(key,)).fetchone()
-            if row:
+            if row and not discovery.outside(row["digest"],row["page"]):
                 return dict(row)
     return None
 
 
+def mentions(root,query,authority=None,product=None):
+    results=discovery.discover(root,query,authority,product,only_mentions=True)
+    return [dict(row,status="mention") for row in results["items"]]
+
+
 def search(root, query, authority=None, product=None):
+    from .act_search import accepted, replace_spans
+    from .property_search import TextIndex, identifiers, search as rank, words
+    requested={hit.number for hit in accepted(query)}
+    if len(requested)>1 or (not requested and any(discovery.readings(query))):
+        return []
+    number=next(iter(requested),None)
+    if number:
+        query=replace_spans(query,remove=True)
+    tokens = list(dict.fromkeys(words(query)))[:9]
+    codes = {c for c in identifiers(query) if c.startswith("Н") and c[1:2].isdigit()}
+    if not tokens and not codes and not number:
+        return []
+    suggested=set()
+    references=set()
+    if not codes and not number and authority in (None,"cbr","basel"):
+        match=rank(query,authority=authority,product=product)
+        if match["suggestion"]:
+            from .rule_graph import catalog
+            for key in match["items"][0]["cases"]:
+                case=catalog()[key]
+                if case["kind"]=="threshold":
+                    suggested.add(case["code"])
+                    references.add((case["document"],case["url"].split("#page=")[-1]))
+    anchors = codes | suggested
     results=[]
     for path in indexes(root):
-        results.extend(_search(path,query,authority,product))
-    return sorted(results,key=lambda r:r["authority"]!="cbr")[:20]
-
-
-def _search(path, query, authority, product):
-    terms = re.findall(r"[а-яёa-z0-9]+",query.lower())[:6]
-    if not terms:
+        if anchors:
+            results.extend(_search(path,list(anchors),authority,product,number))
+        if not codes:
+            results.extend(_search(path,[] if number else tokens,authority,product,number))
+            if number and tokens:
+                results.extend(_search(path,tokens,authority,product,number))
+    if not results:
         return []
-    filters = ["fragments MATCH ?"]
-    args = [" AND ".join('"'+t[:40]+'"*' for t in terms)]
+    model=TextIndex([item["text"][:1500] for item in results])
+    ranked=[]
+    for score,row in zip(model.score(query),results):
+        if discovery.outside(row["digest"],row["page"]):
+            continue
+        if number:
+            score+=.2
+        body=row["text"]
+        mentioned = {k for k in identifiers(body) if k.startswith("Н") and k[1:2].isdigit()}
+        if not codes <= mentioned or (suggested and mentioned and not suggested & mentioned):
+            continue
+        anchored=bool(anchors & (mentioned | set(identifiers(body)))) or any(
+            k.isascii() and re.search(r"\b"+re.escape(k)+r"\b",body,re.I) for k in anchors)
+        numeric=bool(re.search(r"(?:[0-9]\s*(?:%|про-?\s*цент)|допустимое числовое значение)",body,re.I))
+        if anchored:
+            score+=.1 + .38*numeric
+            if (row["document"],str(row["page"])) in references:
+                score+=.58 if numeric else .28
+            elif row["document"].startswith(("220-И ·","221-И ·","729-П ·","Basel Framework")):
+                score+=.17
+        if row["document"].startswith("Вестник Банка России · выпуск целиком"):
+            score*=.62
+        if not numeric and ("таблиц" in body.lower() or re.search(r"\b[ХX]\b",body)):
+            score*=.48
+        ranked.append((score,row))
+    ranked.sort(key=lambda p:-p[0])
+    candidates={}
+    for score,row in ranked:
+        if score>=0.105:
+            candidates.setdefault(row["id"],row)
+    return list(candidates.values())[:20]
+
+
+def _search(path, terms, authority, product, number=None):
+    filters = ["fragments MATCH ?"] if terms else []
+    # Full words and prefixes recall inflected and slightly misspelled candidates.
+    # Keep numeric codes exact. Untrusted tokens never become raw MATCH syntax.
+    patterns = set()
+    for t in terms:
+        patterns.add('"'+t+'"')
+        if t.isalpha() and len(t)>4:
+            patterns.add('"'+t[:3]+'"*')
+    args = [" OR ".join(sorted(patterns))] if terms else []
     if authority:
         filters.append("authority=?")
         args.append(authority)
@@ -131,9 +206,16 @@ def _search(path, query, authority, product):
         args.append(product)
     with closing(sqlite3.connect(path,uri=True)) as db:
         db.row_factory = sqlite3.Row
+        if number:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='rule_sources'").fetchone():
+                filters.append("rowid IN (SELECT fragment FROM rule_sources WHERE number=?)")
+                args.append(number)
+            else:
+                filters.append("(document=? OR document LIKE ?)")
+                args.extend((number,number+" ·%"))
         return [dict(row,status="candidate") for row in db.execute(
             "SELECT id,authority,document,page,digest,url,locator,body AS text FROM fragments WHERE "+
-            " AND ".join(filters)+" ORDER BY authority='cbr' DESC,rank LIMIT 20",args)]
+            " AND ".join(filters)+(" ORDER BY rank" if terms else " ORDER BY rowid")+" LIMIT 48",args)]
 
 
 def sources(base, folder):
@@ -192,5 +274,60 @@ def sources(base, folder):
                 yield "cbr",label,digest,doc,row["url"],"text" if "doc" in row["status"] else "page"
 
 
+def reindex(root=ROOT):
+    """Upgrade an existing verified snapshot from local Markdown. No download or PDF conversion."""
+    path=root/"index.sqlite3"
+    with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        versions=list(db.execute("SELECT authority,document,digest,pages FROM versions ORDER BY rowid"))
+        origins={}
+        hashes={}
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='publications'").fetchone():
+            for a,n,h,url,loc,digest in db.execute("SELECT authority,document,digest,url,locator,md_hash FROM publications"):
+                origins[a,n,h]=(url,loc)
+                hashes[h]=digest
+        else:
+            for a,n,h,url,loc in db.execute("SELECT DISTINCT authority,document,digest,url,locator FROM fragments"):
+                origins[a,n,h]=(url,loc)
+            for file,query in ((root.parent/"cbr/index.sqlite3","SELECT digest,url,status FROM acts"),
+                               (root.parent/"watch.sqlite3","SELECT digest,url,authority FROM queue")):
+                if file.exists():
+                    with closing(sqlite3.connect(file.resolve().as_uri()+"?mode=ro",uri=True)) as source:
+                        for h,url,status in source.execute(query):
+                            if h and url:
+                                origins.setdefault(h,(url,"paragraph" if status=="basel" else "text" if "doc" in status else "page"))
+        omitted=db.execute("SELECT count FROM stats WHERE name='unavailable'").fetchone()
+        original={row[0] for row in db.execute("SELECT id FROM fragments")}
+
+    def cached():
+        for a,n,h,pages in versions:
+            if not re.fullmatch("[0-9a-f]{64}",h):
+                raise ValueError("Invalid source digest")
+            data=(root/"markdown"/(h+".md")).read_bytes()
+            doc=data.decode()
+            if (h in hashes and hashes[h]!=hashlib.sha256(data).hexdigest()
+                    or sum(1 for _ in read_pages(doc))!=pages):
+                raise ValueError("Markdown does not match the saved revision")
+            yield a,n,h,doc,*origins.get((a,n,h),origins.get(h,("","page")))
+        for i in range(omitted[0] if omitted else 0):
+            yield "cbr",str(i),None,None
+
+    with tempfile.TemporaryDirectory(dir=root) as temp:
+        stats=build(Path(temp),cached())
+        updated=Path(temp)/path.name
+        with closing(sqlite3.connect(updated)) as db:
+            if {r[0] for r in db.execute("SELECT id FROM fragments")}!=original:
+                raise ValueError("Candidate IDs changed during reindex")
+        os.replace(updated,path)
+        return stats
+
+
 if __name__ == "__main__":
-    print(json.dumps(build(ROOT,sources(Path("var"), ROOT/"markdown")),ensure_ascii=False))
+    import argparse
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--markdown-only",action="store_true",help="Reindex existing snapshot and updates")
+    if parser.parse_args().markdown_only:
+        for folder in (ROOT/"updates",ROOT):
+            if (folder/"index.sqlite3").exists():
+                print(folder,json.dumps(reindex(folder),ensure_ascii=False),flush=True)
+    else:
+        print(json.dumps(build(ROOT,sources(Path("var"), ROOT/"markdown")),ensure_ascii=False))

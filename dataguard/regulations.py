@@ -23,7 +23,8 @@ SCOPES = {
     "basic": "Базовая лицензия",
     "universal": "Универсальная лицензия",
     "systemic": "СЗКО вне группы",
-    "group": "Банковская группа",
+    "group": "Группа с банком во главе",
+    "settlement_group": "Группа с головной РНКО · три специальных порога",
     "systemic_group": "Группа с головной СЗКО",
     "basel": "Ориентиры Basel",
 }
@@ -83,6 +84,11 @@ SINGLE_LIQUIDITY = (
     Rule("Н27", "Краткосрочная ликвидность", "≥100", "nkl", "1.5", 10),
     Rule("Н29", "Чистое стабильное фондирование", "≥100", "nsfr", "1.5", 50),
 )
+SETTLEMENT_GROUP = (
+    Rule("Н20.0", "Достаточность капитала группы", "≥12", "group", "3.8", 47),
+    Rule("Н21", "Риск на заёмщика или группу", "≤10", "group", "3.12.1", 48),
+    Rule("Н22", "Крупные кредитные риски", "≤0", "group", "3.13", 49),
+)
 GROUP_LIQUIDITY = (
     Rule("Н26", "Краткосрочная ликвидность группы", "≥100", "nkl", "1.5", 10),
     Rule("Н28", "Чистое стабильное фондирование группы", "≥100", "nsfr", "1.5", 50),
@@ -98,12 +104,14 @@ BASEL = (
     Rule("LEX_GSIB", "Только G-SIB к другой G-SIB", "≤15", "basel", "LEX20.1", 943),
 )
 RULES = {"basic": BASIC, "universal": UNIVERSAL, "group": GROUP, "systemic": UNIVERSAL + SINGLE_LIQUIDITY,
-         "systemic_group": GROUP + GROUP_LIQUIDITY, "basel": BASEL}
+         "systemic_group": GROUP + GROUP_LIQUIDITY, "settlement_group":SETTLEMENT_GROUP, "basel": BASEL}
 PRIORITY = {"outside": 0, "suspect": 1, "review": 1, "invalid": 2, "within": 3, "missing": 4}
 
 
 def canonical(value):
-    return re.sub(r"^[HN](?=\d)", "Н", value.strip().upper())
+    code = re.sub(r"^[HN](?=\d)", "Н", value.strip().upper())
+    # Explicit aliases in the CBR 805 DBF. Do not normalize arbitrary _N suffixes.
+    return re.sub(r"^Н20_([24])(?=_\d+$|$)", r"Н20.\1", code)
 
 
 BASEL_TOPICS = (
@@ -152,6 +160,10 @@ def _reader_lookup(question):
 
 
 def lookup_with_hint(question, *, examples=None):
+    from .act_search import accepted
+    from .discovery import readings
+    if any(readings(question)) and not references(question):
+        return [], "Номер документа распознан неоднозначно. Сверьте предложенные варианты с оригиналом."
     options = {"examples": examples} if examples is not None else {}
     requested = cbr.page_request(question, **options)
     if requested is not None:
@@ -164,6 +176,12 @@ def lookup_with_hint(question, *, examples=None):
     if finance is not None:
         return finance
     facts = _lookup(question, **options)
+    if not facts and not re.search(r"\b(?:[НHN]\d|пункт|подпункт|п\.|ст\.|стр\.|глава|\d+\.\d+)",question,re.I):
+        hits=list(accepted(question))
+        if len(hits)==1 and question[hits[0].end:hits[0].end+1].isalpha():
+            cards=_lookup(hits[0].number, **options)
+            if cards:
+                return cards, "Номер отделён от соседнего слова. Нашёл документ, точный фрагмент ещё нужно сверить."
     return facts, None if facts else "Проверь код норматива или ключевые слова и наличие локального индекса PDF."
 
 
@@ -187,7 +205,7 @@ def _lookup(question, **options):
     clauses = set(re.findall(r"\b[A-Z]{3}\d+\.\d+\b", question.upper()))
     sources = {"basic": "базов", "cbr": "универсальн"}
     cards = []
-    for rule in UNIVERSAL + BASIC + GROUP + SINGLE_LIQUIDITY + GROUP_LIQUIDITY + BASEL:
+    for rule in UNIVERSAL + BASIC + GROUP + SETTLEMENT_GROUP + SINGLE_LIQUIDITY + GROUP_LIQUIDITY + BASEL:
         if only_cbr and rule.source == "basel":
             continue
         if rule.code not in codes and rule.clause not in clauses:
@@ -198,6 +216,8 @@ def _lookup(question, **options):
             continue
         label = {"basic": "Базовая лицензия", "cbr": "Универсальная лицензия", "group": "Группа с банком во главе",
                  "basel": SCOPES["basel"], "nkl": "СЗКО", "nsfr": "СЗКО"}[rule.source]
+        if rule in SETTLEMENT_GROUP:
+            label = SCOPES["settlement_group"]
         cards.append(dict(**rule.card(), summary=f"{label} · {rule.code} {rule.bound}%. Базовый порог без надбавок и исключений."))
     if cards or any(re.fullmatch(r"Н\d+(\.\d+)?", code) for code in codes):
         return cards

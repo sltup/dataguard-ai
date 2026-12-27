@@ -9,6 +9,7 @@ from contextlib import closing
 
 from .excel_source import MAX_ROWS, open_sandbox, quoted
 from .finance_library import DOCUMENTS
+from .properties import BALANCE, BALANCE_ROLES, REPORT_DIMENSIONS, finance_case
 
 FORMS = {
     "balance": ("fsbu", "Бухгалтерский баланс"),
@@ -19,6 +20,10 @@ FORMS = {
 }
 ORGS = {"commercial":"Коммерческая организация", "budget":"Бюджетное учреждение",
         "autonomous":"Автономное учреждение"}
+# Some prepared marts label the period by the last day rather than the statement date.
+# Accept the two conventions as different slices, never join them or shift the date.
+BUDGET_DATES = ("2025-03-31","2025-04-01","2025-06-30","2025-07-01",
+                "2025-09-30","2025-10-01","2025-12-31","2026-01-01")
 # Signed line amounts. Each tuple defines one equality on a complete set of operands.
 TOTALS = {
     "balance": {
@@ -51,7 +56,7 @@ def perimeter(org, form, day):
     if day != end.isoformat() or org not in ORGS or form not in FORMS:
         raise ValueError("Укажи периметр и дату отчёта.")
     if form == "f0503737":
-        ok = org in ("budget","autonomous") and end.year == 2025
+        ok = org in ("budget","autonomous") and day in BUDGET_DATES
     elif form == "vat":
         ok = end.year == 2026 and day[5:] in ("03-31","06-30","09-30","12-31")
     else:
@@ -64,7 +69,7 @@ def formulas(form):
     for line, parts in TOTALS.get(form, {}).items():
         yield line, "sum", parts.split()
     if form == "balance":
-        yield "1600","sum",["1700"]
+        yield "1600","equal",["1700"]
     if form == "vat":
         yield "200","positive",["118","190"]
         yield "210","positive",["190","118"]
@@ -107,10 +112,19 @@ def compare(code, op, parts, data):
     description = {"positive_sign":" ≥ 0", "negative":" ≤ 0", "zero":" = 0",
                    "rub":" · целые рубли ≥ 0","exclusive":" и 210 не положительны одновременно"}
     formula = code + description.get(op," = "+label)
+    if op == "equal":
+        formula = BALANCE.title
     values = [data[k] for k in [code,*parts]]
     if any(v is None for v in values):
         return formula, None
     actual, *operands = values
+    if op == "equal":
+        return formula, actual == operands[0]
+    if code == "118" and op == "sum":
+        # Form vs filing instructions in the stored edition disagree on the first row.
+        outcomes = (actual == sum(operands),
+                    actual == sum(data[k] for k in parts if k not in ("003","005","007")))
+        return formula, outcomes[0] if outcomes[0] == outcomes[1] else None
     if op == "rub":
         return formula, actual >= 0 and actual == actual.to_integral_value()
     if op == "positive_sign":
@@ -125,11 +139,54 @@ def compare(code, op, parts, data):
     return formula, actual == sum(operands)
 
 
-def evaluate(rows, organization, form, day, *, baseline=None):
+def additional_lines(form, code, parts, data):
+    """Separately disclosed amounts can be additive or 'of which'. Never guess."""
+    if form=="flow" and code in ("4110","4120","4210","4220","4310","4320"):
+        return sorted(k for k in data if re.fullmatch(code[:3]+"[1-9]",k) and k not in parts)
+    return []
+
+
+def context(row):
+    fields = {}
+    for k in REPORT_DIMENSIONS[2:]:
+        if k not in row:
+            continue
+        value = row[k]
+        if value is None or isinstance(value,(bool,dict,list)) or not str(value).strip():
+            return None
+        fields[k] = str(value).strip()
+    return fields
+
+
+def mapped_rows(rows, fields):
+    """An explicit binding targets the single invariant, without auto-adding other controls."""
+    required = {"date","entity_id",*BALANCE_ROLES}
+    if (not required <= fields.keys() or set(fields)-required-set(REPORT_DIMENSIONS)
+            or any(not k.strip() for k in fields.values()) or len(set(fields.values())) != len(fields)):
+        raise ValueError("Для каждого итога, организации и даты выберите отдельное поле.")
+    for row in rows:
+        if not set(fields.values()) <= row.keys():
+            raise ValueError("Не все выбранные поля есть в отчёте.")
+        projected = {k:row[v] for k,v in fields.items()}
+        for k in REPORT_DIMENSIONS:
+            if k in row:
+                if k in projected and fields[k] != k:
+                    raise ValueError("Найдены разные привязки одного измерения отчёта.")
+                projected[k]=row[k]
+        yield projected
+
+
+def evaluate(rows, organization, form, day, *, baseline=None, fields=None):
     perimeter(organization, form, day)
     entities = {}
     duplicate = False
     invalid = False
+    contexts = {}
+    mixed = False
+    if fields:
+        if form!="balance":
+            raise ValueError("Именованные итоги доступны для баланса.")
+        rows = mapped_rows(rows, fields)
     for row in rows:
         day_value = str(row.get("date",""))
         try:
@@ -143,12 +200,18 @@ def evaluate(rows, organization, form, day, *, baseline=None):
         if not name or len(name)>200:
             invalid = True
             continue
+        dims = context(row)
+        if dims is None or contexts.setdefault(name,dims)!=dims:
+            mixed = True
+            continue
         if "code" in row:
             pairs = [(str(row["code"]).lower().removeprefix("r"), row.get("amount"))]
         else:
             if name in entities:
                 duplicate = True
             pairs = [(k[1:],val) for k,val in row.items() if k.startswith("r")]
+            if form=="balance":
+                pairs.extend((code,row[role]) for role,code in BALANCE_ROLES.items() if role in row)
         data = entities.setdefault(name,{})
         for key,value in pairs:
             if not re.fullmatch(r"[0-9]{3,4}(?:_c(?:[4-9]|10))?",key):
@@ -168,23 +231,43 @@ def evaluate(rows, organization, form, day, *, baseline=None):
         shape.update(json.dumps(formulas_list).encode())
     for name in sorted(entities):
         shape.update(json.dumps([name,sorted(entities[name])]).encode())
+        if contexts[name]:
+            shape.update(json.dumps(contexts[name],sort_keys=True).encode())
     fingerprint = shape.hexdigest()
     changed = baseline is not None and baseline != fingerprint
-    if not duplicate and not invalid and not changed:
+    extra, notes = set(), []
+    section_counts = {"kind":"sections_only","matched":0,"differed":0}
+    if not duplicate and not invalid and not changed and not mixed:
         with localcontext() as ctx:
             ctx.prec = 84
             for name in sorted(entities):
                 values = entities[name]
+                if (form=="balance" and not all(values.get(k) is not None for k in BALANCE_ROLES.values())
+                        and all(values.get(k) is not None for k in ("1100","1200","1300","1400","1500"))):
+                    same = values["1100"]+values["1200"] == values["1300"]+values["1400"]+values["1500"]
+                    section_counts["matched" if same else "differed"]+=1
                 for code, op, parts in formulas_list:
                     if code not in values or not all(k in values for k in parts):
                         continue
                     formula, passed = compare(code,op,parts,values)
-                    count = results.setdefault(formula,dict(formula=formula,passed=0,failed=0,unknown=0))
+                    if added := additional_lines(form,code,parts,values):
+                        extra.update(added)
+                        passed = None
+                    if code=="118" and op=="sum" and passed is None and all(values[k] is not None for k in [code,*parts]):
+                        notes.append("Форма и п. 38.10 дают разные выводы по строке 118. Сверьте строки 003, 005 и 007.")
+                    if formula not in results:
+                        case=finance_case(form,code,op,parts)
+                        results[formula]=dict(formula=formula,passed=0,failed=0,unknown=0,
+                            property_id=case["property_id"],title=case["property"]["title"],method=case["method"],
+                            clause=case["clause"],review=case["review"],basis=case["basis"])
+                    count=results[formula]
                     count["unknown" if passed is None else "passed" if passed else "failed"] += 1
                     failures += passed is False
     missing = (not results or any(r["unknown"] or sum(r[k] for k in ("passed","failed","unknown")) != len(entities)
                                   for r in results.values()))
-    if duplicate or invalid:
+    if mixed:
+        detail = "Сверьте единицы, валюту, вид деятельности и версию отчёта. Разные срезы не объединяются."
+    elif duplicate or invalid:
         detail = "Нужны однозначные строки, entity_id, дата и коды без дублей."
     elif changed:
         detail = "Изменился состав отчёта или формулы. Проверь данные и подтверди новый набор формул."
@@ -197,7 +280,16 @@ def evaluate(rows, organization, form, day, *, baseline=None):
         problems = [r["formula"] for r in results.values() if r["failed"]]
         if problems:
             detail += " Проверь " + ", ".join(problems[:3])
-    return {"status":"breach" if failures else "unknown" if missing else "pass",
+    if extra:
+        detail += " Есть дополнительные строки "+", ".join(sorted(extra))+". Уточните состав итога."
+    if notes:
+        detail += " "+notes[0]
+    diagnostic = {}
+    if section_counts["matched"] or section_counts["differed"]:
+        diagnostic = {"diagnostic":section_counts}
+        detail += (f" Разделы без пары итогов. Совпало {section_counts['matched']}, "
+                   f"разошлось {section_counts['differed']}. Равенство опубликованных итогов не проверено.")
+    return {**diagnostic,"status":"breach" if failures else "unknown" if missing else "pass",
             "checks":list(results.values()),"breaches":failures,"incomplete":missing,
             "detail":detail,"baseline":fingerprint,"total":len(formulas_list)}
 
@@ -212,4 +304,4 @@ def run(profile, table, spec):
     if len(records)>MAX_ROWS or len(set(fields)) != len(fields):
         raise ValueError("Проверь размер и уникальность заголовков.")
     return evaluate((dict(zip(fields,row)) for row in records),spec["organization"],spec["form"],spec["day"],
-                    baseline=spec.get("baseline"))
+                    baseline=spec.get("baseline"), fields=spec.get("fields"))

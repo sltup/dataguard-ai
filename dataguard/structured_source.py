@@ -72,15 +72,21 @@ def records(kind, text):
                 yield decode(line)
 
 
-def flatten(value, prefix=()):
+def flatten(value, prefix=(), *, paths=None):
     require(isinstance(value, dict) and value and len(prefix) < MAX_DEPTH)
+    if paths is None:
+        paths={}
     for name, child in value.items():
-        require(name and clean_label(name) == name and "." not in name and "{" not in name and "}" not in name)
+        require(name and clean_label(name) == name and "{" not in name and "}" not in name)
+        if "." in name:
+            require(not isinstance(child,dict) and re.fullmatch(r"[НHN](?:1|20)\.[0124]",name,re.I))
         path = (*prefix, name)
         if isinstance(child, dict):
-            yield from flatten(child, path)
+            yield from flatten(child, path,paths=paths)
         else:
             require(not isinstance(child, list))
+            label=".".join(path).casefold()
+            require(paths.setdefault(label,path)==path)
             if isinstance(child, str):
                 require("\0" not in child)
                 child.encode("utf-8")
@@ -89,12 +95,12 @@ def flatten(value, prefix=()):
 
 def import_records(kind, payload, destination, title):
     require(kind in TYPES and 0 < len(payload) <= MAX_UPLOAD_BYTES)
-    paths, leaves, rows = {}, {}, []
+    paths, leaves, rows, labels = {}, {}, [], {}
     try:
         for record in records(kind, payload.decode("utf-8-sig")):
             require(len(rows) < MAX_ROWS)
             values = {}
-            for path, value in flatten(record):
+            for path, value in flatten(record,paths=labels):
                 if path not in paths:
                     require(len(paths) < MAX_COLUMNS)
                     paths[path] = len(paths)

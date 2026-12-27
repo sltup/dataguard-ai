@@ -16,6 +16,61 @@ TEXT = "Доля пропусков в «amount» не более 5%"
 
 
 class RuleTest(unittest.TestCase):
+    def test_intermediate_section_check_does_not_invent_reported_totals(self):
+        from dataguard.finance_controls import evaluate
+        day="2025-12-31"
+        row=dict(entity_id="org",date=day,r1100=300,r1200=200,r1300=100,r1400=175,r1500=225)
+        report=evaluate([row],"commercial","balance",day)
+        self.assertEqual(report["status"],"unknown")
+        self.assertEqual(report["checks"],[])
+        self.assertEqual(report["diagnostic"],{"kind":"sections_only","matched":1,"differed":0})
+        report=evaluate([dict(row,r1500=224)],"commercial","balance",day)
+        self.assertEqual(report["diagnostic"]["differed"],1)
+        self.assertEqual(report["breaches"],0)
+
+    def test_additional_disclosed_payment_prevents_false_mismatch(self):
+        from dataguard.finance_controls import evaluate
+        day="2025-12-31"
+        # A separate line for other taxes is outside the standard five-field template.
+        row=dict(entity_id="org",date=day,r4120=-368655165,r4121=-130330482,r4122=-56996461,
+                 r4123=-160223458,r4124=-590677,r4126=-11942142,r4129=-8571945)
+        result=evaluate([row],"commercial","flow",day)
+        self.assertEqual((result["status"],result["breaches"]),("unknown",0))
+        self.assertIn("4126",result["detail"])
+        # A nonstandard line may be a component or a breakdown. Never sum it implicitly.
+        same=evaluate([dict(row,r4120=-356713023)],"commercial","flow",day)
+        self.assertEqual(same["status"],"unknown")
+    def test_balance_same_scope_and_consistent_units_or_no_result(self):
+        from dataguard.finance_controls import evaluate
+        day="2025-12-31"
+        def verify(rows, **kw):
+            return evaluate(rows, "commercial", "balance", day, **kw)
+        first=dict(entity_id="groupA", date=day, code="1600", amount=100, currency="RUB", unit="thousand")
+        second=dict(first,code="1700")
+        result=verify([first,second])
+        self.assertEqual(result["status"],"pass")
+        for change in (dict(currency="USD"),dict(unit="RUB"),dict(version="other"),dict(unit=None)):
+            report=verify([first,dict(second,**change)])
+            self.assertEqual(report["status"],"unknown",change)
+            self.assertFalse(report["checks"])
+            self.assertNotIn("groupA",str(report))
+        replacement=[dict(r,unit="different") for r in (first,second)]
+        self.assertEqual(verify(replacement,baseline=result["baseline"])["status"],"unknown")
+        check,=result["checks"]
+        self.assertEqual(check["property_id"],"balance.identity")
+        self.assertIn("актива",check["title"].lower())
+        self.assertIn("пассив",check["title"].lower())
+        self.assertNotIn("1600 = 1700",str(check))
+
+    def test_named_balance_binding_prevents_many_to_one_and_ambiguous_values(self):
+        from dataguard.finance_controls import evaluate
+        day="2025-12-31"
+        def verify(**values):
+            return evaluate([dict(entity_id="firm",date=day,**values)],"commercial","balance",day)
+        self.assertEqual(verify(assets_total="500",liabilities_and_equity="501")["status"],"breach")
+        self.assertEqual(verify(assets_total=1,r1600=2,r1700=2)["status"],"unknown")
+        self.assertEqual(verify(assets_total=2,liabilities=2)["status"],"unknown")
+
     def test_examples_distinguish_direction_and_never_approve_nonfinite_values(self):
         spec = rules.interpret(TEXT, COLUMNS, "duckdb")
         self.assertIn("6% — нарушение", spec["examples"])
@@ -192,6 +247,28 @@ class ApiTest(unittest.TestCase):
     setUp = live.LiveMonitoringTest.setUp
     call = live.LiveMonitoringTest.call
     signup = live.LiveMonitoringTest.signup
+
+    def test_finance_mapped_balance_and_monitoring_keep_the_same_property(self):
+        self.prepare()
+        book = self.server.state.import_excel(1, "sheet.csv",
+            b"unit_key;stamp;uses;funding\nQ;2025-12-31;501;500\nR;2025-12-31;499;500\n")
+        fields=dict(entity_id="unit_key",date="stamp",assets_total="uses",liabilities_and_equity="funding")
+        body=dict(id=book["id"],table=book["sheets"][0]["table"],organization="commercial",
+                  form="balance",day="2025-12-31",fields=fields)
+        self.assertEqual(self.call("rules/finance",body,self.other)[0],404)
+        status,_,draft=self.call("rules/finance",body,self.owner)
+        self.assertEqual(status,200)
+        self.assertEqual(draft["result"]["breaches"],2)
+        self.assertEqual(draft["result"]["checks"][0]["property_id"],"balance.identity")
+        self.assertTrue(draft["token"])
+        self.assertEqual(self.call("rules/confirm",dict(token=draft["token"],boundary_ok=True,
+                            confirmed=True,interval_seconds=60),self.owner)[0],200)
+        self.server.rule_worker.check_due()
+        item,=self.call("rules",cookie=self.owner)[2]
+        self.assertEqual(item["status"],"breach")
+        for change in (dict(liabilities_and_equity="uses"),dict(assets_total="not_found"),dict(bad="key")):
+            response=self.call("rules/finance",dict(body,fields=dict(fields,**change)),self.owner)
+            self.assertEqual(response[0],400)
 
     def test_finance_rules_scoped_by_period_and_entity_and_never_approve_missing_values(self):
         from dataguard.finance_controls import evaluate
