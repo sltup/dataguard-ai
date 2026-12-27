@@ -85,7 +85,7 @@ def add(db, key, md, url, locator, tags, stats):
         if not body.strip():
             continue
         stats["searchable_pages"]+=1
-        rating=quality(body,authority=="basel")
+        rating="review" if locator=="ocr" else quality(body,authority=="basel")
         for text in sections(body):
             labels="|"+"|".join(name for name,pattern in tags.items() if pattern.search(text))+"|"
             example=int(bool(EXAMPLE.search(text)))
