@@ -53,6 +53,17 @@ class ScanQueue(unittest.TestCase):
         from dataguard.discovery import discover
         self.assertEqual(len(discover(self.catalog,"достаточности капитала")["items"]),2)
 
+    def test_refined_ocr_is_searchable_but_can_never_be_an_automatic_rule(self):
+        from dataguard import cbr_recovery as rc
+        from dataguard.ocr_refine import jobs,refine
+        from dataguard.discovery import discover
+        job,=rc.queue(self.root)
+        rc.execute(job,self.root,Mock(return_value=("Неразборчиво",29)))
+        refine(*next(jobs(self.root,"cbr")),Mock(return_value=("Коэффициент ликвидности",94,90)))
+        self.assertEqual(rc.audit(self.root,Mock(return_value=(3,set())))["readable"],2)
+        self.assertEqual(rc.publish(self.root).get("candidates",0),0)
+        self.assertEqual(discover(self.catalog,"Коэффициент ликвидности")["total"],2)
+
     def test_incomplete_ocr_keeps_intermediate_pages_private_and_can_resume_after_failure(self):
         from dataguard import cbr_recovery as rc
         job,=rc.queue(self.root)

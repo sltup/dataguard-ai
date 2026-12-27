@@ -96,7 +96,9 @@ def snapshot(root,job):
             or any(type(score) is not int or not 0<=score<=100 for score in scores.values())
             or any(body.strip() for n,body in pages.items() if n not in weak)):
         raise ValueError("Invalid OCR page coverage")
-    return doc,pages,scores
+    from .ocr_refine import preferred
+    doc,scores=preferred(output.parent/"refined",job.digest,doc,scores)
+    return doc,dict(read_pages(doc)),scores
 
 
 def sources(root):

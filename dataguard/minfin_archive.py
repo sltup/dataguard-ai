@@ -130,7 +130,9 @@ def ocr(folder,digest,source,pages):
     if (set(data["scores"])!={str(k) for k in weak} or not text.startswith("# SHA-256 "+digest+"\n")
             or actual.keys()!=pages.keys() or any(body.strip() for k,body in actual.items() if k not in weak)):
         raise ValueError("Wrong OCR page map")
-    return text if any(body.strip() for body in actual.values()) else None
+    from .ocr_refine import preferred
+    text,_=preferred(folder/"refined",digest,text,data["scores"])
+    return text if any(body.strip() for _,body in read_pages(text)) else None
 
 
 def article_sources(folder,article,url,raw,record,known):

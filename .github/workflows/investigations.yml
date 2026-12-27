@@ -43,6 +43,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_rfsd_download.py
       - run: python -m pip install "Pillow>=11,<14"
       - run: python -m unittest discover -s tests -p test_public_ocr.py
+      - run: python -m unittest discover -s tests -p test_ocr_refine.py
       - run: python -m unittest discover -s tests -p test_cbr_recovery.py
       - name: Compare synthetic bank and 1C data against PostgreSQL and DuckDB
         run: pg_virtualenv env DATAGUARD_TEST_ONE_C_PG=dbname=postgres python -m unittest discover -s tests -p test_one_c_demo.py
