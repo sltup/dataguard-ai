@@ -3,11 +3,28 @@ import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {existsSync} from "node:fs";
 import {createSearch} from "../dataguard/workspace_assets/rules_engine.mjs";
+import * as engine from "../dataguard/workspace_assets/rules_engine.mjs";
+import {createHash} from "node:crypto";
 
 const python=existsSync(".venv/bin/python")?".venv/bin/python":"python";
 const data=JSON.parse(execFileSync(python,["-c",
   "from dataguard.casebook import explorer; import json; print(json.dumps(explorer(),ensure_ascii=False))"],{maxBuffer:5e6}));
 const find=createSearch(data);
+
+test("offline CSV pairs match the tested UTF-8 files exactly, including order and negative amounts",()=>{
+  const hashes=JSON.parse(execFileSync(python,["-c",
+    "from dataguard.control_examples import *; import hashlib; print(json.dumps({s.number+v:hashlib.sha256(spreadsheet([getattr(s,v)])).hexdigest() for s in scenarios() for v in ('normal','changed')}))"]));
+  const samples=Object.values(data.rules).flatMap(r=>r.examples);
+  assert.equal(samples.length,210);
+  for(const s of samples)for(const v of ["normal","changed"]){
+    const body=engine.exampleCSV(s,v);
+    assert.equal(createHash("sha256").update(body).digest("hex"),hashes[s.number+v]);
+  }
+  const s=samples[0];
+  for (const cell of ["=1+1"," +42","@demo","\t-PAY","x\r\ny"])
+    assert.throws(()=>engine.exampleCSV({...s,after:cell},"changed"));
+  assert.throws(()=>engine.exampleCSV(s,"other"));
+});
 
 test("offline view shows every property, genuine examples, synthetic fallbacks and no implicit ratings",()=>{
   assert.equal(find("").length,63);

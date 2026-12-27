@@ -26,6 +26,12 @@ h3{font-size:17px;margin:17px 0 7px}small,.hint{color:#526a63;font-size:14px}sma
 .pill{display:inline-flex;font-size:12px;letter-spacing:.025em;background:#e4f6ea;color:#165943;border-radius:7px;padding:4px 9px}
 .stage{margin:19px 0;border-top:1px solid #e3ebe6}.stage select{font-weight:550;white-space:normal;height:auto}
 .example{background:#f1f8f5;border-radius:12px;padding:14px 17px;margin:14px 0}.example h3{margin:0 0 7px}.demo{background:#f4f5fa}
+.pair{margin:14px 0;font-size:14px;table-layout:fixed}.pair th{font-weight:550;text-align:left}
+.pair th:first-child{width:47%}.pair th,.pair td{padding:7px 4px;vertical-align:top}
+.pair td,.pair thead th:not(:first-child){text-align:right}.pair thead{font-size:13px;color:#49635b}
+.pair tbody th,.pair thead th{border-bottom:1px solid #d5e1db}.pair small{font-size:12px;font-weight:400}
+.pair tr.change{background:#fff2d6}.change td:last-child{font-weight:700;color:#7a400c}
+.download{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.download button{font-size:14px;padding:8px 11px}
 a,summary{color:#006950;text-underline-offset:3px}summary{cursor:pointer;font-weight:600;margin:11px 0 5px}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td{border-bottom:1px solid #d5e1db;padding:6px 0}td:last-child{text-align:right}
 #count{margin:0 0 13px} #notice{margin:16px 0 0}
@@ -69,6 +75,55 @@ function fields(parent,label,values){
   return box;
 }
 function variantLabel(r){return r.scope_label+" · "+(r.kind==="formula"?r.method+" · "+r.fields[0]:r.label)}
+function demoTable(parent,items){
+  const demo=add(parent,"div","","example demo");
+  add(demo,"h3","Учебный пример");
+  const body=document.createElement("section");
+  function show(sample){
+    body.replaceChildren();
+    add(body,"small","№ "+sample.number+" · "+sample.day+" · "+sample.unit);
+    add(body,"p",sample.story);
+    add(body,"p",sample.reason);
+    const table=add(body,"table","","pair");
+    const top=add(add(table,"thead"),"tr");
+    for (const h of ["Показатель","Исходно","После изменения"]) add(top,"th",h).scope="col";
+    const group=add(table,"tbody");
+    for (const field of sample.focus){
+      const changed=field===sample.column;
+      const tr=add(group,"tr","",changed?"change":"");
+      const title=add(tr,"th",sample.labels[field]);title.scope="row";add(title,"small",field);
+      for (const value of [sample.normal[field],changed?sample.after:sample.normal[field]]){
+        const label=value.replace(/^(-?\d+)(\.\d+)?$/,(s,n,tail)=>n.replace(/\B(?=(\d{3})+(?!\d))/g," ")+(tail||"").replace(".",","));
+        add(tr,"td",label);
+      }
+    }
+    add(body,"strong","Ожидаем «"+statuses[sample.expected]+"».");
+    add(body,"small","В таблице показаны поля проверки. Файлы содержат полные учебные срезы. Загружайте их по очереди.");
+    const links=add(body,"div","","download");
+    for (const [v,title] of [["normal","Исходный CSV"],["changed","Изменённый CSV"]]){
+      const button=add(links,"button",title);
+      button.type="button";
+      button.addEventListener("click",()=>{
+        const file=new Blob([exampleCSV(sample,v)],{type:"text/csv;charset=utf-8"});
+        const url=URL.createObjectURL(file);
+        const a=document.createElement("a");
+        a.href=url;a.download=sample.number+"-"+v+".csv";
+        a.click();
+        setTimeout(()=>URL.revokeObjectURL(url),30000);
+      });
+    }
+  }
+  if(items.length>1){
+    const choice=add(demo,"select");
+    choice.setAttribute("aria-label","Учебный сценарий");
+    for(const s of items)choice.add(new Option(s.number+" · "+(s.normal.kind?
+      ({payment:"Платёжное поручение",collection:"Инкассовое поручение",demand:"Платёжное требование"})[s.normal.kind]:
+      s.labels[s.column])));
+    choice.addEventListener("change",()=>show(items[choice.selectedIndex]));
+  }
+  demo.append(body);
+  show(items[0]);
+}
 function variant(parent,r){
   parent.replaceChildren();
   add(parent,"small",groups[r.authority]+" · "+bases[r.basis],"pill");
@@ -93,11 +148,7 @@ function variant(parent,r){
     if(obs.extra.length)add(block,"small","Дополнительные позиции — "+obs.extra.join(", ")+". Уточните, входят ли они в другие суммы.");
     link(block,"Источник данных",obs.url);
   } else add(parent,"p","Подходящего публичного наблюдения в подборке нет.","hint");
-  const demo=add(parent,"div","","example demo");
-  add(demo,"h3","Учебный пример · "+sample.day);
-  add(demo,"p",sample.question);
-  add(demo,"p","Поле "+sample.change+" · "+sample.normal[sample.change]+" → "+sample.changed[sample.change]+". Ожидаем «"+statuses[sample.expected]+"».");
-  fields(demo,"Исходные значения для теста",sample.normal);
+  demoTable(parent,r.examples);
   add(parent,"small","Одно наблюдение можно передать как строку таблицы, JSON, JSONL, NDJSON или XML. Имена полей связываются с показателями отдельно.");
 }
 function select(item,button){

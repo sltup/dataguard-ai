@@ -1,7 +1,5 @@
 """Public observations and independent synthetic positive/negative controls."""
 from collections import defaultdict, Counter
-from decimal import Decimal
-from functools import lru_cache
 from pathlib import Path
 import re
 
@@ -41,105 +39,47 @@ def observed(key):
                 status=status,organization=org,values=values,missing=missing,extra=extra)
 
 
-def probe_formula(s):
-    op=s["operation"]
-    line,*parts=s["fields"]
-    prefix=line.split("_")[0]
-    day={"vat":"2026-03-31","f0503737":"2026-01-01"}.get(s["scope"],"2025-12-31")
-    sample={}
-    if op=="sum":
-        # Separate, artificial inputs to exercise the sign convention of each control.
-        for i,k in enumerate(parts):
-            code=k.split("_")[0]
-            value=1000+100*i
-            if s["scope"]=="vat":
-                value=0 if code in ("003","005","007") else 100*(i+1)
-            elif s["scope"]=="f0503737":
-                if code in ("710","732","822","592"):
-                    value*=-1
-                if prefix=="730":
-                    value=2500 if i==0 else -2500
-            elif (code in ("1320","2120","2210","2220","2330","2350","2410","2411","2530")
-                  or code.startswith(("412","422","432"))):
-                value*=-1
-            if code in ("2110","2100","2200","2300","2400","4450","1310","4110","4210","4310"):
-                value=15000
-            sample[k]=value
-        total=sum(sample.values())
-    elif op in ("positive","difference"):
-        sample={parts[0]:62000,parts[1]:47000}
-        total=15000
-    elif op=="equal":
-        sample={parts[0]:830000}
-        total=830000
-    elif op=="exclusive":
-        sample={parts[0]:14000}
-        total=0
-    elif op in ("positive_sign","negative","zero","rub"):
-        total={"positive_sign":8700,"negative":-8700,"zero":0,"rub":22150}[op]
-    else:
-        raise ValueError(op)
-    other={"positive_sign":-8700,"negative":8700,"rub":"22150.50"}.get(op,total+1)
-    normal={k:str(v) for k,v in {line:total,**sample}.items()}
-    return day,normal,line,str(other),"outside"
+def examples():
+    from dataclasses import asdict
+    from .control_examples import scenarios
+    result=defaultdict(list)
+    for s in scenarios():
+        spec=catalog()[s.key]
+        prefix="r" if spec["kind"]=="formula" else ""
+        focus=[prefix+k for k in spec["fields"] if prefix+k in s.normal]
+        result[s.key].append(dict(asdict(s),focus=focus))
+    return result
 
 
-@lru_cache(maxsize=1)
-def limits():
-    # Keep examples tied to the same published SQL table without copying its caps.
-    sql=(products.SQL/"mpl_limits.sql").read_text()
-    return {name:int(value) for name,value in re.findall(r"\('([a-z_]+)',(\d+),",sql)}
-
-
-def probe(s):
-    if s["kind"]=="formula":
-        return probe_formula(s)
-    if s["kind"]=="threshold":
-        code=s["code"]
-        limit=s["bound"][1:]
-        changed=Decimal(limit)+Decimal("-0.01" if s["bound"][0]=="≥" else "0.01")
-        return "2026-03-31",{code:limit},code,str(changed),"review" if code=="LCR" else "outside"
-    if s["kind"]=="payment":
-        row=dict(org="demo",doc="order",kind="payment",attempt="first",issued="2026-04-04",submitted="2026-04-14")
-        return row["submitted"],row,"issued","2026-04-03","review"
-    if s["kind"]=="mpl":
-        segment=s["code"]
-        first=limits()[segment]*10000
-        row=dict(org="demo",segment=segment,scope=s["scope"][4:],report_date="2026-12-31",
-                 complete="1",closed="1",total="1000000",part1=str(first),part2="0")
-        if s["scope"]=="mpl_universal" and segment in ("cash","card"):
-            row["long_part"]="0"
-        return row["report_date"],row,"part1",str(first+1),"outside"
-    raise ValueError("Missing exercise")
-
-
-def question(s):
-    if s["kind"]=="threshold":
-        action="опустится ниже минимума" if s["bound"].startswith("≥") else "превысит максимум"
-        return f'Что покажет проверка, если {s["code"]} {action} на 0,01 процентного пункта?'
-    if s["kind"]=="payment":
-        return "Изменится ли результат, если документ составили днём раньше, а предъявили в тот же день?"
-    if s["kind"]=="mpl":
-        return f'Что произойдёт при переносе одного рубля выдач в первую группу сегмента «{products.SEGMENTS[s["code"]]}» при том же общем объёме?'
-    if s["operation"]=="rub":
-        return f'Что произойдёт, если в декларацию попадут копейки? Проверяем показатель «{s["method"]}».'
-    if s["operation"]=="equal":
-        return "Как заметить перенос итога пассива из другой версии баланса, если изменился только один итог?"
-    if s["operation"] in ("positive_sign","negative"):
-        return f'Как отразится смена знака при переносе из кассовой выгрузки? Проверяем показатель «{s["method"]}».'
-    if s["operation"]=="exclusive":
-        return "Могут ли в одном разделе за квартал одновременно стоять положительные суммы к уплате и возмещению?"
-    return f'Что изменится, если в отчёт попадёт прежний итог, отличающийся на единицу? Проверяем свойство «{s["property"]["title"]}».'
-
-
-def cases():
+def cases(samples=None):
+    """Minimal field bindings for the five input formats. CSV examples preserve the full report."""
+    samples=samples or examples()
     result={}
     for key,s in catalog().items():
-        day,normal,field,value,expected=probe(s)
-        result[key]=dict(kind="synthetic",day=day,organization=organization(s),question=question(s),
-                         normal=normal,change=field,changed={**normal,field:value},expected=expected,
+        sample=samples[key][0]
+        def logical(name):
+            return name.removeprefix("r") if s["kind"]=="formula" else name
+        normal={logical(k):sample["normal"][k] for k in sample["focus"]}
+        field=logical(sample["column"])
+        result[key]=dict(kind="synthetic",day=sample["day"],organization=sample["organization"],
+                         question=sample["story"]+" "+sample["reason"],normal=normal,change=field,
+                         changed={**normal,field:sample["after"]},expected=sample["expected"],
                          caution=s["review"],observation=observed(key))
     return result
+
+
+def comparison(sample):
+    field=sample["column"]
+    out=[f'<a id="sample-{sample["number"]}"></a>',"",
+         f'**Синтетика {sample["number"]}** · {sample["day"]} · {sample["unit"]}',"",
+         sample["story"],"",sample["reason"],"",
+         "| Показатель | Поле | Исходно | После изменения |","|---|---|---:|---:|"]
+    for k in sample["focus"]:
+        before=sample["normal"][k]
+        after=("**"+sample["after"]+"**") if k==field else before
+        out.append(f'| {sample["labels"][k]} | `{k}` | {before} | {after} |')
+    out+=["",f'Ожидаем «{LABELS[sample["expected"]]}». В архиве обе версии лежат в папке `{sample["number"]}`.',""]
+    return out
 
 
 def display(s):
@@ -153,7 +93,8 @@ def display(s):
 
 
 def render():
-    book=cases()
+    samples=examples()
+    book=cases(samples)
     groups=defaultdict(list)
     for key,s in catalog().items():
         groups[s["property_id"]].append((key,s))
@@ -165,7 +106,9 @@ def render():
          f"В {counts['within']} случаях есть совпадение на опубликованных агрегатах, в {counts['missing']} не хватает данных, "
          f"ручная сверка нужна в {counts['review']}. Для {counts['demo']} вариантов приведена только синтетика. "
          "Одно наблюдение бывает полезно для нескольких вариантов. Это не число уникальных отчётов.","",
-         "Каждый искусственный эксперимент меняет одно значение. Сравнение на границе помогает проверить знак, единицы и точность. "
+         "В каждом учебном опыте меняется одно значение. В таблице показаны поля конкретной проверки. "
+         "Для загрузки полного среза создайте архив пар CSV командой `python -m dataguard.control_examples`. "
+         "Файл появится в `var/knowledge/dataguard-examples.zip`. "
          "Успех одного теста не подтверждает соблюдение законодательства. Ни один результат не меняет исходный отчёт.","",
          "Публичные данные приведены отдельно. Пустые ячейки остаются пропусками. Расшифровки нельзя прибавлять к сумме без проверки состава. "
          "Значения банков взяты как примеры показателей. Применимость методики, лицензии и надбавок проверяется отдельно. Basel указан как ориентир.","",
@@ -180,11 +123,9 @@ def render():
         out+=["",f'<a id="p{no}"></a>',"",f'## {p["title"]}',"",p["statement"]+" "+p["grain"],""]
         for key,s in rows:
             case=book[key]
-            day=case["day"]
-            field=case["change"]
             observation=case["observation"]
             out+=[f'### {SCOPE[s["scope"]]} · {display(s)}',"",f'`{key}` · [{s["document"]}]({s["url"]}) · {s["clause"]}',"",
-                  f'{case["question"]} {case["caution"]}',""]
+                  case["caution"],""]
             if observation:
                 values=", ".join(k+" → "+v for k,v in observation["values"].items())
                 out+=[f'**Публичные данные** · [{observation["name"]}]({observation["url"]}) · {observation["location"]} · '
@@ -196,17 +137,12 @@ def render():
                 out+=[""]
             else:
                 out+=["Сопоставимое публичное наблюдение не подобрано.",""]
-            text=", ".join(k+" → "+v for k,v in case["normal"].items())
-            out+=[f'**Синтетика** · {day} · {text}.',"",
-                  f'При изменении `{field}` с {case["normal"][field]} на {case["changed"][field]} ожидаем «{LABELS[case["expected"]]}».',""]
+            for sample in samples[key]:
+                out+=comparison(sample)
     return "\n".join(out).rstrip()+"\n"
 
 
-def explorer():
-    """Public export only. Import no histories, prompts, local models or user data."""
-    import json
-    from . import act_search, property_search
-    book=cases()
+def listing():
     props={s["property_id"]:s["property"] for s in catalog().values()}
     descriptions=Path(__file__).resolve().parents[1]/"docs"/"RULES.md"
     section=None
@@ -222,12 +158,22 @@ def explorer():
             listing[pid]=dict(props[pid],number=match[1],section=section,description=match[3])
     if listing.keys()!=props.keys():
         raise ValueError("Descriptions missing")
+    return listing
+
+
+def explorer():
+    """Public export only. Import no histories, prompts, local models or user data."""
+    import json
+    from . import act_search, property_search
+    samples=examples()
+    book=cases(samples)
+    descriptions=listing()
     rules={}
     for key,s in catalog().items():
         rules[key]=dict({k:v for k,v in s.items() if k!="property"},codes=property_search.case_codes(s),
                         label=display(s),scope_label=SCOPE[s["scope"]],sample=book[key],
-                        search_text=property_search.description(s))
-    return dict(properties=listing,rules=rules,stop=sorted(property_search.STOP),
+                        examples=samples[key],search_text=property_search.description(s))
+    return dict(properties=descriptions,rules=rules,stop=sorted(property_search.STOP),
                 model=json.loads(act_search.WEIGHTS.read_text()))
 
 

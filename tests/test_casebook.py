@@ -7,6 +7,35 @@ from dataguard.rule_graph import catalog, run
 
 
 class DisclosureTests(unittest.TestCase):
+    def test_examples_are_tables_with_independent_realistic_context_for_all_variants(self):
+        from dataguard.casebook import explorer,render
+        from dataguard.control_examples import scenarios
+        records={s.number:s for s in scenarios()}
+        text=render()
+        seen=set()
+        for key,rule in explorer()["rules"].items():
+            spec=catalog()[key]
+            for sample in rule["examples"]:
+                ident=sample["number"]
+                self.assertNotIn(ident,seen)
+                seen.add(ident)
+                s=records[ident]
+                self.assertEqual(s.key,key)
+                self.assertEqual(sample["normal"],s.normal)
+                self.assertEqual(sample["after"],s.after)
+                self.assertEqual(sample["labels"],s.labels)
+                self.assertEqual(sample["focus"],["r"+k if spec["kind"]=="formula" else k
+                                  for k in spec["fields"] if spec["kind"]=="formula" or k in s.normal])
+                self.assertIn(s.column,sample["focus"])
+                self.assertIn(f'<a id="sample-{ident}"></a>',text)
+                part=text.split(f'<a id="sample-{ident}"></a>',1)[1].split('<a id="',1)[0]
+                self.assertIn(s.story,part)
+                self.assertIn(s.reason,part)
+                self.assertIn("| Показатель | Поле | Исходно | После изменения |",part)
+                self.assertIn(s.labels[s.column],part)
+            self.assertEqual(rule["sample"]["expected"],rule["examples"][0]["expected"])
+        self.assertEqual(seen,set(records))
+
     def test_one_date_one_column_only(self):
         from dataguard.casebook import observed
         row=observed("basel:basel:NSFR")
@@ -187,6 +216,9 @@ class DisclosureTests(unittest.TestCase):
             self.assertNotIn("fetch(",html)
             self.assertNotIn("localStorage",html)
             script=html.split("<script>")[1].split("</script>")[0]
+            self.assertTrue(all(k in script for k in ("exampleCSV(","URL.createObjectURL","URL.revokeObjectURL",
+                                                       ".download=","Исходный CSV","Изменённый CSV",
+                                                       "После изменения","sample.focus")))
             digest=base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
             self.assertIn("script-src 'sha256-"+digest+"'",html)
             data=json.loads(re.search(r'<script type="application/json" id="data">(.*?)</script>',html,re.S)[1])

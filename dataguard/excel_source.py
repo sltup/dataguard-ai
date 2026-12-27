@@ -13,7 +13,6 @@ from tempfile import TemporaryDirectory
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile, ZipFile
 
-from .analytics import MAX_COLUMNS
 from .accounting import MONEY_ROLES, accounting_role
 from .budget import budget_fields
 
@@ -26,6 +25,9 @@ MAX_XML_BYTES = 64 * 1024 * 1024
 MAX_SHEETS = 12
 MAX_ROWS = 50_000
 MAX_CELLS = 500_000
+# A complete 0503737 export already has 84 columns, RFSD has 223.
+# Do not change the independent 64-column sampling budget of remote SQL engines.
+MAX_COLUMNS = 256
 DATE_COLUMNS = {"date", "valid_from", "valid_to"}
 UTC_COLUMNS = {"recorded_at", "superseded_at"}
 
@@ -207,7 +209,9 @@ def import_csv(payload, destination, title):
         delimiter = max((",", ";", "\t"), key=lambda char: len(next(csv.reader([header], delimiter=char))))
         source = csv.reader(StringIO(text, newline=""), delimiter=delimiter, strict=True)
         raw = next(source)
-        if not 1 <= len(raw) <= MAX_COLUMNS or not any(field.strip() for field in raw):
+        if len(raw)>MAX_COLUMNS:
+            raise ValueError(f"В CSV допускается до {MAX_COLUMNS} столбцов.")
+        if not any(field.strip() for field in raw):
             raise ValueError("Проверь заголовок CSV.")
         taken = set()
         columns = [unique_name(clean_label(value) or f"column_{i+1}", taken) for i, value in enumerate(raw)]

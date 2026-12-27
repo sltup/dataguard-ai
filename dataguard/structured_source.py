@@ -102,7 +102,8 @@ def import_records(kind, payload, destination, title):
             values = {}
             for path, value in flatten(record,paths=labels):
                 if path not in paths:
-                    require(len(paths) < MAX_COLUMNS)
+                    if len(paths)>=MAX_COLUMNS:
+                        raise ValueError(f"В одной витрине допускается до {MAX_COLUMNS} столбцов.")
                     paths[path] = len(paths)
                     leaf = path[-1].casefold()
                     require(leaf not in leaves or leaves[leaf] == path[-1])

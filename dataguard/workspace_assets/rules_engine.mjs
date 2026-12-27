@@ -53,6 +53,18 @@ function applicable(rule,day) {
   return rule.kind!=="formula"||day.endsWith("-12-31");
 }
 
+// Same delimiter, BOM, quoting and field order as the published CSV examples.
+export function exampleCSV(sample,version) {
+  if (!["normal","changed"].includes(version)||!Object.hasOwn(sample.normal,sample.column)) throw Error("Нет версии");
+  function cell(s){
+    if(typeof s!=="string"||/[\r\n\0]/.test(s)||(/^[=@+\-]/.test(s.trimStart())&&!/^-\d+(?:\.\d+)?$/.test(s))) throw Error("Недопустимое значение");
+    return /[;"]/.test(s)?'"'+s.replaceAll('"','""')+'"':s;
+  }
+  const keys=Object.keys(sample.normal);
+  const row=keys.map(k=>version==="changed"&&sample.column===k?sample.after:sample.normal[k]);
+  return "\uFEFF"+keys.map(cell).join(";")+"\r\n"+row.map(cell).join(";")+"\r\n";
+}
+
 export function createSearch(data) {
   const stop=new Set(data.stop);
   const words=text=>(text.toLowerCase().replaceAll("ё","е").match(/[а-яa-z0-9]+/gu)||[])
