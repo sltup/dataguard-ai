@@ -111,6 +111,7 @@ class CandidateSearch(Body):
 class Portfolio(Body):
     rules: list[dict] = Field(min_length=1,max_length=32,repr=False)
     day: str = Field(max_length=10)
+    explain: bool = False
 
 
 class Sample(Body):
@@ -180,7 +181,7 @@ def install_rule_routes(app, server, owner, error):
         from .consistency import portfolio
         user=owner(request)
         try:
-            result=portfolio(body.rules,body.day)
+            result=portfolio(body.rules,body.day,explain=body.explain)
         except Exception:
             raise error(400,"Проверьте даты, идентификаторы, единицы и коэффициенты.") from None
         if owner(request)!=user:

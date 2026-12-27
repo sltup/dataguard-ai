@@ -93,7 +93,66 @@ def related(rules,key):
     return conflicts
 
 
-def portfolio(rules,day):
+def _proof(rows, ctx, deadline):
+    """Find a signed combination cancelling every term, then verify it with fractions."""
+    from time import monotonic
+    import z3
+    if not rows:
+        return {"kind":"unavailable"}
+    window = {"start":max(r["valid_from"] for r in rows),
+              "end":min((r["valid_to"] for r in rows if r["valid_to"]), default=None)}
+    unknown = dict(window, kind="unavailable")
+    if monotonic() >= deadline or len({(r["entity"],r["unit"]) for r in rows}) != 1:
+        return unknown
+    solver = z3.Solver(ctx=ctx)
+    weights = [z3.Real(f"w{i}",ctx) for i in range(len(rows))]
+    coefficients, strict, constants = {}, [], []
+    for r,w in zip(rows,weights):
+        if r["op"] != "=":
+            solver.add(w >= 0 if r["op"].startswith(">") else w <= 0)
+        if r["op"] in ("<",">"):
+            strict.append(w != 0)
+        for field,amount in r["terms"].items():
+            coefficients.setdefault(field,[]).append(w * z3.RealVal(amount,ctx))
+        constants.append(w*z3.RealVal(r["threshold"],ctx))
+    for parts in coefficients.values():
+        solver.add(z3.Sum(parts)==0)
+    gap = z3.Sum(constants)
+    solver.add(z3.Or(gap > 0,z3.And(gap == 0,z3.Or(strict))) if strict else gap > 0)
+    remaining = int((deadline-monotonic())*1000)
+    if remaining < 1:
+        return unknown
+    solver.set(timeout=remaining)
+    status = solver.check()
+    if status == z3.unsat and rows[0]["unit"] == "COUNT":
+        return dict(window,kind="integrality")
+    if status != z3.sat:
+        return unknown
+    model = solver.model()
+    ws = {r["id"]:model.eval(w,model_completion=True).as_fraction() for r,w in zip(rows,weights)}
+    # This certificate is only an implication about the submitted conditions.
+    # It never authorizes adjusting a threshold or changing an observed amount.
+    total = sum(ws[r["id"]]*Fraction(r["threshold"]) for r in rows)
+    open_ids = {r["id"] for r in rows if r["op"] in (">","<") and ws[r["id"]]}
+    if total < 0 or (total == 0 and not open_ids):
+        return unknown
+    if any(sum(ws[r["id"]]*Fraction(r["terms"].get(field,"0")) for r in rows)
+           for field in coefficients):
+        return unknown
+    bounds = {}
+    for r in rows:
+        key = r["id"]
+        weight = ws[key]
+        if not weight:
+            continue
+        if r["op"] != "=" and (weight > 0) != r["op"].startswith(">"):
+            return unknown
+        op = ("<" if weight > 0 else ">") + ("" if open_ids - {key} else "=")
+        bounds[key] = {"op":op,"value":str(Fraction(r["threshold"]) - total/weight)}
+    return dict(window,kind="linear",bounds=bounds,weights={k:str(v) for k,v in ws.items() if v})
+
+
+def portfolio(rules,day,*,explain=False):
     """Dry run for explicit linear relations. Never join entities/units, infer FX or execute source text."""
     import re
     from datetime import date
@@ -107,7 +166,7 @@ def portfolio(rules,day):
     seen=set()
     mandatory,advisory=[],[]
     def exact(number):
-        if not isinstance(number,str) or not re.fullmatch(r"-?\d{1,18}(?:\.\d{1,9})?",number):
+        if not isinstance(number,str) or not re.fullmatch(r"-?[0-9]{1,18}(?:\.[0-9]{1,9})?",number):
             raise ValueError
         return z3.RealVal(number,ctx)
     for i,rule in enumerate(sorted(rules,key=lambda r:r.get("id",""))):
@@ -134,7 +193,10 @@ def portfolio(rules,day):
             if var not in variables:
                 constructor=z3.Int if unit=="COUNT" else z3.Real
                 variables[var]=constructor("v"+str(len(variables)),ctx)
-            expr.append(variables[var]*exact(weight))
+            factor=exact(weight)
+            if not Fraction(weight):
+                raise ValueError
+            expr.append(variables[var]*factor)
         lhs,rhs=z3.Sum(expr),exact(rule["threshold"])
         relations={"<=":lhs<=rhs,"<":lhs<rhs,"=":lhs==rhs,">":lhs>rhs,">=":lhs>=rhs}
         if rule["op"] not in relations:
@@ -145,8 +207,17 @@ def portfolio(rules,day):
             flag=z3.Bool(label,ctx)
             solver.add(z3.Implies(flag,relations[rule["op"]]))
             (advisory if rule["authority"]=="basel" else mandatory).append(flag)
+    def report(findings):
+        primary = findings[0] if findings else dict(status="compatible" if labels else "outside_period",core=[])
+        result = dict(primary,findings=findings)
+        if explain:
+            by_id = {r["id"]:r for r in rules}
+            until = monotonic()+0.3
+            result["explanations"] = [_proof([by_id[key] for key in hit["core"]],ctx,until)
+                                      for hit in findings]
+        return result
     if not labels:
-        return dict(status="outside_period",core=[],findings=[])
+        return report([])
 
     # Remove each proven core from the next assumption set. This finds disjoint
     # contradictions without enumerating every overlapping subset of the rules.
@@ -166,13 +237,11 @@ def portfolio(rules,day):
             if remaining<=0 or result==z3.unknown:
                 findings.extend(sorted(group,key=lambda finding:finding["core"]))
                 findings.append(dict(status="review",core=[]))
-                return {**findings[0],"findings":findings}
+                return report(findings)
             if result==z3.sat:
                 break
             core={str(tag) for tag in solver.unsat_core()}
             group.append(dict(status=status,core=sorted(labels[tag] for tag in core)))
             active=[flag for flag in active if str(flag) not in core]
         findings.extend(sorted(group,key=lambda finding:finding["core"]))
-    if not findings:
-        return dict(status="compatible",core=[],findings=[])
-    return {**findings[0],"findings":findings}
+    return report(findings)
