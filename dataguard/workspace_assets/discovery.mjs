@@ -1,6 +1,11 @@
+function isPage(item) {
+  return item.locator==="page" || (item.locator==="supplement" && /\.pdf$/i.test(item.url));
+}
+
 export function referenceLabel(item) {
   const name = {cbr:"ЦБ РФ",minfin:"Минфин",fns:"ФНС",basel:"Ориентир Basel"}[item.authority];
-  const place = item.locator === "paragraph" ? "фрагмент главы " : item.locator === "text" ? "фрагмент " : "с. ";
+  const place = isPage(item) ? "с. " : {paragraph:"фрагмент главы ",text:"фрагмент ",worksheet:"фрагмент таблицы ",
+    supplement:"фрагмент ",ocr:"OCR · с. "}[item.locator] || "с. ";
   return name + " · " + item.document + " · " + place + item.page;
 }
 
@@ -9,7 +14,8 @@ export function sourceURL(item) {
     const url = new URL(item.url);
     if (url.protocol !== "https:" || url.username || url.password ||
         !["cbr.ru","www.cbr.ru","minfin.gov.ru","www.bis.org","legalacts.ru"].includes(url.host)) return null;
-    if (item.locator === "page" && Number.isSafeInteger(item.page)) url.hash = "page=" + item.page;
+    if ((isPage(item) || (item.locator === "ocr" && !/\.zip$/i.test(url.pathname)))
+        && Number.isSafeInteger(item.page)) url.hash = "page=" + item.page;
     return url.href;
   } catch {
     return null;

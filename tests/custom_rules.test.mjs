@@ -46,6 +46,16 @@ test("HTML chapter and text excerpts do not claim a physical PDF page",async()=>
   assert.equal(sourceURL({...x,url:"https://www.bis.org.bad.invalid/"}),null);
   assert.equal(sourceURL(x),x.url);
   assert.equal(sourceURL({...x,locator:"page"}),x.url+"#page=5");
+  const mf={authority:"minfin",document:"ПБУ 23/2011",locator:"supplement",page:4,
+            url:"https://minfin.gov.ru/common/upload/library/2015/07/main/PBU_23-0.docx"};
+  assert.match(referenceLabel(mf),/фрагмент 4/);
+  assert.match(referenceLabel({...mf,locator:"worksheet"}),/таблиц/);
+  const scan={...mf,locator:"ocr",url:mf.url.replace(".docx",".pdf")};
+  assert.match(referenceLabel(scan),/OCR.+4/);
+  assert.equal(sourceURL(scan),scan.url+"#page=4");
+  assert.equal(sourceURL({...scan,locator:"supplement"}),scan.url+"#page=4");
+  assert.match(referenceLabel({...scan,locator:"supplement"}),/с\. 4/);
+  assert.equal(sourceURL({...scan,url:mf.url.replace(".docx",".zip")}),mf.url.replace(".docx",".zip"));
 });
 
 test("conflicts and review requests remain distinct, without claiming legal violations",async()=>{

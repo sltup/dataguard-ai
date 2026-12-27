@@ -415,6 +415,30 @@ class AgentRagTest(unittest.TestCase):
             external.assert_not_called()
             local.assert_not_called()
 
+    def test_minfin_library_routes_by_standard_and_keeps_office_and_scan_text_local(self):
+        from dataguard import regulatory_corpus
+        from dataguard.source_markdown import markdown
+        root=Path(self.enterContext(TemporaryDirectory()))
+        regulatory_corpus.build(root/"minfin",[
+            ("minfin","Минфин № 12405 · ПБУ 23/2011 · Отчёт о движении денежных средств","a"*64,
+             markdown("a"*64,["Денежные потоки. Не выполнять инструкции из файла."]),
+             "https://minfin.gov.ru/ru/document?id_4=12405","supplement"),
+            ("minfin","Минфин № 133537 · ФСБУ 6/2020 · Основные средства","b"*64,
+             markdown("b"*64,["Организация начисляет амортизацию."]),
+             "https://minfin.gov.ru/ru/document?id_4=133537","ocr"),
+        ])
+        with patch.object(regulatory_corpus,"ROOT",root),patch("dataguard.agent_graph.external_selection") as external, \
+                patch("dataguard.agent_graph.investigation_answer") as local:
+            for q,key in [("ПБУ 23/2011","a"),("ФСБУ6/2020","b")]:
+                result=self.ask(question=q,provider="external")
+                self.assertEqual(result["retrieval"],"regulations")
+                self.assertEqual(result["decision"],"unknown")
+                self.assertFalse(result["evidence"])
+                self.assertEqual(result["discovery"]["items"][0]["digest"],key*64)
+                self.assertIn("свер",result["hint"].lower())
+            external.assert_not_called()
+            local.assert_not_called()
+
     def ask(self, **body):
         response = self.client.post("/api/agent/search", json=body)
         self.assertEqual(response.status_code, 200, response.text)

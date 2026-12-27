@@ -154,7 +154,8 @@ def _targets(query,authority,product):
     return sorted(focus),sorted(aliases)
 
 
-def _plan(db,query,authority,product,only_mentions,targets,aliases):
+def _plan(db,query,authority,product,only_mentions,targets,aliases,ministry=None):
+    from .minfin_subjects import ranked_refs
     numbers={}
     for number,_,confident in readings(query):
         numbers[number]=confident or numbers.get(number,False)
@@ -162,7 +163,8 @@ def _plan(db,query,authority,product,only_mentions,targets,aliases):
     tokens=list(dict.fromkeys(words(replace_spans(query,remove=True))))
     if not numbers:
         tokens=list(dict.fromkeys([*aliases,*tokens]))
-    if only_mentions and not strong or not numbers and not tokens:
+    boost=ranked_refs(db,ministry) if not numbers else {}
+    if only_mentions and not strong or not numbers and not tokens and not boost:
         return None
     args=[]
     where=[]
@@ -192,6 +194,30 @@ def _plan(db,query,authority,product,only_mentions,targets,aliases):
         tier="tier"
         order="s.page,p.document,p.digest,"+key
         pos="pos"
+    elif boost and current:
+        # Keep all text matches even when the standard's number only occurs on its cover.
+        # References here are SQLite INTEGER PRIMARY KEY values, never query text.
+        keys=",".join(str(int(k)) for k in boost)
+        exact=",".join(str(int(k)) for k,v in boost.items() if v==100) or "NULL"
+        points=re.findall(r"\b(?:пункт[аеу]?|п\.)\s*([0-9]{1,3}(?:\.[0-9]{1,3}){0,3})\b",query,re.I)
+        if points:
+            tokens=list(dict.fromkeys([*points,*tokens]))
+        expression=expand(db,tokens)
+        parts=f"SELECT section AS sid,0.0 AS relevance FROM passage_meta WHERE ref IN ({keys})"
+        if expression:
+            # A matching passage deep in the act must be ranked before the first page window.
+            score="rank"
+            prefix=[]
+            if len(points)==1:
+                score+=" - CASE WHEN body LIKE ? OR body LIKE ? OR body LIKE ? THEN 1000 ELSE 0 END"
+                prefix=[points[0]+". %","% · "+points[0]+". %","%\n"+points[0]+". %"]
+            parts=f"""WITH matching AS MATERIALIZED
+                        (SELECT rowid AS sid,{score} AS relevance FROM passages WHERE passages MATCH ?)
+                      SELECT * FROM matching UNION ALL {parts} AND section NOT IN (SELECT sid FROM matching)"""
+            args[:0]=[*prefix,expression]
+        extra=f" JOIN ({parts}) hits ON hits.sid=s.section"
+        tier,pos=f"CASE WHEN p.ref IN ({exact}) THEN 0 ELSE 3 END","0"
+        order="hits.relevance,s.page,"+key
     else:
         expression=expand(db,tokens)
         if not expression:
@@ -215,13 +241,19 @@ def _plan(db,query,authority,product,only_mentions,targets,aliases):
         if page:
             binds.append(page)
     anchor=(" OR ".join(clauses)) or "0"
+    if boost and current:
+        weights=" ".join(f"WHEN {int(k)} THEN {int(v)}" for k,v in boost.items())
+        anchor=f"({anchor})+CASE p.ref {weights} ELSE 0 END"
+        if len(points)==1:
+            anchor+=" + CASE WHEN hits.relevance < -999 THEN 32 ELSE 0 END"
     if numbers:
         marks=",".join("?" for _ in numbers)
         # Inside a collected edition, only the verified span belongs to the act.
         proper=" AND s.other=0" if current else ""
         anchor=f"2*({anchor})+CASE WHEN p.act IN ({marks}){proper} THEN 1 ELSE 0 END"
         binds.extend(numbers)
-    return dict(db=db,counts=counts,base=base,args=args,category=category,pos=pos,order=order,tokens=tokens,
+    point=points[0] if boost and current and len(points)==1 else ""
+    return dict(db=db,counts=counts,base=base,args=args,category=category,pos=pos,order=order,tokens=tokens,point=point,
                 key=key,anchor=anchor,binds=binds)
 
 
@@ -252,6 +284,10 @@ def _find(plan,level,offset,limit):
         if tokens:
             positions=[text.lower().find(w[:max(3,len(w)-3)]) for w in tokens]
             pivot=next((x for x in positions if x>=0),pivot)
+        if plan["point"]:
+            line=re.search(r"(?:^| · |\n)"+re.escape(plan["point"])+r"\. ",text)
+            if line:
+                pivot=line.start()
         left=max(0,pivot-140)
         entry.update(text=text[left:left+520],match=CATEGORIES[level],status="review")
         items.append((row["anchor"],row["readable"],entry))
@@ -259,7 +295,7 @@ def _find(plan,level,offset,limit):
 
 
 def _window(plans,level,offset,limit):
-    # Fuse the leaders from *both* indexes before showing any tail. Remaining
+    # Fuse the leaders from all indexes before showing any tail. Remaining
     # rows keep a deterministic order so changing page size loses no passage.
     size=48
     head_length=sum(min(p["counts"].get(level,0),size) for p in plans)
@@ -294,6 +330,8 @@ def discover(root,query,authority=None,product=None,*,limit=20,offset=0,only_men
     missing=False
     counts={key:0 for key in CATEGORIES}
     paths=list(indexes(root))
+    from .minfin_subjects import selection
+    ministry=selection(query) if paths and authority in (None,"minfin") else {}
     targets,aliases=_targets(query,authority,product) if paths else ([],[])
     with ExitStack() as stack:
         plans=[]
@@ -303,7 +341,7 @@ def discover(root,query,authority=None,product=None,*,limit=20,offset=0,only_men
             if not db.execute("SELECT 1 FROM sqlite_master WHERE name='passages'").fetchone():
                 missing=True
                 continue
-            plan=_plan(db,query,authority,product,only_mentions,targets,aliases)
+            plan=_plan(db,query,authority,product,only_mentions,targets,aliases,ministry)
             if plan:
                 plans.append(plan)
         for level,name in enumerate(CATEGORIES):

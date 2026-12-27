@@ -46,7 +46,8 @@ def route(state):
         return "sheet"
     if not query.get("project"):
         from .discovery import readings
-        if references(query["question"]) or any(readings(query["question"])):
+        from .minfin_subjects import requested
+        if references(query["question"]) or any(readings(query["question"])) or requested(query["question"]):
             return "library"
     return "projects"
 
@@ -95,6 +96,8 @@ def build_graph(server, error_type):
                 item = dict(item, framework="basel")
             labelled.append(item)
         review=discover(regulatory_corpus.ROOT,state["query"]["question"],limit=5)
+        if not facts and not examples and any(i["authority"]=="minfin" for i in review["items"]):
+            hint="Нашёл материалы для сверки. Проверьте редакцию и условия в первоисточнике. Подтверждённого ответа пока нет."
         return {"facts": labelled, "retrieval": "regulations", "hint": hint, "examples": examples,
                 "discovery":review}
 

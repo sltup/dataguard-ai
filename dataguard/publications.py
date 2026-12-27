@@ -15,7 +15,18 @@ from . import basel,cbr
 from .regulatory_corpus import ROOT
 
 HOMES={"cbr":cbr.HOME, "minfin":"https://minfin.gov.ru/ru/document/", "basel":basel.ROOT}
-MINFIN=r"https://minfin\.gov\.ru/ru/document/\?id(?:_\d+)?=\d{1,12}"
+MINFIN=r"https://minfin\.gov\.ru/ru/document/?\?id(?:_[0-9]{1,2})?=[0-9]{1,12}"
+CARD=re.compile("("+MINFIN+r")(?:-[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,400})?")
+MINFIN_FILE=re.compile(
+    r"https://minfin\.gov\.ru/common/(?:upload/library/[0-9]{4}/(?:0[1-9]|1[0-2])/main/"
+    r"|img/uploaded/library/(?:[0-9]{4}/(?:0[1-9]|1[0-2])|no_date/[0-9]{4})/)"
+    r"[a-zA-Z0-9_][a-zA-Z0-9_().-]{0,190}\.(?:docx?|xlsx|pdf|zip)",re.ASCII|re.I)
+
+
+def public_file(url):
+    return ".." not in url and MINFIN_FILE.fullmatch(url) is not None
+
+
 CBR=r"https://(?:www\.)?cbr\.ru/(?:Crosscut/LawActs/File/\d+|Queries/UniDbQuery/File/\d+/\d+)"
 BIS=re.escape(basel.ROOT)+r"/standard/[a-z]{3}/\d{2}/inforce/\d{4}-\d\d-\d\d/published/\d{4}-\d\d-\d\d"
 
@@ -24,12 +35,27 @@ class Links(HTMLParser):
     def __init__(self):
         super().__init__()
         self.urls=set()
+        self.text={}
+        self.current=None
 
     def handle_starttag(self,tag,attrs):
         if tag=="a":
-            url=urljoin(HOMES["minfin"],dict(attrs).get("href") or "")
-            if re.fullmatch(MINFIN,url):
-                self.urls.add(url)
+            self.current=None
+            link=dict(attrs).get("href") or ""
+            if ".." in link or "\\" in link or any(c.isspace() for c in link):
+                return
+            match=CARD.fullmatch(urljoin(HOMES["minfin"],link))
+            if match:
+                self.current=match[1].replace("/document/?","/document?")
+                self.urls.add(self.current)
+
+    def handle_data(self,data):
+        if self.current and data.strip():
+            self.text.setdefault(self.current,set()).add(" ".join(data.split())[:1024])
+
+    def handle_endtag(self,tag):
+        if tag=="a":
+            self.current=None
 
 
 def discover(source,html):
@@ -44,7 +70,8 @@ def discover(source,html):
     elif source=="minfin":
         links=Links()
         links.feed(html)
-        rows=[(url.split("=")[-1],url.split("=")[-1],url,"","") for url in sorted(links.urls)]
+        rows=[(url.split("=")[-1],url.split("=")[-1],url,""," ".join(sorted(links.text.get(url,()))))
+              for url in sorted(links.urls)]
     else:
         raise ValueError
     if not rows or len(rows)>500 or len(set(r[0] for r in rows))!=len(rows):
@@ -54,7 +81,7 @@ def discover(source,html):
 
 
 def get(url,transport=None):
-    if url not in HOMES.values() and not any(re.fullmatch(p,url,re.I) for p in (CBR,BIS,MINFIN)):
+    if url not in HOMES.values() and not public_file(url) and not any(re.fullmatch(p,url,re.I) for p in (CBR,BIS,MINFIN)):
         raise ValueError("Forbidden destination")
     # New client per request so that response cookies cannot travel between fetches.
     with httpx.Client(verify=True,trust_env=False,follow_redirects=False,timeout=12,transport=transport) as client:
@@ -139,6 +166,7 @@ def ingest(root=ROOT,limit=6,transport=None):
     """Process bounded batches. Never expose a partly parsed document."""
     from .source_markdown import read_pages,write_doc
     from .regulatory_corpus import build
+    from .minfin_archive import stage_card, saved_card
     import subprocess
     if not 1<=limit<=16:
         raise ValueError("Invalid batch size")
@@ -154,6 +182,10 @@ def ingest(root=ROOT,limit=6,transport=None):
                     raise ValueError
                 data=get(url,transport)
                 digest=hashlib.sha256(data).hexdigest()
+                if authority=="minfin":
+                    digest=stage_card(dest/"minfin",url,data,transport)
+                    staged.append((authority,number,digest,version))
+                    continue
                 if authority=="basel":
                     pages=[f"{label} {body}" for label,body in basel.web_passages(ref,data.decode())]
                 elif data.startswith(b"%PDF-"):
@@ -174,6 +206,9 @@ def ingest(root=ROOT,limit=6,transport=None):
                     if not re.fullmatch("[0-9a-f]{64}",digest):
                         raise ValueError
                     url=db.execute("SELECT url FROM queue WHERE version=?",(version,)).fetchone()[0]
+                    if authority=="minfin":
+                        yield from saved_card(dest/"minfin",url,digest)
+                        continue
                     yield authority,number,digest,(folder/(digest+".md")).read_text(),url,"paragraph" if authority=="basel" else "page"
             build(dest,documents())
             with db:
