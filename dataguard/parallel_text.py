@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import sqlite3
 
-from . import translation
+from . import translation, office_translation as office
 
 LAYERS={"core":".","minfin":"minfin","updates":"updates","recovery":"recovery"}
 TOKEN=r"(core|minfin|updates|recovery)\.([1-9]\d{0,11})\.([a-f0-9]{64})"
@@ -46,6 +46,8 @@ def reference(layer,row):
             or not 1<=len(row["text"])<=1600):
         return None
     content=[row[k] for k in ("authority","document","digest","md_hash","url","locator","page","text")]
+    if office.structured(row):
+        content.append("office-anchors-1")
     return layer+"."+str(row["sid"])+"."+_hash(json.dumps(content,ensure_ascii=False))
 
 
@@ -104,16 +106,16 @@ def _direction(row):
     return "en_ru" if row["authority"]=="basel" else "ru_en"
 
 
-def _result(row,values):
-    segments=[dict(original=orig,translation=t) for orig,t in zip(split(row["text"]),values,strict=True)]
+def _result(row,plan,values):
+    segments=[dict(original=orig,translation=t) for (orig,_),t in zip(plan,values,strict=True)]
     source,target=_direction(row).split("_")
     verified=all(values)
     return dict(status="translated" if verified else "unverified",review_only=True,source=source,target=target,
                 digest=row["digest"],page=row["page"],segments=segments,model=translation.VERSION)
 
 
-def _publish(memory,ref,row,values):
-    result=_result(row,values)
+def _publish(memory,ref,row,plan,values):
+    result=_result(row,plan,values)
     if result["status"]!="translated":
         # No partial result is promoted or stitched into a new sentence.
         for pair in result["segments"]:
@@ -134,19 +136,27 @@ def _publish(memory,ref,row,values):
     return result
 
 
-def _batch(memory,batch):
+def _batch(memory,batch,memo=None):
+    cache={} if memo is None else memo
+    prepared=[(ref,row,office.plan(row,split)) for ref,row in batch]
     translations={}
     for direction in ("ru_en","en_ru"):
-        texts=list(dict.fromkeys(t.strip() for ref,row in batch if _direction(row)==direction
-                                 for t in split(row["text"]) if t.strip()))
-        if not texts:
-            continue
-        answers=translation.translate_many(texts,direction)
-        for text,answer in zip(texts,answers,strict=True):
-            translations[direction,text]=answer if translation.consistent(text,answer,direction) else None
-    for ref,row in batch:
-        values=[translations.get((_direction(row),t.strip())) for t in split(row["text"])]
-        yield _publish(memory,ref,row,values)
+        texts=list(dict.fromkeys(t.value for _,row,plan in prepared if _direction(row)==direction
+                                 for _,parts in plan for t in parts if isinstance(t,office.Text) and t.value))
+        missing=[s for s in texts if (direction,s) not in cache]
+        for text in texts:
+            translations[direction,text]=cache.get((direction,text))
+        for begin in range(0,len(missing),256):
+            group=missing[begin:begin+256]
+            answers=translation.translate_many(group,direction)
+            for text,answer in zip(group,answers,strict=True):
+                if translation.consistent(text,answer,direction):
+                    translations[direction,text]=answer
+                    if len(cache)<10000 and len(text)<=350:
+                        cache[direction,text]=answer
+    for ref,row,plan in prepared:
+        values=[office.render(parts,_direction(row),translations) for _,parts in plan]
+        yield _publish(memory,ref,row,plan,values)
 
 
 def read(root,ref):
@@ -208,8 +218,9 @@ def populate(root,*,authority=None,limit=20,article=None,report=None,offset=0):
     stats=dict(attempted=0,published=0,unverified=0,cached=0,skipped=0)
     with closing(_memory(root)) as memory:
         batch=[]
+        memo={}
         def flush():
-            for result in _batch(memory,batch):
+            for result in _batch(memory,batch,memo):
                 stats["attempted"]+=1
                 stats["published" if result["status"]=="translated" else "unverified"]+=1
             if report:
