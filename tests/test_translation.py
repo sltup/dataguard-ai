@@ -1,0 +1,148 @@
+"""Translation must be local and faithful enough for retrieval, never authority."""
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch,Mock
+import os
+
+
+class Translation(unittest.TestCase):
+    def test_real_weights_are_optional_and_both_directions_are_offline(self):
+        from dataguard import translation as tr
+        if not all(tr.package_path(tr.ROOT,key).is_file() for key in tr.PACKAGES):
+            self.skipTest("Optional local model pair")
+        with patch("socket.socket.connect",side_effect=AssertionError("network")):
+            for direction,src,match in [
+                ("ru_en","Движение денежных средств","cash"),
+                ("en_ru","Capital adequacy requirements","капитал"),
+            ]:
+                other=tr.translate_many([src],direction)[0]
+                self.assertIn(match,other.lower())
+
+    def test_no_download_on_missing_or_changed_weights_even_when_given_a_path(self):
+        from dataguard import translation as tr
+        with tempfile.TemporaryDirectory() as folder,patch("socket.socket.connect",side_effect=AssertionError):
+            folder=Path(folder)
+            with self.assertRaises(ValueError):
+                tr.Runtime(folder,"../wrong")
+            with self.assertRaises(ValueError):
+                tr.Runtime(folder,"ru_en")
+            tr.package_path(folder,"ru_en").write_bytes(b"not model data")
+            with self.assertRaises(ValueError):
+                tr.Runtime(folder,"ru_en")
+            with patch.object(tr,"ROOT",folder):
+                self.assertEqual(tr.translate_many(["Отчётность"],"ru_en"),[None])
+
+    def test_structural_fields_preserved_even_if_engine_rewrites_numbers(self):
+        from dataguard import translation as tr
+        raw="Приказ 5 96-П от 31.12.2025. По 220-И норматив Н1.0 не менее 8,0%."
+        def fake(items):
+            import re
+            return [re.sub("[0-9]","9",t).replace("Приказ","Order").replace("от","of")
+                    .replace("По","Under").replace("норматив","ratio").replace("не менее","at least") for t in items]
+        translated=tr.translate_many([raw],"ru_en",translator=fake)[0]
+        self.assertIn("Order",translated)
+        for literal in ("5 96-П","31.12.2025","220-И","Н1.0","8,0%"):
+            self.assertIn(literal,translated)
+        self.assertNotIn("999",translated)
+
+    def test_observable_polarity_or_unit_loss_and_untranslated_output_disable_copy(self):
+        from dataguard import translation as tr
+        cases=[
+            ("Обязательство не признаётся.","The liability is recognised."),
+            ("Ставка не менее 8%.","The rate is less than 8%."),
+            ("Доля не более 20%.","The share is at least 20%."),
+            ("Порог более 10%.","The threshold is at least 10%."),
+            ("Не допускается превышение.","Excess is allowed."),
+            ("Ставка не ниже 4%.","The rate must not exceed 4%."),
+            ("Капитал банка","Капитал банка"),
+            ("Денежные потоки",""),
+            ("Минимум 8%.","Minimum 80%."),
+            ("Сумма в тыс. рублей.","The amount in millions of roubles."),
+            ("Ликвидность","Liquidity "+"word "*240),
+        ]
+        for raw,bad in cases:
+            with self.subTest(raw=raw):
+                self.assertFalse(tr.consistent(raw,bad,"ru_en"))
+        for raw,good in [("Доля не более 20%.","The share is at most 20%."),
+                         ("Норматив не ниже 4%.","Ratio of at least 4%."),
+                         ("Нет данных.","No data."),
+                         ("Отчётность не представляется.","The report is not submitted.")]:
+            self.assertTrue(tr.consistent(raw,good,"ru_en"),raw)
+        self.assertFalse(tr.consistent("The borrower must not pay.","Заемщик должен платить.","en_ru"))
+
+    def test_argos_localization_is_restored_only_for_equivalent_literals_in_same_order(self):
+        from dataguard import translation as tr
+        raw="В соответствии с 220-И значение норматива Н1.0 не менее 8,0%."
+        out="In accordance with 220-I, the value of the standard H1.0 is not less than 8.0%."
+        expected="In accordance with 220-И, the value of the standard Н1.0 is not less than 8,0%."
+        self.assertEqual(tr.translate_many([raw],"ru_en",translator=lambda _:[out]),[expected])
+        self.assertEqual(tr.translate_many([raw],"ru_en",translator=lambda _:[out.replace("8.0","9.0")]),[None])
+        for before,after in [("Остаток 1,000","Balance 1.000"),("Порог -8", "Limit 8"),
+                             ("Меньше 4%, больше 6%.","More than 4%, less than 6%."),
+                             ("От 20% до 30%","From 30% to 20%")]:
+            self.assertFalse(tr.consistent(before,after,"ru_en"))
+        raw="Показатель менее 25%."
+        self.assertEqual(tr.translate_many([raw],"ru_en",translator=lambda _:["The ratio is less than 25 %."]),
+                         ["The ratio is less than 25%."])
+
+    def test_runtime_cannot_publish_mutated_packages(self):
+        from dataguard import translation as tr
+        with tempfile.TemporaryDirectory() as folder,patch("socket.socket.connect",side_effect=AssertionError):
+            folder=Path(folder)
+            path=tr.package_path(folder,"ru_en")
+            path.write_bytes(b"old")
+            response=Mock(status_code=200)
+            response.iter_bytes.return_value=iter([b"not model data"])
+            with patch("httpx.stream") as remote:
+                remote.return_value.__enter__.return_value=response
+                with self.assertRaises(ValueError):
+                    tr.install(folder,"ru_en")
+                self.assertEqual(path.read_bytes(),b"old")
+                self.assertFalse(remote.call_args.kwargs["follow_redirects"])
+                self.assertFalse(remote.call_args.kwargs["trust_env"])
+                self.assertEqual(remote.call_args.args,
+                    ("GET","https://argos-net.com/v1/translate-ru_en-1_9.argosmodel"))
+                for code in (301,302,307,308,401,404,429,500):
+                    response.status_code=code
+                    with self.assertRaises(ValueError):
+                        tr.install(folder,"ru_en")
+                    self.assertEqual(path.read_bytes(),b"old")
+            self.assertEqual(list(folder.iterdir()),[path])
+
+    def test_one_bad_translation_does_not_replace_a_good_neighbour(self):
+        from dataguard import translation as tr
+        words=["Сумма кредита","Материальные запасы","Бухгалтерский баланс"]
+        results=tr.translate_many(words,"ru_en",translator=lambda xs:["Loan amount","","Balance sheet"])
+        self.assertEqual(results,["Loan amount",None,"Balance sheet"])
+        with self.assertRaises(ValueError):
+            tr.translate_many(["a"]*257,"ru_en")
+        with self.assertRaises(ValueError):
+            tr.translate_many(["а"*8200],"ru_en")
+        with self.assertRaises(ValueError):
+            tr.translate_many(["данные"],"xx")
+        self.assertEqual(tr.translate_many(["Сумма кредита"],"ru_en",translator=lambda _:[]),[None])
+        with patch.dict(os.environ,{"DATAGUARD_TRANSLATION":"off"}),patch.object(tr,"Runtime",side_effect=AssertionError):
+            self.assertEqual(tr.translate_many(words,"ru_en"),[None]*3)
+
+    def test_exception_does_not_log_private_text_retain_it_or_trigger_fallback_service(self):
+        from dataguard import translation as tr
+        private="Сверка PRIVATE-EMAIL-TAG"
+        with patch("socket.socket.connect",side_effect=AssertionError),patch("builtins.print") as output:
+            translator=Mock(side_effect=RuntimeError(private))
+            self.assertEqual(tr.translate_many([private],"ru_en",translator=translator),[None])
+            output.assert_not_called()
+
+    def test_long_text_is_segmented_without_dropping_the_last_clause_or_adding_numbers(self):
+        from dataguard import translation as tr
+        raw="Сумма кредита. "*120+"Остаток обязательств."
+        chunks=[]
+        def translator(parts):
+            chunks.extend(parts)
+            return [p.replace("Сумма кредита","Loan amount").replace("Остаток обязательств","Outstanding liabilities")
+                    for p in parts]
+        translated=tr.translate_many([raw],"ru_en",translator=translator)[0]
+        self.assertTrue(translated.endswith("Outstanding liabilities."))
+        self.assertEqual(translated.count("Loan amount"),120)
+        self.assertGreater(len(chunks),1)
+        self.assertLessEqual(max(map(len,chunks)),480)

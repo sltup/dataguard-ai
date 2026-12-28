@@ -108,17 +108,20 @@ def ask_column_roles(model, context, options):
     schema = {"type": "object", "properties": {key: {"type": "string", "enum": values} for key, values in options.items()},
               "additionalProperties": False}
     # Column names can contain arbitrary document instructions. Send only known hints.
-    vocabulary = {"date", "time", "report", "period", "asof", "amount", "sum", "balance", "debt",
-                  "loan", "deposit", "out", "in", "income", "expense", "credit", "debit", "total",
-                  "дата", "период", "отчет", "отчёт", "сумма", "остаток", "баланс", "долг",
-                  "вклад", "дебет", "кредит", "приход", "расход", "поступления", "списания"}
+    vocabulary = {"дата":"date", "период":"period", "отчет":"report", "отчёт":"report",
+                  "сумма":"amount", "остаток":"balance", "баланс":"balance", "долг":"debt",
+                  "вклад":"deposit", "дебет":"debit", "кредит":"credit", "приход":"in", "расход":"expense",
+                  "поступления":"in", "списания":"out"}
+    vocabulary.update({word:word for word in (
+        "date time report period asof amount sum balance debt loan deposit out in income expense credit debit total"
+    ).split()})
     columns = []
     for field in context["columns"]:
         words = set(re.findall(r"[^\W_\d]+", field["name"].casefold()))
-        columns.append({"id": field["id"], "type": field["type"], "hints": sorted(vocabulary & words)})
+        hints = {vocabulary[word] for word in words if word in vocabulary}
+        columns.append({"id": field["id"], "type": field["type"], "hints": sorted(hints)})
     return local_json(
-        model, "Для каждого ID колонки выбери ровно один ответ из допустимых вариантов. "
-        "Если названия, формата и известных ролей недостаточно, выбери unknown («Не знаю»). "
-        "Используй только подсказки hints и указанный тип. Ответь только JSON.",
+        model, "For each column ID pick exactly one allowed role using only its hints and type. "
+        "If the evidence is insufficient choose unknown. Return JSON only.",
         {"columns": columns, "allowed": options}, schema, timeout=6,
     )

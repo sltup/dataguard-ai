@@ -1,0 +1,3 @@
+# Optional CPU runtime. The application never fetches weights at request time.
+ctranslate2==4.9.5
+sentencepiece==0.2.2

@@ -11,6 +11,60 @@ import test_live_monitoring as live
 
 
 class SearchTests(unittest.TestCase):
+    def test_all_properties_have_stable_english_duplicates_without_changing_rule_identities(self):
+        from dataguard.property_search import search
+        from dataguard.property_en import ENGLISH
+        from dataguard.rule_graph import catalog
+        originals={item["property_id"]:item["property"] for item in catalog().values()}
+        self.assertEqual(originals.keys(),ENGLISH.keys())
+        self.assertEqual(len({x["title"] for x in ENGLISH.values()}),len(originals))
+        for key,copy in ENGLISH.items():
+            with self.subTest(key):
+                self.assertGreater(len(copy["statement"]),16)
+                self.assertNotRegex(str(copy),r"[а-яёА-ЯЁ]")
+                hits=search(copy["title"])["items"]
+                self.assertEqual(hits[0]["id"],key)
+                self.assertEqual(hits[0]["english"],copy)
+                self.assertEqual(hits[0]["title"],originals[key]["title"])
+
+    def test_bilingual_ranker_handles_domain_specific_paraphrases_and_rejects_bad_codes(self):
+        from dataguard.property_search import search
+        for query,want in (
+            ("gross profit from revenue less cost of goods sold","profits.gross"),
+            ("why is the balance sheet out of balance","balance.identity"),
+            ("assets equal equity plus liabilities","balance.identity"),
+            ("VAT reimbursment and refund","vat.refund"),
+            ("input VAT deductions","vat.deductible"),
+            ("reconcile ending cash with beginning cash and exchange rate effects","flow.closing"),
+            ("cash received from investing activities","flow.investing_in"),
+            ("budget plan versus actual spending","budget.variance"),
+            ("payment order submission deadline","payment.presentation"),
+            ("debt burden and macroprudential lending limits","lending.share"),
+            ("exposure to a single borrower or connected borrowers","cbr.borrower"),
+            ("Н2 instant liquidity","cbr.instant"),
+            ("Basel liquidity coverage ratio","basel.lcr"),
+            ("current ликвидность банка H3","cbr.current"),
+        ):
+            with self.subTest(query):
+                self.assertEqual(search(query)["items"][0]["id"],want)
+        self.assertFalse(search("H1022 bank liquidity")["items"])
+        self.assertFalse(search("H25",authority="basel")["items"])
+        self.assertFalse(search("lemurs and telescopes")["items"])
+
+    def test_local_selector_takes_english_public_properties_and_safe_keywords_only(self):
+        from dataguard.property_search import search
+        with patch.dict(os.environ,DATAGUARD_OLLAMA_MODEL="local"),patch("dataguard.property_search.local_json") as model:
+            model.return_value={"choice":"none"}
+            for text in ("валовая прибыль", "gross profit", "Н2"):
+                result=search(text+" a_secret_061@example.invalid",verify=True)
+                self.assertEqual(result["decision"],"none")
+                _,system,payload,schema=model.call_args.args
+                self.assertNotRegex(str([system,payload]),r"[а-яА-ЯёЁ]|secret|example\.invalid")
+                self.assertTrue(payload["keywords"])
+                self.assertIn("unknown",schema["properties"]["choice"]["enum"])
+                self.assertIn("none",schema["properties"]["choice"]["enum"])
+                model.reset_mock()
+
     def test_anchored_publications_outrank_unverified_issues(self):
         from dataguard.regulatory_corpus import build,search
         from dataguard.source_markdown import markdown

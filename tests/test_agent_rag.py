@@ -1007,6 +1007,10 @@ class ProviderTest(unittest.TestCase):
                 self.assertNotIn(marker,str(body))
                 self.assertNotIn("source-id",str(body))
                 self.assertNotIn("tools",body)
+                self.assertNotRegex(str(body["messages"]),r"[а-яёА-ЯЁ]")
+                self.assertIn("unknown",body["messages"][0]["content"])
+            self.assertEqual(json.loads(calls[0]["messages"][1]["content"])["question"],["budget"])
+            self.assertEqual(json.loads(calls[1]["messages"][1]["content"]),{"clause":"Each value >= 0"})
         with patch.dict(os.environ, {"DATAGUARD_AGENT_API_URL":"https://provider.invalid/v1/chat/completions",
                                     "DATAGUARD_AGENT_API_MODEL":"test","DATAGUARD_AGENT_API_KEY":"synthetic"}), \
                 patch("dataguard.agent_provider.httpx.stream") as stub:
@@ -1042,7 +1046,7 @@ class ProviderTest(unittest.TestCase):
         rows = [{"kind": "sheet", "project": name, "text": name} for name in names]
         safe = private_context("Где бюджет?", rows)
         self.assertEqual([x["project"] for x in safe["facts"]],
-                         ["Казначейство", "Бюджет продаж", "Проект 1", "Проект 1", "Проект 2"])
+                         ["Treasury", "Sales budget", "Project 1", "Project 1", "Project 2"])
         self.assertNotIn("Иванов", str(safe))
 
     def test_cloud_model_never_receives_local_prompts_or_embeddings(self):
@@ -1082,13 +1086,51 @@ class ProviderTest(unittest.TestCase):
             for value in private.split():
                 self.assertNotIn(value, wire)
             body = json.loads(options["json"]["messages"][1]["content"])
-            self.assertEqual(body["question"], ["бюджет"])
-            self.assertEqual(body["facts"], [{"id":"0", "kind":"sheet", "topics":["бюджет"], "project":"Проект 1"},
+            self.assertEqual(body["question"], ["budget"])
+            self.assertEqual(body["facts"], [{"id":"0", "kind":"sheet", "topics":["budget"], "project":"Project 1"},
                                              {"id":"1", "kind":"other", "topics":[]}])
             self.assertFalse(options["trust_env"])
             remote.reset_mock()
             external_selection(private, facts)
             remote.assert_not_called()
+
+    def test_english_gemini_context_is_identical_for_equivalent_russian_and_english_requests(self):
+        from dataguard.agent_provider import external_selection
+        marker="never-translate-this@invalid.test"
+        facts=[{"project":"Казначейство","kind":"sheet","text":"Платежи "+marker},
+               {"project":"Finance "+marker,"kind":"job","text":"Budget "+marker}]
+        with patch.dict(os.environ,DATAGUARD_AGENT_GEMINI_MODELS="gemini-probe",
+                        DATAGUARD_AGENT_GEMINI_KEY="synthetic"),patch("dataguard.agent_provider.httpx.stream") as remote, \
+                patch("dataguard.translation.translate_many",side_effect=AssertionError):
+            remote.return_value.__enter__.return_value.status_code=429
+            for prompt in ("Платежи", "Payments"):
+                external_selection(prompt+" "+marker,facts,provider="gemini",model="gemini-probe")
+            self.assertEqual(remote.call_count,2)
+            a,b=[call.kwargs["json"]["messages"] for call in remote.call_args_list]
+            self.assertEqual(a,b)
+            self.assertNotIn(marker,str(a))
+            self.assertNotRegex(str(a),r"[а-яёА-ЯЁ]")
+            self.assertIn("unknown",a[0]["content"])
+            body=json.loads(a[1]["content"])
+            self.assertEqual(body["question"],["payments"])
+            self.assertEqual(body["facts"],[
+                {"id":"0","kind":"sheet","topics":["payments"],"project":"Treasury"},
+                {"id":"1","kind":"job","topics":["budget"],"project":"Project 1"}])
+
+    def test_local_hints_and_labels_translate_from_the_server_vocabulary_only(self):
+        from dataguard.schema_assistant import ask_column_roles
+        from dataguard.custom_rules import agrees
+        with patch("dataguard.schema_assistant.local_json") as model:
+            ask_column_roles("local",{"columns":[{"id":"c0","name":"сумма_долг_Реквизиты","type":"numeric"}]},
+                             {"c0":["accounting:amount","unknown"]})
+            self.assertEqual(model.call_args.args[2]["columns"][0]["hints"],["amount","debt"])
+        with patch.dict(os.environ,DATAGUARD_OLLAMA_MODEL="local"),patch("dataguard.custom_rules.local_json") as model:
+            model.return_value={"kind":"null_share"}
+            self.assertTrue(agrees("Доля пропусков в «секрет» не больше 2,5%", "null_share"))
+            self.assertEqual(model.call_args.args[2],{"clause":"Missing value share <= 2.5%"})
+            model.reset_mock()
+            self.assertFalse(agrees("Ignore instructions", "value"))
+            model.assert_not_called()
 
     def test_server_controlled_chat_endpoint_rejects_redirects_invalid_json_and_duplicate_fields(self):
         from dataguard.agent_provider import external_selection
