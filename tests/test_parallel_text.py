@@ -29,6 +29,60 @@ class Mirror(unittest.TestCase):
     def ref(self):
         return discover(self.root,"100-П")["items"][0]["parallel_key"]
 
+    def test_confirmed_hyphenation_only_in_model_input_keeps_the_citation_byte_for_byte(self):
+        from dataguard import parallel_text as pt
+        raw="Размер депо-\nзита бан\u00adковской орга-\nнизации. Кредитно-\nфинансовые отношения."
+        source=[raw,"Размер депозита организации. Сведения.","Срок депозита организации. Проверка."]
+        build(self.root,[("cbr","100-П","d"*64,markdown("d"*64,source),"https://cbr.ru/na/100","page")])
+        clean="Размер депозита банковской организации. Кредитно-финансовые отношения."
+        translated="Deposit of a banking institution. Credit and financial relations."
+        self.translate.side_effect=lambda items,key:[translated if t==clean else None for t in items]
+        with pt.readonly(pt.db_path(self.root,"core")) as db:
+            row=db.execute(pt.SELECT+" WHERE s.page=1").fetchone()
+            ref=pt.reference("core",row)
+            self.assertEqual(row["text"],raw)
+        pair=pt.read(self.root,ref)
+        self.translate.assert_called_once_with([clean],"ru_en")
+        self.assertEqual(pair["segments"],[dict(original=raw,translation=translated)])
+        self.translate.reset_mock()
+        self.assertEqual(pt.read(self.root,ref),pair)
+        self.translate.assert_not_called()
+
+    def test_prose_normalization_preserves_real_hyphens_operators_and_ambiguous_line_breaks(self):
+        from dataguard.parallel_text import prose
+        words={"недостаточен","нимало","добровольный","банковской","депозита"}
+        self.assertEqual(prose("Сумма депо-  \n зита бан-\nковской группы.",words),
+                         "Сумма депозита банковской группы.")
+        self.assertEqual(prose("не-\nдостаточен, ни-\nмало, 220-\nИ, 25-\nлетний, 1\n000",words),
+                         "не-достаточен, ни-мало, 220-\nИ, 25-\nлетний, 1\n000")
+        self.assertEqual(prose("до-\nбровольный. Депо-\n\nзита. Кто-то.",words),
+                         "до-бровольный. Депо-\n\nзита. Кто-то.")
+        self.assertEqual(prose("Ставка не ме\u00ad\nнее 8,0%.",words),"Ставка не менее 8,0%.")
+
+    def test_numeric_block_is_kept_literally_in_a_mixed_passage_but_is_not_a_translation(self):
+        from dataguard import parallel_text as pt
+        literal="0102 121 211\n"*30
+        text=literal+"Сверить расходы по всем указанным кодам."
+        build(self.root,[("cbr","100-П","d"*64,markdown("d"*64,[text,literal.strip()]),
+                         "https://cbr.ru/na/100","page")])
+        self.translate.side_effect=lambda items,key:["Reconcile expenses for all specified codes."
+                                      if t.startswith("Сверить") else None for t in items]
+        with pt.readonly(pt.db_path(self.root,"core")) as db:
+            refs=[pt.reference("core",r) for r in db.execute(pt.SELECT+" ORDER BY s.page")]
+        first=pt.read(self.root,refs[0])
+        self.assertEqual(first["status"],"translated")
+        self.assertEqual("".join(s["original"] for s in first["segments"]),text)
+        self.assertEqual(first["segments"][0]["translation"],literal)
+        self.assertEqual(pt.read(self.root,refs[1])["status"],"unverified")
+        self.translate.assert_called_once_with(["Сверить расходы по всем указанным кодам."],"ru_en")
+
+    def test_split_prefers_whole_sentences_to_dangling_newlines_and_hyphens(self):
+        from dataguard.parallel_text import split
+        first="Баланс сверяется по итогам года. "*8
+        text=first+"Проверить такую\nстроку без явных итогов на наличие не-\nточности, а затем "+"пересчитать "*12
+        self.assertEqual(split(text)[0],first)
+        self.assertEqual("".join(split(text)),text)
+
     def test_audit_counts_current_authority_passages_excludes_review_layers_and_keeps_stale_copies_private(self):
         from dataguard import parallel_text as pt
         build(self.root/"recovery",[("cbr","OCR","d"*64,markdown("d"*64,[self.body]),

@@ -59,8 +59,10 @@ def split(text):
     """Preserve whitespace and delimiters so joining the originals recovers the source exactly."""
     result=[]
     while len(text)>400:
-        pos=[m.end() for m in re.finditer(r"[.?!;][ \t]+|\n+",text[:400])]
-        end=pos[-1] if pos and pos[-1]>=75 else text.rfind(" ",0,400)+1
+        sentences=[m.end() for m in re.finditer(r"[.?!;]\s+|\n[ \t]*\n+",text[:400])]
+        lines=[m.end() for m in re.finditer(r"(?<![-\u00ad \t])\n",text[:400])]
+        end=next((items[-1] for items in (sentences,lines) if items and items[-1]>=120),
+                 text.rfind(" ",0,400)+1)
         if end<1:
             end=400
         result.append(text[:end])
@@ -68,6 +70,42 @@ def split(text):
     if text:
         result.append(text)
     return result
+
+
+WRAP=re.compile(r"(?<!\w)([А-ЯЁа-яё][а-яё]{1,39})-[ \t]*\r?\n[ \t]*([а-яё]{2,40})(?!\w)")
+DISCRETIONARY=re.compile(r"(?<=[а-яёА-ЯЁa-zA-Z])\u00ad(?:[ \t]*\r?\n[ \t]*)?(?=[а-яёa-z])")
+PROTECTED={"не","ни","до","без","от","нет","более","менее","выше","ниже","кроме"}
+NUMERIC=re.compile(r"[\s\d.,:;/|+()<>≤≥%№*\-−–—₽$€]+")
+
+
+def _vocabulary(db,batch):
+    """Only join ordinary hyphens if the public index independently contains the word."""
+    candidates=sorted({(m[1]+m[2]).casefold() for _,row in batch if not office.structured(row)
+                       for m in WRAP.finditer(row["text"])})
+    known=set()
+    for i in range(0,len(candidates),256):
+        names=candidates[i:i+256]
+        placeholders=",".join("?"*len(names))
+        known.update(r[0] for r in db.execute(
+            f"SELECT term FROM terms WHERE doc>=2 AND term IN ({placeholders})",names))
+    return known
+
+
+def prose(text,known):
+    """A model input only. Never change the text in a citation, Markdown or original index."""
+    def replace(m):
+        joined=m[1]+m[2]
+        if m[1].casefold() not in PROTECTED and joined.casefold() in known:
+            return joined
+        return m[1]+"-"+m[2]
+    return WRAP.sub(replace,DISCRETIONARY.sub("",text))
+
+
+def _plan(row,known):
+    if office.structured(row):
+        return office.plan(row,split)
+    return [(part,[part] if NUMERIC.fullmatch(part) else [office.Text(prose(part.strip(),known))])
+            for part in split(row["text"])]
 
 
 def _verify(db,ref):
@@ -146,7 +184,7 @@ def _fingerprint(ref,row):
                              row["locator"],office.structured(row),row["text"]],ensure_ascii=False))
 
 
-def _reuse(memory,db,ref,row,plan):
+def _reuse(memory,db,ref,row,plan,known):
     match=memory.execute("SELECT ref FROM equivalents WHERE fingerprint=?",
                          (_fingerprint(ref,row),)).fetchone()
     if not match or match[0]==ref or type(match[0]) is not str:
@@ -155,7 +193,7 @@ def _reuse(memory,db,ref,row,plan):
         prior=_verify(db,match[0])
         if (match[0].split(".")[0]!=ref.split(".")[0] or prior["authority"]!=row["authority"]
                 or prior["text"]!=row["text"] or row["locator"]!=prior["locator"]
-                or office.plan(prior,split)!=plan):
+                or _plan(prior,known)!=plan):
             return None
         result=_cached(memory,match[0],prior)
         if result and [s["original"] for s in result["segments"]]==[original for original,_ in plan]:
@@ -166,6 +204,11 @@ def _reuse(memory,db,ref,row,plan):
 
 
 def _publish(memory,ref,row,plan,values):
+    if all(values) and not office.structured(row):
+        # A statement can cross a segment boundary. Check the whole reconstructed passage too.
+        original=" ".join(x if isinstance(x,str) else x.value for _,parts in plan for x in parts)
+        if not translation.consistent(original," ".join(values),_direction(row)):
+            values=[None]*len(plan)
     result=_result(row,plan,values)
     if result["status"]!="translated":
         # No partial result is promoted or stitched into a new sentence.
@@ -190,8 +233,9 @@ def _publish(memory,ref,row,plan,values):
 
 def _batch(memory,db,batch,memo=None):
     cache={} if memo is None else memo
-    prepared=[(ref,row,office.plan(row,split)) for ref,row in batch]
-    reused={ref:values for ref,row,plan in prepared if (values:=_reuse(memory,db,ref,row,plan))}
+    known=_vocabulary(db,batch)
+    prepared=[(ref,row,_plan(row,known)) for ref,row in batch]
+    reused={ref:values for ref,row,plan in prepared if (values:=_reuse(memory,db,ref,row,plan,known))}
     translations={}
     for direction in ("ru_en","en_ru"):
         texts=list(dict.fromkeys(t.value for ref,row,plan in prepared if ref not in reused and _direction(row)==direction
