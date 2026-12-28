@@ -10,6 +10,7 @@ from decimal import Decimal
 from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import BoundedSemaphore
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile, ZipFile
 
@@ -25,9 +26,10 @@ MAX_XML_BYTES = 64 * 1024 * 1024
 MAX_SHEETS = 12
 MAX_ROWS = 50_000
 MAX_CELLS = 500_000
-# A complete 0503737 export already has 84 columns, RFSD has 223.
-# Do not change the independent 64-column sampling budget of remote SQL engines.
-MAX_COLUMNS = 256
+# Report footnotes and calculation inputs can exceed a printed form's width.
+# The total cell budget, remote SQL sampling and connector limits remain independent.
+MAX_COLUMNS = 2048
+_WIDE_WRITE = BoundedSemaphore(1)
 DATE_COLUMNS = {"date", "valid_from", "valid_to"}
 UTC_COLUMNS = {"recorded_at", "superseded_at"}
 
@@ -35,9 +37,13 @@ UTC_COLUMNS = {"recorded_at", "superseded_at"}
 def open_sandbox(path, *, read_only):
     import duckdb
 
-    return duckdb.connect(str(path), read_only=read_only, config={
+    config = {
         "enable_external_access": "false", "threads": "1", "memory_limit": "128MB", "temp_directory": "",
-    })
+    }
+    if not read_only and not Path(path).exists():
+        # Smaller storage blocks allow projecting thousands of short columns in the read budget.
+        config["default_block_size"]=16384
+    return duckdb.connect(str(path), read_only=read_only, config=config)
 
 
 def check_archive(payload):
@@ -188,6 +194,20 @@ def quoted(label):
 
 def insert_sheet(db, name, columns, rows):
     typed = [typed_column(name, column) for name, column in zip(columns, zip(*rows), strict=True)]
+    if len(columns)>256:
+        # Bound arrays are unnested side by side, preserving nulls and avoiding per-row statement plans.
+        projection=", ".join(f"unnest(?::{dtype}[]) AS {quoted(label)}"
+                             for label,(dtype,_) in zip(columns,typed,strict=True))
+        with _WIDE_WRITE:
+            if len(columns)>1024:
+                db.execute("SET memory_limit='224MB'")
+            try:
+                db.execute(f"CREATE TABLE {quoted(name)} AS SELECT {projection}",[v for _,v in typed])
+                db.execute("CHECKPOINT")
+            finally:
+                if len(columns)>1024:
+                    db.execute("SET memory_limit='128MB'")
+        return
     definition = ", ".join(f"{quoted(column)} {data_type}" for column, (data_type, _) in zip(columns, typed, strict=True))
     db.execute(f"CREATE TABLE {quoted(name)} ({definition})")
     placeholder = "(" + ", ".join("?" for _ in columns) + ")"
