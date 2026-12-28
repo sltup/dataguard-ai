@@ -75,6 +75,65 @@ class Mirror(unittest.TestCase):
         self.assertEqual(pt.audit(self.root)["stale"],1)
         self.translate.assert_not_called()
 
+    def test_reuses_only_exact_public_text_across_restarts_rebinding_each_page_and_authority(self):
+        from dataguard import parallel_text as pt
+        different=self.body+" Ещё одно предложение."
+        build(self.root,[
+            ("cbr","100-П","a"*64,markdown("a"*64,[self.body])),
+            ("cbr","110-И","b"*64,markdown("b"*64,[self.other,self.body,different])),
+            ("minfin","Другое ведомство","c"*64,markdown("c"*64,[self.body])),
+        ])
+        key1=discover(self.root,"100-П")["items"][0]["parallel_key"]
+        keys=discover(self.root,"110-И")["items"]
+        pt.read(self.root,key1)
+        self.translate.reset_mock()
+        second=pt.read(self.root,keys[1]["parallel_key"])
+        self.assertEqual(second["digest"],"b"*64)
+        self.assertEqual(second["page"],2)
+        self.assertEqual(second["segments"][0]["translation"],self.translated)
+        self.translate.assert_not_called()
+        pt.read(self.root,keys[2]["parallel_key"])
+        self.translate.assert_called_once_with([different],"ru_en")
+        self.translate.reset_mock()
+        pt.populate(self.root,authority="minfin")
+        self.translate.assert_called_once_with([self.body],"ru_en")
+        with patch("dataguard.language_search.expansion",return_value=[]):
+            entries=discover(self.root,"prepayment","cbr")["items"]
+            self.assertEqual({(item["digest"],item["page"]) for item in entries},{("a"*64,1),("b"*64,2)})
+
+    def test_invalid_prior_pair_cannot_seed_another_publication(self):
+        from dataguard import parallel_text as pt
+        build(self.root,[
+            ("cbr","100-П","a"*64,markdown("a"*64,[self.body])),
+            ("cbr","110-И","b"*64,markdown("b"*64,[self.body])),
+        ])
+        pt.populate(self.root,authority="cbr",limit=1)
+        with sqlite3.connect(self.root/"parallel"/"index.sqlite3") as db:
+            db.execute("UPDATE copies SET payload='tampered'")
+        self.translate.reset_mock()
+        pt.read(self.root,discover(self.root,"110-И")["items"][0]["parallel_key"])
+        self.translate.assert_called_once_with([self.body],"ru_en")
+        self.assertEqual(pt.audit(self.root)["damaged"],1)
+
+    def test_targeted_cbr_batch_does_not_translate_other_acts_or_mentions(self):
+        from dataguard import parallel_text as pt
+        build(self.root,[
+            ("cbr","100-П","a"*64,markdown("a"*64,[self.body])),
+            ("cbr","110-И","b"*64,markdown("b"*64,[self.other,"См. 100-П."])),
+        ])
+        for invalid in ("","%","100-П и 110-И","100-Иа","5 96-П","100-П;"):
+            with self.assertRaises(ValueError):
+                pt.populate(self.root,authority="cbr",act=invalid)
+        for bad in (dict(authority="basel"),dict(article=123),dict(authority="minfin")):
+            with self.assertRaises(ValueError):
+                pt.populate(self.root,act="100-П",**bad)
+        r=pt.populate(self.root,authority="cbr",act="100-П")
+        self.assertEqual(r["attempted"],1)
+        self.translate.assert_called_once_with([self.body],"ru_en")
+        self.translate.reset_mock()
+        self.assertEqual(pt.populate(self.root,authority="cbr",act="110-И",offset=1)["attempted"],1)
+        self.translate.assert_called_once_with(["См. 100-П."],"ru_en")
+
     def test_on_demand_retrieval_returns_exact_pair_and_binds_the_original_public_anchor(self):
         from dataguard import parallel_text as pt
         key=self.ref()

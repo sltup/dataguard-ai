@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS copies(
     id INTEGER PRIMARY KEY, ref TEXT UNIQUE, layer TEXT, sid INTEGER, version TEXT, payload TEXT, proof TEXT);
 CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(body);
 CREATE INDEX IF NOT EXISTS locations ON copies(layer,sid);
+CREATE TABLE IF NOT EXISTS equivalents(fingerprint TEXT PRIMARY KEY, ref TEXT NOT NULL);
 """
 
 
@@ -139,6 +140,31 @@ def _result(row,plan,values):
                 digest=row["digest"],page=row["page"],segments=segments,model=translation.VERSION)
 
 
+def _fingerprint(ref,row):
+    # A content key may save inference, never the issuing authority or the citation.
+    return _hash(json.dumps([translation.VERSION,ref.split(".")[0],row["authority"],
+                             row["locator"],office.structured(row),row["text"]],ensure_ascii=False))
+
+
+def _reuse(memory,db,ref,row,plan):
+    match=memory.execute("SELECT ref FROM equivalents WHERE fingerprint=?",
+                         (_fingerprint(ref,row),)).fetchone()
+    if not match or match[0]==ref or type(match[0]) is not str:
+        return None
+    try:
+        prior=_verify(db,match[0])
+        if (match[0].split(".")[0]!=ref.split(".")[0] or prior["authority"]!=row["authority"]
+                or prior["text"]!=row["text"] or row["locator"]!=prior["locator"]
+                or office.plan(prior,split)!=plan):
+            return None
+        result=_cached(memory,match[0],prior)
+        if result and [s["original"] for s in result["segments"]]==[original for original,_ in plan]:
+            return [s["translation"] for s in result["segments"]]
+    except ValueError:
+        # A stale or broken cache entry cannot become the source of a new pair.
+        return None
+
+
 def _publish(memory,ref,row,plan,values):
     result=_result(row,plan,values)
     if result["status"]!="translated":
@@ -158,15 +184,17 @@ def _publish(memory,ref,row,plan,values):
                            (ref,ref.split(".")[0],row["sid"],translation.VERSION,payload,
                             _hash(ref+translation.VERSION+payload))).lastrowid
         memory.execute("INSERT INTO words(rowid,body) VALUES(?,?)",(key," ".join(values)))
+        memory.execute("INSERT OR REPLACE INTO equivalents VALUES(?,?)",(_fingerprint(ref,row),ref))
     return result
 
 
-def _batch(memory,batch,memo=None):
+def _batch(memory,db,batch,memo=None):
     cache={} if memo is None else memo
     prepared=[(ref,row,office.plan(row,split)) for ref,row in batch]
+    reused={ref:values for ref,row,plan in prepared if (values:=_reuse(memory,db,ref,row,plan))}
     translations={}
     for direction in ("ru_en","en_ru"):
-        texts=list(dict.fromkeys(t.value for _,row,plan in prepared if _direction(row)==direction
+        texts=list(dict.fromkeys(t.value for ref,row,plan in prepared if ref not in reused and _direction(row)==direction
                                  for _,parts in plan for t in parts if isinstance(t,office.Text) and t.value))
         missing=[s for s in texts if (direction,s) not in cache]
         for text in texts:
@@ -180,8 +208,8 @@ def _batch(memory,batch,memo=None):
                     if len(cache)<10000 and len(text)<=350:
                         cache[direction,text]=answer
     for ref,row,plan in prepared:
-        values=[office.render(parts,_direction(row),translations) for _,parts in plan]
-        yield _publish(memory,ref,row,plan,values)
+        values=reused.get(ref) or [office.render(parts,_direction(row),translations) for _,parts in plan]
+        yield _publish(memory,ref,row,plan,values),ref in reused
 
 
 def read(root,ref):
@@ -191,12 +219,11 @@ def read(root,ref):
     path=db_path(root,match[1])
     if not path.is_file():
         raise ValueError("Missing original")
-    with closing(readonly(path)) as db:
+    with closing(readonly(path)) as db,closing(_memory(root)) as memory:
         row=_verify(db,ref)
-    with closing(_memory(root)) as memory:
         result=_cached(memory,ref,row)
         if result is None:
-            result=next(_batch(memory,[(ref,row)]))
+            result,_=next(_batch(memory,db,[(ref,row)]))
     # A bulk rebuild swaps the SQLite file atomically. Check its current version after inference.
     with closing(readonly(path)) as db:
         _verify(db,ref)
@@ -295,19 +322,22 @@ def audit(root):
     return data
 
 
-def populate(root,*,authority=None,limit=20,article=None,report=None,offset=0):
+def populate(root,*,authority=None,limit=20,article=None,act=None,report=None,offset=0):
     """Translate a bounded number of uncached passages. Commit a complete source unit at a time."""
     if (type(limit) is not int or limit<=0 or type(offset) is not int or offset<0
             or authority not in (None,"minfin","cbr","fns","basel")
-            or article and not re.fullmatch("[0-9]{1,10}",str(article))):
+            or article is not None and (authority not in (None,"minfin") or not re.fullmatch("[0-9]{1,10}",str(article)))
+            or act is not None and (authority!="cbr" or not isinstance(act,str)
+                                    or not re.fullmatch("[0-9]{1,6}-(?:И|П|У|ОР|МР|ФЗ)",act))):
         raise ValueError("Invalid archive scope")
-    stats=dict(attempted=0,published=0,unverified=0,cached=0,skipped=0)
+    stats=dict(attempted=0,published=0,unverified=0,cached=0,skipped=0,reused=0)
     with closing(_memory(root)) as memory:
         batch=[]
         memo={}
-        def flush():
-            for result in _batch(memory,batch,memo):
+        def flush(db):
+            for result,reused in _batch(memory,db,batch,memo):
                 stats["attempted"]+=1
+                stats["reused"]+=int(reused)
                 stats["published" if result["status"]=="translated" else "unverified"]+=1
             if report:
                 report(stats.copy())
@@ -317,9 +347,14 @@ def populate(root,*,authority=None,limit=20,article=None,report=None,offset=0):
             if not path.is_file():
                 continue
             with closing(readonly(path)) as db:
-                rows=db.execute(SELECT+""" WHERE (? IS NULL OR p.authority=?)
-                    AND (? IS NULL OR (p.authority='minfin' AND p.document LIKE ?))
-                    ORDER BY s.rowid""",(authority,authority,article,"Минфин № "+str(article)+" · %"))
+                if act:
+                    rows=db.execute(SELECT+""" WHERE s.rowid IN (SELECT m.section FROM passage_meta m
+                        JOIN publications a ON a.ref=m.ref WHERE a.authority='cbr' AND a.act=? AND m.other=0)
+                        ORDER BY s.rowid""",(act,))
+                else:
+                    rows=db.execute(SELECT+""" WHERE (? IS NULL OR p.authority=?)
+                        AND (? IS NULL OR (p.authority='minfin' AND p.document LIKE ?))
+                        ORDER BY s.rowid""",(authority,authority,article,"Минфин № "+str(article)+" · %"))
                 for row in rows:
                     ref=reference(layer,row)
                     if not ref:
@@ -333,11 +368,11 @@ def populate(root,*,authority=None,limit=20,article=None,report=None,offset=0):
                         continue
                     batch.append((ref,row))
                     if len(batch)==12 or len(batch)+stats["attempted"]>=limit:
-                        flush()
+                        flush(db)
                     if stats["attempted"]>=limit:
                         return stats
-        if batch:
-            flush()
+                if batch:
+                    flush(db)
     return stats
 
 
@@ -347,6 +382,7 @@ if __name__=="__main__":
     parser.add_argument("--audit",action="store_true",help="Verify all current public translation pairs offline")
     parser.add_argument("--authority",choices=("minfin","cbr","fns","basel"))
     parser.add_argument("--article",help="Ministry article number")
+    parser.add_argument("--act",help="Only directly attributed sections of the specified CBR act, e.g. 220-И")
     parser.add_argument("--limit",type=int,default=20,help="New passages to translate")
     parser.add_argument("--offset",type=int,default=0,help="Skip this many eligible passages before looking in the cache")
     args=parser.parse_args()
