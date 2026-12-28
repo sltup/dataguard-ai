@@ -212,7 +212,7 @@ class LiveMonitoringTest(unittest.TestCase):
         self.assertIsInstance(app, FastAPI)
         self.assertIs(app, self.server.agent_app)
         paths = {route.path for route in app.routes}
-        for path in ("/", "/workspace.mjs", "/healthz", "/api/signup", "/api/monitor/events",
+        for path in ("/", "/workspace.mjs", "/finance.mjs", "/healthz", "/api/signup", "/api/monitor/events",
                      "/api/monitor/overview", "/api/agent/search", "/api/jobs", "/api/v1/lineage",
                      "/api/excel", "/api/dbt/import", "/api/investigations/runs"):
             self.assertIn(path, paths)

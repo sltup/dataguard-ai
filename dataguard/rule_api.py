@@ -81,6 +81,11 @@ class FinancialReport(Source):
     link: str | None = Field(default=None,min_length=1,max_length=48,repr=False)
 
 
+class ReportingExample(Body):
+    link: str = Field(min_length=1,max_length=48,repr=False)
+    day: str = Field(min_length=10,max_length=10)
+
+
 class SchemaRequest(Source):
     password: str = Field(default="", max_length=2048, repr=False)
 
@@ -398,6 +403,12 @@ def install_rule_routes(app, server, owner, error):
         from .reporting_rules import cards
         owner(request)
         return cards()
+
+    @app.post("/api/rules/reporting-example")
+    def reporting_example(request: Request, body: ReportingExample):
+        from .reporting_examples import demo_csv
+        owner(request)
+        return {"csv":demo_csv(body.link,body.day)}
 
     def finance_source(request,body):
         user = owner(request)

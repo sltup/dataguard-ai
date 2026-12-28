@@ -666,33 +666,36 @@
               </div>
             </article>
             <details id="finance-editor" class="card table-panel setup-panel" hidden>
-              <summary>Финансовая отчётность · Минфин и ФНС</summary>
-              <p class="hint">Один отчёт на организацию и дату. Нужны entity_id, date и колонки по кодам строк, например r1600, либо code и amount. Для формы 0503737 укажи и графу, например r450_c9.</p>
-              <div class="finance-fields">
-                <label>Организация<select id="finance-org">
-                  <option value="">Выбери тип</option>
-                  <option value="commercial">Коммерческая</option>
-                  <option value="nonprofit">НКО · целевые средства</option>
-                  <option value="budget">Бюджетное учреждение</option>
-                  <option value="autonomous">Автономное учреждение</option>
-                </select></label>
-                <label>Отчёт<select id="finance-form">
-                  <option value="">Выбери форму</option>
-                  <option value="balance">Бухгалтерский баланс</option>
-                  <option value="profits">Финансовые результаты</option>
-                  <option value="flow">Движение денежных средств</option>
-                  <option value="links">Сверка форм и годовых остатков</option>
-                  <option value="f0503737">План ФХД · 0503737</option>
-                  <option value="vat">НДС · раздел 3</option>
-                </select></label>
+              <summary>Финансовая отчётность · РСБУ, МСФО, бюджет и налоги</summary>
+              <div class="finance-overview">
+                <p id="finance-scope" role="status"></p>
+                <button type="button" class="secondary" id="finance-mixed">Пример РСБУ + МСФО · CSV</button>
+              </div>
+              <div class="finance-choices" role="group" aria-label="Выбери раздел отчётности">
+                <button type="button" id="finance-rsbu" aria-pressed="false"><strong>РСБУ</strong><small id="finance-rsbu-count"></small></button>
+                <button type="button" id="finance-ifrs_ru" aria-pressed="false"><strong>МСФО · РФ</strong><small id="finance-ifrs_ru-count"></small></button>
+                <button type="button" id="finance-budget" aria-pressed="false"><strong>Бюджет</strong><small>План и исполнение</small></button>
+                <button type="button" id="finance-tax" aria-pressed="false"><strong>Налоги</strong><small>Декларация НДС</small></button>
+              </div>
+              <div class="finance-fields" id="finance-controls" hidden>
+                <label>Отчёт<select id="finance-form"></select></label>
+                <label>Организация<select id="finance-org"></select></label>
                 <label>Дата отчёта<input id="finance-day" type="date" required></label>
                 <label id="finance-link-label" hidden>Сверка<select id="finance-link"></select></label>
                 <button class="secondary" type="button" id="finance-preview">Проверить отчёт</button>
               </div>
               <p class="hint" id="finance-hint"></p>
               <div id="finance-link-card" hidden>
-                <div><small>СОПОСТАВЛЯЕМЫЕ СТРОКИ</small><strong id="finance-link-code"></strong></div>
+                <div><small id="finance-caption"></small><strong id="finance-link-code"></strong>
+                  <p id="finance-description"></p>
+                  <a id="finance-order" target="_blank" rel="noopener noreferrer" hidden></a>
+                  <details id="finance-dictionary" hidden>
+                    <summary>Показатели и условия расчёта</summary>
+                    <dl id="finance-columns"></dl>
+                  </details>
+                </div>
                 <div><p id="finance-link-explain"></p>
+                  <p id="finance-scenario"></p>
                   <button class="secondary" type="button" id="finance-example">Скачать пример CSV</button>
                   <small>Три организации · совпадение, разница в одну и четыре единицы</small>
                 </div>
@@ -701,7 +704,7 @@
                 <a id="finance-reference" target="_blank" rel="noopener noreferrer"></a>
                 <p id="finance-coverage"></p>
                 <div id="finance-findings"></div>
-                <p class="hint">Сигнал для сверки с источником. Формулы без полного набора полей пропускаются. На мониторинг попадут только показанные проверки за выбранную дату.</p>
+                <p class="hint" id="finance-boundary"></p>
                 <div class="finance-fields">
                   <label>Интервал в секундах<input id="finance-interval" type="number" value="3600" min="5" max="86400" required></label>
                   <button type="button" class="primary" id="finance-confirm" disabled>Подтвердить и включить мониторинг</button>

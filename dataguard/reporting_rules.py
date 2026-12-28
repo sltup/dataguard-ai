@@ -264,14 +264,17 @@ def example(key,*,changed=False,day=DAYS[0]):
 
 
 def cards():
+    from .reporting_examples import scenario
     result=[]
     for key,rule in RULES.items():
         src=rule.source
+        sample=scenario(key)
         result.append(dict(key=key,standard=rule.standard,organization="commercial",days=list(DAYS),
                            title=rule.principle.title,description=rule.principle.statement,
                            english=rule.principle.title_en,document=src.title,clause=rule.clause,
                            order=src.order,order_url=src.order_url,reference=src.url,other_sources=list(src.extra),
-                           formula=rule.expression,example=example(key),review=rule.review,
+                           formula=rule.expression,example=sample["normal"],review=rule.review,
+                           scenario=sample["story"],columns=sample["labels"],target=sample["column"],
                            level=rule.principle.level,measurement=rule.measurement))
     return result
 

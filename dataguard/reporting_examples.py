@@ -1,4 +1,7 @@
 """Short bookkeeper-facing explanations and synthetic observations. No private records."""
+import csv
+from io import StringIO
+
 from . import reporting_rules as rules
 
 LABELS={
@@ -67,3 +70,23 @@ def scenario(key):
     return dict(day=normal["date"],organization="commercial",story=story,reason=reason,
                 unit="тыс. руб.",column=column,after=changed[column],normal=normal,
                 labels={k:LABELS[k] for k in normal},expected="outside")
+
+
+def demo_csv(key,day):
+    """Only hard-coded synthetic fixtures, with a matching row and deliberately different totals."""
+    if day not in rules.DAYS or key!="mixed" and key not in rules.RULES:
+        raise ValueError("Такого примера или периода нет в каталоге.")
+    groups=(("rsbu.inventory",(0,1)),("ifrs_ru.inventory",(0,4))) if key=="mixed" else ((key,(0,1,4)),)
+    rows=[]
+    for link,deltas in groups:
+        target=rules.RULES[link].fields[0]
+        for i,delta in enumerate(deltas,1):
+            row=rules.example(link,day=day)
+            row["entity_id"]=f"demo-{i}"
+            row[target]=str(int(row[target])+delta)
+            rows.append(row)
+    output=StringIO(newline="")
+    writer=csv.DictWriter(output,fieldnames=list(rows[0]),delimiter=";",lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+    return "\ufeff"+output.getvalue()
