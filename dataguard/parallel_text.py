@@ -1,6 +1,6 @@
 """Local translation memory for public Markdown passages. Never accepts caller-supplied text."""
 import argparse
-from contextlib import closing
+from contextlib import closing, ExitStack
 import hashlib
 import json
 from pathlib import Path
@@ -39,11 +39,14 @@ def _hash(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+def _eligible(layer,row):
+    return (layer in LAYERS and row["quality"]=="text" and row["locator"] not in ("ocr","annex")
+            and row["authority"] in ("minfin","cbr","basel","fns")
+            and re.fullmatch("[0-9a-f]{64}",row["digest"]) and 1<=len(row["text"])<=1600)
+
+
 def reference(layer,row):
-    if (layer not in LAYERS or row["quality"]!="text" or row["locator"]=="ocr"
-            or row["authority"] not in ("minfin","cbr","basel","fns")
-            or not re.fullmatch("[0-9a-f]{64}",row["digest"])
-            or not 1<=len(row["text"])<=1600):
+    if not _eligible(layer,row):
         return None
     content=[row[k] for k in ("authority","document","digest","md_hash","url","locator","page","text")]
     if office.structured(row):
@@ -90,16 +93,38 @@ def _memory(root):
         raise
 
 
-def _validated(record,ref):
-    if (record["ref"]!=ref or record["version"]!=translation.VERSION or len(record["payload"])>65536
+def _location(record):
+    match=re.fullmatch(TOKEN,record["ref"]) if type(record["ref"]) is str else None
+    if not match or match[1]!=record["layer"] or int(match[2])!=record["sid"]:
+        raise ValueError("Damaged translation location")
+
+
+def _validated(record,ref,row):
+    _location(record)
+    if (record["ref"]!=ref or record["version"]!=translation.VERSION
+            or type(record["payload"]) is not str or len(record["payload"])>65536
             or record["proof"]!=_hash(ref+translation.VERSION+record["payload"])):
         raise ValueError("Damaged translation memory")
-    return json.loads(record["payload"])
+    try:
+        value=json.loads(record["payload"])
+        segments=value["segments"]
+        originals=[s["original"] for s in segments]
+        translations=[s["translation"] for s in segments]
+        if ("".join(originals)==row["text"] and all(translations)
+                and " ".join(translations)==record["body"]
+                and value==_result(row,[(s,None) for s in originals],translations)):
+            return value
+    except (TypeError,KeyError,ValueError,RecursionError):
+        pass
+    raise ValueError("Damaged translation pair")
 
 
-def _cached(memory,ref):
-    record=memory.execute("SELECT * FROM copies WHERE ref=? AND version=?",(ref,translation.VERSION)).fetchone()
-    return _validated(record,ref) if record is not None else None
+JOINED="SELECT c.*, w.body FROM copies c LEFT JOIN words w ON w.rowid=c.id"
+
+
+def _cached(memory,ref,row):
+    record=memory.execute(JOINED+" WHERE c.ref=? AND c.version=?",(ref,translation.VERSION)).fetchone()
+    return _validated(record,ref,row) if record is not None else None
 
 
 def _direction(row):
@@ -169,7 +194,7 @@ def read(root,ref):
     with closing(readonly(path)) as db:
         row=_verify(db,ref)
     with closing(_memory(root)) as memory:
-        result=_cached(memory,ref)
+        result=_cached(memory,ref,row)
         if result is None:
             result=next(_batch(memory,[(ref,row)]))
     # A bulk rebuild swaps the SQLite file atomically. Check its current version after inference.
@@ -197,16 +222,77 @@ def hits(root,layer,db,query):
             for record in matches:
                 try:
                     row=_verify(db,record["ref"])
-                    result=_validated(record,record["ref"])
-                    if (record["sid"]==row["sid"] and result["status"]=="translated"
-                            and "".join(x["original"] for x in result["segments"])==row["text"]
-                            and " ".join(x["translation"] for x in result["segments"])==record["body"]):
-                        found.add(row["sid"])
+                    _validated(record,record["ref"],row)
+                    found.add(row["sid"])
                 except (KeyError,ValueError,TypeError):
                     continue
     except sqlite3.Error:
         return set()
     return found
+
+
+def audit(root):
+    """Count live passages and validate saved copies. No model loads or user workspaces."""
+    data=dict(model=translation.VERSION,authorities={},stale=0,damaged=0)
+    def counts(name):
+        return data["authorities"].setdefault(name,dict(total=0,eligible=0,translated=0,pending=0,review=0))
+    with ExitStack() as stack:
+        sources={}
+        for layer,subdir in {**LAYERS,"annex":"annex"}.items():
+            path=root/subdir/"index.sqlite3"
+            if not path.is_file():
+                continue
+            if path.is_symlink() or path.parent.is_symlink():
+                raise ValueError("Invalid archive location")
+            db=sources[layer]=stack.enter_context(closing(readonly(path)))
+            if layer in ("annex","recovery"):
+                for authority,total in db.execute("""SELECT p.authority,count(*) FROM passage_meta s
+                                    JOIN publications p ON p.ref=s.ref GROUP BY p.authority"""):
+                    stat=counts(authority)
+                    stat["total"]+=total
+                    stat["review"]+=total
+                continue
+            for row in db.execute(SELECT):
+                stat=counts(row["authority"])
+                stat["total"]+=1
+                stat["eligible" if _eligible(layer,row) else "review"]+=1
+        path=root/"parallel/index.sqlite3"
+        if path.is_file():
+            if path.is_symlink() or path.parent.is_symlink():
+                raise ValueError("Invalid archive location")
+            memory=stack.enter_context(closing(readonly(path)))
+            # Do not keep a shared read lock on the writer's database during a full scan.
+            stop=memory.execute("SELECT coalesce(max(id),0) FROM copies").fetchone()[0]
+            cursor=0
+            while cursor<stop:
+                batch=memory.execute(JOINED+" WHERE c.id>? AND c.id<=? ORDER BY c.id LIMIT 128",
+                                     (cursor,stop)).fetchall()
+                if not batch:
+                    break
+                for record in batch:
+                    cursor=record["id"]
+                    try:
+                        _location(record)
+                    except ValueError:
+                        data["damaged"]+=1
+                        continue
+                    db=sources.get(record["layer"])
+                    try:
+                        if db is None or record["version"]!=translation.VERSION:
+                            raise ValueError
+                        row=_verify(db,record["ref"])
+                    except ValueError:
+                        data["stale"]+=1
+                        continue
+                    try:
+                        _validated(record,record["ref"],row)
+                    except ValueError:
+                        data["damaged"]+=1
+                        continue
+                    counts(row["authority"])["translated"]+=1
+    for stats in data["authorities"].values():
+        stats["pending"]=stats["eligible"]-stats["translated"]
+    return data
 
 
 def populate(root,*,authority=None,limit=20,article=None,report=None,offset=0):
@@ -242,7 +328,7 @@ def populate(root,*,authority=None,limit=20,article=None,report=None,offset=0):
                     if offset:
                         offset-=1
                         continue
-                    if _cached(memory,ref):
+                    if _cached(memory,ref,row):
                         stats["cached"]+=1
                         continue
                     batch.append((ref,row))
@@ -258,11 +344,15 @@ def populate(root,*,authority=None,limit=20,article=None,report=None,offset=0):
 if __name__=="__main__":
     from .regulatory_corpus import ROOT
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--audit",action="store_true",help="Verify all current public translation pairs offline")
     parser.add_argument("--authority",choices=("minfin","cbr","fns","basel"))
     parser.add_argument("--article",help="Ministry article number")
     parser.add_argument("--limit",type=int,default=20,help="New passages to translate")
     parser.add_argument("--offset",type=int,default=0,help="Skip this many eligible passages before looking in the cache")
     args=parser.parse_args()
+    if vars(args).pop("audit"):
+        print(json.dumps(audit(ROOT),ensure_ascii=False,sort_keys=True,indent=2))
+        raise SystemExit
     if not translation.enabled():
         parser.error("Local translation is disabled")
     for key in ("en_ru","ru_en"):

@@ -29,6 +29,52 @@ class Mirror(unittest.TestCase):
     def ref(self):
         return discover(self.root,"100-П")["items"][0]["parallel_key"]
 
+    def test_audit_counts_current_authority_passages_excludes_review_layers_and_keeps_stale_copies_private(self):
+        from dataguard import parallel_text as pt
+        build(self.root/"recovery",[("cbr","OCR","d"*64,markdown("d"*64,[self.body]),
+                                     "https://cbr.ru/na/100","ocr")])
+        build(self.root/"annex",[("cbr","Word","e"*64,markdown("e"*64,[self.body]),
+                                 "https://cbr.ru/na/101","annex")])
+        build(self.root/"updates",[("basel","Basel","f"*64,markdown("f"*64,["Cash is held."]))])
+        before=pt.audit(self.root)
+        self.assertFalse((self.root/"parallel").exists())
+        self.assertEqual(before["authorities"]["cbr"],
+                         dict(total=5,eligible=3,translated=0,pending=3,review=2))
+        self.assertEqual(before["authorities"]["basel"]["eligible"],1)
+        self.assertNotIn(self.body,str(before))
+        self.translate.assert_not_called()
+        pt.populate(self.root,authority="cbr",limit=3)
+        self.assertEqual(pt.audit(self.root)["authorities"]["cbr"]["translated"],3)
+        self.translate.reset_mock()
+        self.body="Другая редакция."
+        self.create()
+        data=pt.audit(self.root)
+        # All three keys include the content digest of the complete Markdown.
+        self.assertEqual((data["authorities"]["cbr"]["translated"],data["stale"],data["damaged"]),(0,3,0))
+        self.translate.assert_not_called()
+
+    def test_mismatched_search_copy_and_wrong_layer_are_not_returned_by_either_read_path(self):
+        from dataguard import parallel_text as pt
+        ref=self.ref()
+        pt.read(self.root,ref)
+        self.translate.reset_mock()
+        with sqlite3.connect(self.root/"parallel"/"index.sqlite3") as db:
+            db.execute("UPDATE words SET body='different text'")
+        self.assertEqual(pt.audit(self.root)["damaged"],1)
+        self.assertEqual(pt.audit(self.root)["authorities"]["cbr"]["translated"],0)
+        with self.assertRaises(ValueError):
+            pt.read(self.root,ref)
+        with sqlite3.connect(self.root/"parallel"/"index.sqlite3") as db:
+            db.execute("UPDATE words SET body=?",[self.translated])
+            db.execute("UPDATE copies SET layer='updates'")
+        with self.assertRaises(ValueError):
+            pt.read(self.root,ref)
+        self.assertEqual(pt.audit(self.root)["damaged"],1)
+        with sqlite3.connect(self.root/"parallel"/"index.sqlite3") as db:
+            db.execute("UPDATE copies SET layer='core',version='obsolete'")
+        self.assertEqual(pt.audit(self.root)["stale"],1)
+        self.translate.assert_not_called()
+
     def test_on_demand_retrieval_returns_exact_pair_and_binds_the_original_public_anchor(self):
         from dataguard import parallel_text as pt
         key=self.ref()
