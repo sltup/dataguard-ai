@@ -122,6 +122,10 @@ class DiscoverySearch(CandidateSearch):
     category: Literal["source","mention","alternative","text","example"] | None = None
 
 
+class ParallelRequest(Body):
+    key: str = Field(pattern=r"^(core|minfin|updates|recovery)\.[1-9][0-9]{0,11}\.[a-f0-9]{64}$",max_length=88)
+
+
 class Portfolio(Body):
     rules: list[dict] = Field(min_length=1,max_length=32,repr=False)
     day: str = Field(max_length=10)
@@ -230,6 +234,20 @@ def install_rule_routes(app, server, owner, error):
         if owner(request)!=user:
             raise error(403,"Доступ изменился.")
         return result
+
+    @app.post("/api/rules/parallel")
+    def parallel(request: Request, body: ParallelRequest):
+        from .parallel_text import read
+        user=owner(request)
+        try:
+            answer=read(corpus.ROOT,body.key)
+        except ValueError:
+            raise error(404,"Исходный фрагмент изменился или недоступен. Повторите поиск.") from None
+        except Exception:
+            raise error(503,"Локальный перевод временно недоступен.") from None
+        if owner(request)!=user:
+            raise error(403,"Доступ изменился.")
+        return answer
 
     @app.post("/api/rules/candidates")
     def candidates(request: Request, body: CandidateSearch):

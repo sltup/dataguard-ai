@@ -1,0 +1,144 @@
+"""Prove provenance, separation and recovery of the public, bilingual search mirror."""
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch,Mock
+import sqlite3
+
+from dataguard.discovery import discover
+from dataguard.regulatory_corpus import build,search
+from dataguard.source_markdown import markdown
+
+
+class Mirror(unittest.TestCase):
+    def setUp(self):
+        self.root=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.body="Досрочное погашение. Расчёт за период."
+        self.translated="Prepayment. Calculation for the period."
+        self.other="Показатель капитала не ниже 15%."
+        self.create()
+        self.translate=Mock(side_effect=lambda xs,direction:[
+            {self.body:self.translated,self.other:"The capital ratio is at least 15%.",
+             "Пример. Досрочная выплата.":"Example. Prepayment."}.get(t) for t in xs])
+        self.enterContext(patch("dataguard.translation.translate_many",self.translate))
+
+    def create(self):
+        build(self.root,[("cbr","100-П","a"*64,markdown("a"*64,
+            [self.body,self.other,"Пример. Досрочная выплата."]),"https://cbr.ru/na/100","page")])
+
+    def ref(self):
+        return discover(self.root,"100-П")["items"][0]["parallel_key"]
+
+    def test_on_demand_retrieval_returns_exact_pair_and_binds_the_original_public_anchor(self):
+        from dataguard import parallel_text as pt
+        key=self.ref()
+        first=pt.read(self.root,key)
+        self.assertEqual(first["status"],"translated")
+        self.assertEqual((first["source"],first["target"],first["page"]),("ru","en",1))
+        self.assertEqual(first["segments"],[{"original":self.body,"translation":self.translated}])
+        self.assertEqual(first["digest"],"a"*64)
+        self.assertTrue(first["review_only"])
+        self.assertNotIn("id",first)
+        self.assertEqual(pt.read(self.root,key),first)
+        self.translate.assert_called_once_with([self.body],"ru_en")
+        self.translate.reset_mock()
+        for bad in (key+".txt", key.replace(".1.",".2."),"https://invalid.test/", "../index.sqlite3",
+                    "core.1."+"b"*64,"core.1111111111111111111111111."+"c"*64):
+            with self.assertRaises(ValueError):
+                pt.read(self.root,bad)
+        self.translate.assert_not_called()
+
+    def test_indexed_english_alias_hits_source_once_and_cannot_enter_rule_search(self):
+        from dataguard import parallel_text as pt
+        result=pt.populate(self.root,limit=20)
+        self.assertEqual(result["published"],3)
+        self.translate.reset_mock()
+        with patch("dataguard.language_search.expansion",return_value=[]):
+            found=discover(self.root,"prepayment")
+            self.assertEqual([x["page"] for x in found["items"]],[1,3])
+            self.assertEqual(found["counts"]["example"],1)
+            self.assertEqual(found["items"][0]["text"],self.body)
+            self.assertTrue(found["items"][0]["via_translation"])
+            self.assertEqual(found["items"][0]["status"],"review")
+            self.assertEqual(found["items"][1]["match"],"example")
+            self.assertFalse(discover(self.root,"prepayment",authority="basel")["items"])
+            self.assertFalse(discover(self.root,"prepayment",product="insurance")["items"])
+            self.assertFalse(discover(self.root,"prepayment",only_mentions=True)["items"])
+            self.assertFalse(search(self.root,"prepayment"))
+        with patch("dataguard.language_search.expansion",return_value=["досрочное","погашение"]):
+            self.assertEqual(discover(self.root,"prepayment")["total"],2)
+        self.assertEqual(pt.populate(self.root,limit=20)["published"],0)
+        self.translate.assert_not_called()
+
+    def test_old_reference_and_translation_disappear_if_markdown_changes_even_with_reused_pdf_id(self):
+        from dataguard import parallel_text as pt
+        key=self.ref()
+        pt.read(self.root,key)
+        self.body="Другая редакция после исправления извлечения."
+        self.create()
+        self.assertNotEqual(self.ref(),key)
+        with self.assertRaises(ValueError):
+            pt.read(self.root,key)
+        with patch("dataguard.language_search.expansion",return_value=[]):
+            self.assertFalse(discover(self.root,"prepayment")["items"])
+
+    def test_changed_translation_and_invalid_numeric_reading_are_not_exposed_even_in_search(self):
+        from dataguard import parallel_text as pt
+        ref=discover(self.root,"100-П")["items"][1]["parallel_key"]
+        self.translate.side_effect=lambda items,key:["The capital ratio is at least 75%."]
+        self.assertEqual(pt.read(self.root,ref)["status"],"unverified")
+        self.translate.side_effect=lambda items,key:["The capital ratio is at least 15%."]
+        self.assertEqual(pt.read(self.root,ref)["status"],"translated")
+        with sqlite3.connect(self.root/"parallel"/"index.sqlite3") as db:
+            db.execute("UPDATE copies SET payload='tampered'")
+        with self.assertRaises(ValueError):
+            pt.read(self.root,ref)
+        with patch("dataguard.language_search.expansion",return_value=[]):
+            self.assertFalse(discover(self.root,"ratio")["items"])
+
+    def test_review_pages_and_fragments_that_fail_translation_preserve_only_the_original(self):
+        from dataguard import parallel_text as pt
+        build(self.root/"recovery",[("cbr","Распознавание","d"*64,markdown("d"*64,[self.body]),
+                                     "https://cbr.ru/na/100","ocr")])
+        data=discover(self.root,"погашение")
+        ocr=next(x for x in data["items"] if x["locator"]=="ocr")
+        self.assertNotIn("parallel_key",ocr)
+        self.translate.reset_mock()
+        self.translate.side_effect=lambda items,key:[None]*len(items)
+        answer=pt.read(self.root,self.ref())
+        self.assertEqual(answer["status"],"unverified")
+        self.assertEqual(answer["segments"],[dict(original=self.body,translation=None)])
+        with patch("dataguard.language_search.expansion",return_value=[]):
+            self.assertFalse(discover(self.root,"prepayment")["items"])
+
+    def test_absence_or_failure_of_the_translator_never_publishes_a_partial_text(self):
+        from dataguard import parallel_text as pt
+        self.translate.side_effect=RuntimeError("private message")
+        with self.assertRaises(RuntimeError):
+            pt.populate(self.root,limit=3)
+        with patch("dataguard.language_search.expansion",return_value=[]):
+            self.assertFalse(discover(self.root,"prepayment")["items"])
+        self.translate.side_effect=lambda xs,key:[self.translated for x in xs]
+        self.assertEqual(pt.read(self.root,self.ref())["segments"][0]["translation"],self.translated)
+
+    def test_english_original_remains_english_and_translated_copy_is_searchable_in_russian(self):
+        from dataguard import parallel_text as pt
+        doc="An unexpected shortfall."
+        build(self.root/"updates",[("basel","BIS","b"*64,markdown("b"*64,[doc]),"https://www.bis.org/","page")])
+        self.translate.side_effect=lambda xs,direction:["Непредвиденная нехватка."]
+        result=pt.populate(self.root,authority="basel",limit=1)
+        self.assertEqual(result["published"],1)
+        self.translate.assert_called_once_with([doc],"en_ru")
+        with patch("dataguard.language_search.expansion",return_value=[]):
+            item=discover(self.root,"нехватка",authority="basel")["items"][0]
+        self.assertEqual(item["text"],doc)
+        self.assertEqual(pt.read(self.root,item["parallel_key"])["target"],"ru")
+        self.assertTrue(item["via_translation"])
+
+    def test_segments_do_not_discard_clauses_or_join_source_pages(self):
+        from dataguard import parallel_text as pt
+        content=("Пункт 1. Объект не должен учитываться дважды. "*22 + "Последнее условие.")
+        pieces=pt.split(content)
+        self.assertTrue(all(0<len(x)<=480 for x in pieces))
+        self.assertEqual("".join(pieces),content)
+        self.assertGreater(len(pieces),2)

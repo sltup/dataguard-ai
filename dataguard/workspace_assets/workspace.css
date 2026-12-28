@@ -139,6 +139,12 @@
 .discovery summary, #rule-matches summary { cursor:pointer; font-weight:600; color:var(--accent); }
 .discovery article { padding: 10px 0; border-top: 1px solid var(--edge); overflow-wrap:anywhere; }
 .discovery article p { white-space: pre-wrap; font-size:14px; line-height:1.55; }
+.parallel-source { margin: 8px 0 12px; padding: 10px 12px; background: #f3f8f6; border-radius: 10px; }
+.parallel-source summary { font-size: 13px; }
+.parallel-source[open] summary { margin-bottom: 8px; }
+.parallel-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; margin: 10px 0 0; }
+.parallel-pair p { margin: 0; min-width: 0; }
+.parallel-pair p + p { padding-left: 10px; border-left: 2px solid #6aac90; color: #15563c; }
 .discovery-tag { display:inline-block; padding: 3px 8px; margin-bottom:5px; background:#fff3dd; color:#764703; border-radius:7px; font-size:12px; }
 .discovery-tag.primary-source { background:#e2f6ec; color:#0d6344; }
 .discovery-controls { display:flex; flex-wrap:wrap; gap:5px; align-items:center; margin:9px 0; }

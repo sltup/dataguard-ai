@@ -40,6 +40,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_property_search.py
       - run: python -m unittest discover -s tests -p test_translation.py
       - run: python -m unittest discover -s tests -p test_language_search.py
+      - run: python -m unittest discover -s tests -p test_parallel_text.py
       - run: python -m unittest discover -s tests -p test_casebook.py
       - run: python -m unittest discover -s tests -p test_control_examples.py
       - run: python -m unittest discover -s tests -p test_rfsd_download.py

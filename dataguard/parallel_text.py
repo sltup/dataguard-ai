@@ -1,0 +1,262 @@
+"""Local translation memory for public Markdown passages. Never accepts caller-supplied text."""
+import argparse
+from contextlib import closing
+import hashlib
+import json
+from pathlib import Path
+import re
+import sqlite3
+
+from . import translation
+
+LAYERS={"core":".","minfin":"minfin","updates":"updates","recovery":"recovery"}
+TOKEN=r"(core|minfin|updates|recovery)\.([1-9]\d{0,11})\.([a-f0-9]{64})"
+SELECT="""SELECT s.rowid AS sid,p.authority,p.document,p.digest,p.md_hash,p.url,p.locator,s.page,s.quality,
+                 s.body AS text FROM passages s JOIN publications p ON p.ref=s.ref"""
+SCHEMA="""
+CREATE TABLE IF NOT EXISTS copies(
+    id INTEGER PRIMARY KEY, ref TEXT UNIQUE, layer TEXT, sid INTEGER, version TEXT, payload TEXT, proof TEXT);
+CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(body);
+CREATE INDEX IF NOT EXISTS locations ON copies(layer,sid);
+"""
+
+
+def db_path(root,layer):
+    return root/LAYERS[layer]/"index.sqlite3"
+
+
+def layer_for(root,path):
+    return next((k for k in LAYERS if db_path(root,k).resolve().as_uri()+"?mode=ro"==path),None)
+
+
+def readonly(path):
+    db=sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=1)
+    db.row_factory=sqlite3.Row
+    return db
+
+
+def _hash(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def reference(layer,row):
+    if (layer not in LAYERS or row["quality"]!="text" or row["locator"]=="ocr"
+            or row["authority"] not in ("minfin","cbr","basel","fns")
+            or not re.fullmatch("[0-9a-f]{64}",row["digest"])
+            or not 1<=len(row["text"])<=1600):
+        return None
+    content=[row[k] for k in ("authority","document","digest","md_hash","url","locator","page","text")]
+    return layer+"."+str(row["sid"])+"."+_hash(json.dumps(content,ensure_ascii=False))
+
+
+def split(text):
+    """Preserve whitespace and delimiters so joining the originals recovers the source exactly."""
+    result=[]
+    while len(text)>400:
+        pos=[m.end() for m in re.finditer(r"[.?!;][ \t]+|\n+",text[:400])]
+        end=pos[-1] if pos and pos[-1]>=75 else text.rfind(" ",0,400)+1
+        if end<1:
+            end=400
+        result.append(text[:end])
+        text=text[end:]
+    if text:
+        result.append(text)
+    return result
+
+
+def _verify(db,ref):
+    match=re.fullmatch(TOKEN,ref)
+    row=db.execute(SELECT+" WHERE s.rowid=?",(int(match[2]),)).fetchone() if match else None
+    if row is None or reference(match[1],row)!=ref:
+        raise ValueError("Stale public source")
+    return row
+
+
+def _memory(root):
+    folder=root/"parallel"
+    folder.mkdir(mode=0o700,parents=True,exist_ok=True)
+    file=folder/"index.sqlite3"
+    if file.is_symlink() or folder.is_symlink():
+        raise ValueError("Invalid archive location")
+    connection=sqlite3.connect(file,timeout=3)
+    try:
+        connection.row_factory=sqlite3.Row
+        connection.executescript(SCHEMA)
+        return connection
+    except Exception:
+        connection.close()
+        raise
+
+
+def _validated(record,ref):
+    if (record["ref"]!=ref or record["version"]!=translation.VERSION or len(record["payload"])>65536
+            or record["proof"]!=_hash(ref+translation.VERSION+record["payload"])):
+        raise ValueError("Damaged translation memory")
+    return json.loads(record["payload"])
+
+
+def _cached(memory,ref):
+    record=memory.execute("SELECT * FROM copies WHERE ref=? AND version=?",(ref,translation.VERSION)).fetchone()
+    return _validated(record,ref) if record is not None else None
+
+
+def _direction(row):
+    return "en_ru" if row["authority"]=="basel" else "ru_en"
+
+
+def _result(row,values):
+    segments=[dict(original=orig,translation=t) for orig,t in zip(split(row["text"]),values,strict=True)]
+    source,target=_direction(row).split("_")
+    verified=all(values)
+    return dict(status="translated" if verified else "unverified",review_only=True,source=source,target=target,
+                digest=row["digest"],page=row["page"],segments=segments,model=translation.VERSION)
+
+
+def _publish(memory,ref,row,values):
+    result=_result(row,values)
+    if result["status"]!="translated":
+        # No partial result is promoted or stitched into a new sentence.
+        for pair in result["segments"]:
+            pair["translation"]=None
+        return result
+    payload=json.dumps(result,ensure_ascii=False,sort_keys=True)
+    if len(payload)>65536:
+        raise ValueError("Oversized copy")
+    with memory:
+        previous=memory.execute("SELECT id FROM copies WHERE ref=?",(ref,)).fetchone()
+        if previous:
+            memory.execute("DELETE FROM words WHERE rowid=?",(previous[0],))
+            memory.execute("DELETE FROM copies WHERE id=?",(previous[0],))
+        key=memory.execute("""INSERT INTO copies(ref,layer,sid,version,payload,proof) VALUES(?,?,?,?,?,?)""",
+                           (ref,ref.split(".")[0],row["sid"],translation.VERSION,payload,
+                            _hash(ref+translation.VERSION+payload))).lastrowid
+        memory.execute("INSERT INTO words(rowid,body) VALUES(?,?)",(key," ".join(values)))
+    return result
+
+
+def _batch(memory,batch):
+    translations={}
+    for direction in ("ru_en","en_ru"):
+        texts=list(dict.fromkeys(t.strip() for ref,row in batch if _direction(row)==direction
+                                 for t in split(row["text"]) if t.strip()))
+        if not texts:
+            continue
+        answers=translation.translate_many(texts,direction)
+        for text,answer in zip(texts,answers,strict=True):
+            translations[direction,text]=answer if translation.consistent(text,answer,direction) else None
+    for ref,row in batch:
+        values=[translations.get((_direction(row),t.strip())) for t in split(row["text"])]
+        yield _publish(memory,ref,row,values)
+
+
+def read(root,ref):
+    match=re.fullmatch(TOKEN,ref) if isinstance(ref,str) else None
+    if not match:
+        raise ValueError("Invalid source key")
+    path=db_path(root,match[1])
+    if not path.is_file():
+        raise ValueError("Missing original")
+    with closing(readonly(path)) as db:
+        row=_verify(db,ref)
+    with closing(_memory(root)) as memory:
+        result=_cached(memory,ref)
+        if result is None:
+            result=next(_batch(memory,[(ref,row)]))
+    # A bulk rebuild swaps the SQLite file atomically. Check its current version after inference.
+    with closing(readonly(path)) as db:
+        _verify(db,ref)
+    return result
+
+
+def hits(root,layer,db,query):
+    """Verify every candidate against the live public index. Bad copies cannot surface as quotes."""
+    from .property_search import words
+    file=root/"parallel/index.sqlite3"
+    if layer not in LAYERS or not file.is_file() or file.is_symlink():
+        return set()
+    tokens=list(dict.fromkeys(w for w in words(query) if w.isalpha()))[:7]
+    if not tokens:
+        return set()
+    pattern=" AND ".join('"'+w+'"' for w in tokens)
+    found=set()
+    try:
+        with closing(readonly(file)) as memory:
+            matches=memory.execute("""SELECT c.*, w.body FROM words w JOIN copies c ON w.rowid=c.id
+                WHERE words MATCH ? AND c.layer=? AND c.version=? ORDER BY rank LIMIT 1000""",
+                (pattern,layer,translation.VERSION))
+            for record in matches:
+                try:
+                    row=_verify(db,record["ref"])
+                    result=_validated(record,record["ref"])
+                    if (record["sid"]==row["sid"] and result["status"]=="translated"
+                            and "".join(x["original"] for x in result["segments"])==row["text"]
+                            and " ".join(x["translation"] for x in result["segments"])==record["body"]):
+                        found.add(row["sid"])
+                except (KeyError,ValueError,TypeError):
+                    continue
+    except sqlite3.Error:
+        return set()
+    return found
+
+
+def populate(root,*,authority=None,limit=20,article=None,report=None,offset=0):
+    """Translate a bounded number of uncached passages. Commit a complete source unit at a time."""
+    if (type(limit) is not int or limit<=0 or type(offset) is not int or offset<0
+            or authority not in (None,"minfin","cbr","fns","basel")
+            or article and not re.fullmatch("[0-9]{1,10}",str(article))):
+        raise ValueError("Invalid archive scope")
+    stats=dict(attempted=0,published=0,unverified=0,cached=0,skipped=0)
+    with closing(_memory(root)) as memory:
+        batch=[]
+        def flush():
+            for result in _batch(memory,batch):
+                stats["attempted"]+=1
+                stats["published" if result["status"]=="translated" else "unverified"]+=1
+            if report:
+                report(stats.copy())
+            batch.clear()
+        for layer in ("minfin","updates","core"):
+            path=db_path(root,layer)
+            if not path.is_file():
+                continue
+            with closing(readonly(path)) as db:
+                rows=db.execute(SELECT+""" WHERE (? IS NULL OR p.authority=?)
+                    AND (? IS NULL OR (p.authority='minfin' AND p.document LIKE ?))
+                    ORDER BY s.rowid""",(authority,authority,article,"Минфин № "+str(article)+" · %"))
+                for row in rows:
+                    ref=reference(layer,row)
+                    if not ref:
+                        stats["skipped"]+=1
+                        continue
+                    if offset:
+                        offset-=1
+                        continue
+                    if _cached(memory,ref):
+                        stats["cached"]+=1
+                        continue
+                    batch.append((ref,row))
+                    if len(batch)==12 or len(batch)+stats["attempted"]>=limit:
+                        flush()
+                    if stats["attempted"]>=limit:
+                        return stats
+        if batch:
+            flush()
+    return stats
+
+
+if __name__=="__main__":
+    from .regulatory_corpus import ROOT
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--authority",choices=("minfin","cbr","fns","basel"))
+    parser.add_argument("--article",help="Ministry article number")
+    parser.add_argument("--limit",type=int,default=20,help="New passages to translate")
+    parser.add_argument("--offset",type=int,default=0,help="Skip this many eligible passages before looking in the cache")
+    args=parser.parse_args()
+    if not translation.enabled():
+        parser.error("Local translation is disabled")
+    for key in ("en_ru","ru_en"):
+        if (args.authority=="basel" and key=="ru_en" or
+                args.authority in ("cbr","minfin","fns") and key=="en_ru"):
+            continue
+        translation.runtime(key)
+    print("Final",populate(ROOT,**vars(args),report=lambda counts:print("Progress",counts,flush=True)),flush=True)

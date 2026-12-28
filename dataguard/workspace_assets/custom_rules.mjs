@@ -146,6 +146,11 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
             const row=line(variants,"article","");
             line(row,"strong",property.title);
             line(row,"p",property.statement);
+            if (property.english) {
+              const details=line(row,"details","");
+              line(details,"summary","English · "+property.english.title);
+              line(details,"p",property.english.statement).lang="en";
+            }
             line(row,"small",property.matched.join(" · "));
           }
         }
@@ -153,7 +158,7 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
       const items=conditions.value?.items || [];
       if (archive.status==="fulfilled") {
         const pane=reviewPanel(document,matches,archive.value,params,data=>api("rules/discover",data),
-          ()=>version===searchVersion && Boolean(source));
+          ()=>version===searchVersion && Boolean(source),data=>api("rules/parallel",data));
         pane.open=!items.length;
       } else line(matches,"p","Широкий поиск по архиву недоступен.");
       line(matches,"h4","Кандидаты на проверку · "+items.length);

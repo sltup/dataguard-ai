@@ -154,7 +154,8 @@ def _targets(query,authority,product):
     return sorted(focus),sorted(aliases)
 
 
-def _plan(db,query,authority,product,only_mentions,targets,aliases,ministry=None,extra_terms=()):
+def _plan(db,query,authority,product,only_mentions,targets,aliases,ministry=None,extra_terms=(),
+          *,layer=None,translated=()):
     from .minfin_subjects import ranked_refs
     numbers={}
     for number,_,confident in readings(query):
@@ -215,6 +216,9 @@ def _plan(db,query,authority,product,only_mentions,targets,aliases,ministry=None
                         (SELECT rowid AS sid,{score} AS relevance FROM passages WHERE passages MATCH ?)
                       SELECT * FROM matching UNION ALL {parts} AND section NOT IN (SELECT sid FROM matching)"""
             args[:0]=[*prefix,expression]
+        if translated:
+            ids=",".join(str(int(k)) for k in sorted(translated))
+            parts=f"SELECT sid,min(relevance) AS relevance FROM (SELECT * FROM ({parts}) UNION ALL SELECT section,-8.0 FROM passage_meta WHERE section IN ({ids})) GROUP BY sid"
         extra=f" JOIN ({parts}) hits ON hits.sid=s.section"
         tier,pos=f"CASE WHEN p.ref IN ({exact}) THEN 0 ELSE 3 END","0"
         order="hits.relevance,s.page,"+key
@@ -222,12 +226,21 @@ def _plan(db,query,authority,product,only_mentions,targets,aliases,ministry=None
         expression=expand(db,tokens)
         if not expression:
             return None
-        where.append("passages MATCH ?")
         args.append(expression)
         tier,pos="3","0"
-        if current:
-            extra=" JOIN passages ON passages.rowid=s.section"
-        order="rank,"+key
+        if current and translated:
+            ids=",".join(str(int(k)) for k in sorted(translated))
+            extra=f""" JOIN (SELECT sid,min(relevance) AS relevance FROM (
+                SELECT rowid AS sid,rank AS relevance FROM passages WHERE passages MATCH ?
+                UNION ALL SELECT section,-8.0 FROM passage_meta WHERE section IN ({ids})
+                ) GROUP BY sid) hits ON hits.sid=s.section"""
+            args.insert(0,args.pop())
+            order="hits.relevance,"+key
+        else:
+            where.append("passages MATCH ?")
+            if current:
+                extra=" JOIN passages ON passages.rowid=s.section"
+            order="rank,"+key
     base=f" FROM {table} s JOIN publications p ON p.ref=s.ref {extra} WHERE "+(" AND ".join(where) or "1")
     category=f"CASE WHEN s.example=1 THEN 4 ELSE {tier} END"
     counts=dict(db.execute("SELECT "+category+" AS category,count(*)"+base+" GROUP BY category",args))
@@ -254,7 +267,7 @@ def _plan(db,query,authority,product,only_mentions,targets,aliases,ministry=None
         binds.extend(numbers)
     point=points[0] if boost and current and len(points)==1 else ""
     return dict(db=db,counts=counts,base=base,args=args,category=category,pos=pos,order=order,tokens=tokens,point=point,
-                key=key,anchor=anchor,binds=binds)
+                key=key,anchor=anchor,binds=binds,layer=layer,translated=translated)
 
 
 def _find(plan,level,offset,limit):
@@ -268,15 +281,21 @@ def _find(plan,level,offset,limit):
     if not selected:
         return []
     marks=",".join("?" for _ in selected)
-    raw=db.execute(f"""SELECT s.rowid AS sid,p.authority,p.document,p.digest,p.url,p.locator,s.page,s.quality,
+    raw=db.execute(f"""SELECT s.rowid AS sid,p.authority,p.document,p.digest,p.md_hash,p.url,p.locator,s.page,s.quality,
                        s.body AS text FROM passages s JOIN publications p ON p.ref=s.ref
                        WHERE s.rowid IN ({marks})""",[r["sid"] for r in selected])
     found={row["sid"]:dict(row) for row in raw}
     items=[]
+    from .parallel_text import reference
     tokens=plan["tokens"]
     for row in selected:
         entry=found[row["sid"]]
-        del entry["sid"]
+        ref=reference(plan["layer"],entry)
+        if ref:
+            entry["parallel_key"]=ref
+        if entry["sid"] in plan["translated"]:
+            entry["via_translation"]=True
+        del entry["sid"],entry["md_hash"]
         if outside(entry["digest"],entry["page"]):
             entry["document"]="Вестник Банка России · выпуск целиком · "+entry["digest"][:10]
         text=entry["text"]
@@ -326,6 +345,7 @@ def discover(root,query,authority=None,product=None,*,limit=20,offset=0,only_men
     if category is not None and category not in CATEGORIES:
         raise ValueError("Invalid category")
     from .language_search import canonical,expansion
+    from .parallel_text import hits,layer_for
     query=canonical(query)
     items=[]
     total=0
@@ -333,7 +353,8 @@ def discover(root,query,authority=None,product=None,*,limit=20,offset=0,only_men
     counts={key:0 for key in CATEGORIES}
     paths=list(indexes(root))
     from .minfin_subjects import selection
-    extra=expansion(query,authority) if paths and not only_mentions and not any(readings(query)) else []
+    lexical=paths and not only_mentions and not any(readings(query))
+    extra=expansion(query,authority) if lexical else []
     ministry=selection(query) if paths and authority in (None,"minfin") else {}
     if extra and paths and not ministry and authority in (None,"minfin"):
         ministry=selection(" ".join(extra))
@@ -346,7 +367,10 @@ def discover(root,query,authority=None,product=None,*,limit=20,offset=0,only_men
             if not db.execute("SELECT 1 FROM sqlite_master WHERE name='passages'").fetchone():
                 missing=True
                 continue
-            plan=_plan(db,query,authority,product,only_mentions,targets,aliases,ministry,extra)
+            layer=layer_for(root,path)
+            translated=hits(root,layer,db,query) if lexical else ()
+            plan=_plan(db,query,authority,product,only_mentions,targets,aliases,ministry,extra,
+                       layer=layer,translated=translated)
             if plan:
                 plans.append(plan)
         for level,name in enumerate(CATEGORIES):

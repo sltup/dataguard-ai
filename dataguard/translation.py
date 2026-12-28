@@ -18,7 +18,7 @@ PACKAGES = {
     "en_ru": (195746693, "591d743ae103752b88ffc38785c50421320f4eff93c8967e0d3d2e14d4e27811"),
 }
 FILES = ("sentencepiece.model", "model/config.json", "model/shared_vocabulary.json", "model/model.bin")
-VERSION = "argos-1.9-r1"
+VERSION = "argos-1.9-r2"
 _LOCK = Lock()
 _SLOTS = BoundedSemaphore(2)
 
@@ -107,7 +107,7 @@ def runtime(direction):
 
 # Exact strings are stronger than parsed values here. Do not repair a translated number by guessing.
 _LITERAL = re.compile(
-    r"(?<!\w)(?:ФСБУ|ПБУ|FSBU|PBU|IAS|IFRS|LCR|NSFR|CET|Н|H|N|LEX|LEV|CAP|RBC)"
+    r"(?<!\w)(?:ФСБУ|ПБУ|FSBU|PBU|IAS|IFRS|LCR|NSFR|CET|Н|H|N(?=\d)|LEX|LEV|CAP|RBC)"
     r"[\s.]*\d+(?:[.,/]\d+)*"
     r"|(?<!\d)(?:\d[ \t\u00a0\u202f]{0,2}){2,6}[-–—‑][ \t]*(?:ФЗ|МР|ОР|И|У|П|P|I|U)"
     r"|[<>≥≤]=?|[+\-−]?\d+(?:[.,:/‑-]\d+)*(?:[ \u00a0\u202f]\d{3})*(?:[ \u00a0]?%)?|[%₽$€]",
@@ -116,13 +116,20 @@ _LITERAL = re.compile(
 _CYR = re.compile("[а-яё]", re.I)
 _LAT = re.compile("[a-z]", re.I)
 _RU = (
+    ("exception", r"если иное не|если не установлено иное|за исключением|кроме"),
+    ("shorter", r"более коротк\w*"),
+    ("<=", r"до (?=(?:\d+|одн\w*|двух|тр[её]х|четыр[её]х|пяти|шести|семи|восьми|девяти|десяти|двенадцати) (?:рабочих |календарных )?(?:месяц\w*|дн\w*|лет|год\w*))"),
+    (">=", r"неснижаем\w*|минимальн\w+"),
+    ("<=", r"максимальн\w+"),
     (">=",r"не (?:менее|меньше|ниже)|как минимум|минимум|не должен быть ниже"),
     ("<=",r"не (?:более|больше|выше)|не (?:долж\w+ )?превыш\w*|максимум"),
     (">",r"более|больше|выше|превышает"), ("<",r"менее|меньше|ниже"),
-    ("-",r"не|нет|ни|без|нельзя|запрещ\w+|отсутств\w+"),
+    ("-",r"не|нет|ни|без|нельзя|запрещ\w+|отсутств\w+|недоступн\w*"),
     ("1k",r"тыс|тысяч\w*"), ("1m",r"млн|миллион\w*"), ("1b",r"млрд|миллиард\w*"),
 )
 _EN = (
+    ("exception",r"unless(?: otherwise)?|except(?: for)?|excluding|with the exception of"),
+    ("shorter",r"shorter"),
     (">=",r"(?:not|no) (?:less|lower) than|at least|minimum|not below"),
     ("<=",r"(?:not|no) (?:more|greater|higher) than|at most|up to|maximum|not exceed\w*|not above"),
     (">",r"more than|above|higher than|greater than|exceeds"), ("<",r"less than|lower than|below"),
@@ -134,12 +141,35 @@ _EN = (
 def _operators(text, rules):
     result = []
     text = " ".join(text.lower().split())
+    if rules is _EN:
+        text = re.sub(r"\bno\.\s*(?=\d)", " ",text)
     for name, expression in rules:
         def remember(match):
             result.append((match.start(),name))
             return " " * len(match.group())
         text = re.sub(r"\b(?:" + expression + r")\b", remember, text)
     return [name for _,name in sorted(result)]
+
+
+_CONDITIONS = (
+    (r"рубл\w*|руб|rub",r"rubles?|roubles?|rub"),
+    (r"доллар\w*|usd",r"dollars?|usd"),
+    (r"евро|eur",r"euros?|eur"),
+    (r"рабоч\w+ (?:дн\w*|день)",r"(?:working|business) days?"),
+    (r"календарн\w+ (?:дн\w*|день)",r"calendar days?"),
+    (r"долж(?:ен|на|но|ны)|обязан\w*",r"shall|must|(?:is|are) required to"),
+)
+_PERIODS = (
+    ("два|две|двух","two"),("три|тр[её]х","three"),("четыре|четыр[её]х","four"),
+    ("пять|пяти","five"),("шесть|шести","six"),("семь|семи","seven"),
+    ("восемь|восьми","eight"),("девять|девяти","nine"),("десять|десяти","ten"),
+    ("двенадцать|двенадцати","twelve"),
+)
+_COUNTS = [(re.compile(r"\b(?:"+ru+r")\b",re.I),re.compile(r"\b(?:"+en+r")\b",re.I))
+           for ru,en in _CONDITIONS+tuple(
+               (r"(?:"+ru+r") (?:рабочих |календарных )?(?:месяц\w*|дн\w*|лет|год\w*)",
+                en+r" (?:working |business |calendar )?(?:months?|days?|years?)")
+               for ru,en in _PERIODS)]
 
 
 def _literal_key(value):
@@ -167,7 +197,9 @@ def consistent(source, translated, direction):
     clean = _LITERAL.sub("", translated)
     if not target.search(clean) or len(other.findall(clean)) > len(target.findall(clean)):
         return False
-    return _operators(ru, _RU) == _operators(en, _EN)
+    if _operators(ru, _RU) != _operators(en, _EN):
+        return False
+    return all(len(a.findall(ru))==len(b.findall(en)) for a,b in _COUNTS)
 
 
 def _chunks(text):

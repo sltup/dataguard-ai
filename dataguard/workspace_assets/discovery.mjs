@@ -41,8 +41,49 @@ function append(view,parent,tag,text) {
   return part;
 }
 
+function parallelText(view,row,entry,load,active) {
+  const details=append(view,row,"details");
+  details.className="parallel-source";
+  const lang=entry.authority==="basel"?"en":"ru";
+  append(view,details,"summary",lang==="ru"?"Оригинал и перевод на английский":"Оригинал и перевод на русский");
+  const panel=append(view,details,"div");
+  panel.setAttribute("aria-live","polite");
+  let busy=false,ready=false;
+  details.addEventListener("toggle",async()=>{
+    if (!details.open || !active() || busy || ready) return;
+    busy=true;
+    panel.replaceChildren();
+    append(view,panel,"small","Открываю локальную копию…");
+    try {
+      const answer=await load({key:entry.parallel_key});
+      if (!active()) return;
+      if (answer.digest!==entry.digest || answer.page!==entry.page || answer.review_only!==true ||
+          answer.source!==lang || answer.target!==(lang==="ru"?"en":"ru")) throw new Error();
+      panel.replaceChildren();
+      if (answer.status!=="translated") {
+        append(view,panel,"p","Нет проверенной копии. Используйте оригинал. Для повтора откройте этот блок ещё раз.");
+        return;
+      }
+      append(view,panel,"small","Машинный перевод для поиска. Условия и числа сверяйте по оригиналу.");
+      for (const pair of answer.segments) {
+        const block=append(view,panel,"div");
+        block.className="parallel-pair";
+        const source=append(view,block,"p",pair.original);
+        const translation=append(view,block,"p",pair.translation);
+        source.lang=answer.source;
+        translation.lang=answer.target;
+      }
+      ready=true;
+    } catch {
+      if (!active()) return;
+      panel.replaceChildren();
+      append(view,panel,"p","Не удалось открыть перевод этой редакции. Повторите поиск.");
+    } finally { busy=false; }
+  });
+}
+
 // Every row in this panel is read-only. Only the separate rule editor can link a verified ID.
-export function reviewPanel(view,parent,data,request,fetchPage,active) {
+export function reviewPanel(view,parent,data,request,fetchPage,active,parallel) {
   const details=append(view,parent,"details");
   details.className="discovery";
   const title=append(view,details,"summary","Поиск по архиву · "+data.total+" фрагм.");
@@ -86,8 +127,13 @@ export function reviewPanel(view,parent,data,request,fetchPage,active) {
       const badge=append(view,row,"strong",labels[entry.match]||"Уточнить");
       badge.className="discovery-tag "+(entry.match==="source"?"primary-source":"");
       append(view,row,"div",referenceLabel(entry));
+      if (entry.via_translation) append(view,row,"small","Совпадение в переводе");
       if (entry.quality==="review") append(view,row,"small","Сомнительное распознавание текста");
       append(view,row,"p",entry.text);
+      if (parallel && entry.parallel_key && entry.quality!=="review") {
+        const stamp=version;
+        parallelText(view,row,entry,parallel,()=>active() && stamp===version);
+      }
       const href=sourceURL(entry);
       if (href) {
         const link=append(view,row,"a","Сверить источник ↗");

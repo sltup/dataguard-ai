@@ -544,6 +544,44 @@ test("broad public review is distinct from an answer, paged, and drops late resu
   assert.equal(all(results).some(el=>el.textContent==="late"),false);
 });
 
+test("the archive opens the public pair on demand, ignores late translations and never renders source markup",async()=>{
+  const {view,el,question,submit}=workspace();
+  const entry={authority:"cbr",match:"text",document:"100-П",digest:"a".repeat(64),page:1,text:"Фонд",
+    via_translation:true,parallel_key:"core.1."+"b".repeat(64)};
+  const discovery={total:1,offset:0,counts:{text:1},items:[entry]};
+  let resolveCopy;
+  const sent=[];
+  const panel=setupAgentPanel({view,openSource(){},
+    search:async()=>({evidence:[],decision:"unknown",discovery}),
+    parallel:data=>new Promise(resolve=>{sent.push(data);resolveCopy=resolve;})
+  });
+  const all=element=>[element,...(element.children||[]).flatMap(all)];
+  const nodes=()=>all(el("agent-search-results"));
+  const pair={page:1,digest:entry.digest,status:"translated",review_only:true,source:"ru",target:"en",
+    segments:[{original:"Фонд",translation:"<script>Fund</script>"}]};
+  for (const step of ["complete","wrong-version","logout"]) {
+    panel.setAccount("owner");
+    question.value="fund";
+    submit();
+    await setImmediate();
+    assert.ok(nodes().some(node=>node.textContent.includes("переводе")));
+    const handle=nodes().find(node=>node.className==="parallel-source");
+    assert.ok(handle);
+    const before=sent.length;
+    handle.open=true;
+    handle.dispatchEvent(new Event("toggle"));
+    handle.dispatchEvent(new Event("toggle"));
+    assert.equal(sent.length,before+1);
+    assert.deepEqual(sent.at(-1),{key:entry.parallel_key});
+    if(step==="logout")panel.setAccount(null);
+    resolveCopy(step==="wrong-version"?{...pair,digest:"c".repeat(64)}:pair);
+    await setImmediate();
+    assert.equal(nodes().some(node=>node.textContent==="<script>Fund</script>"),step==="complete");
+    assert.ok(!nodes().some(node=>node.innerHTML||node.href));
+    if(step!=="logout")assert.ok(nodes().some(node=>node.textContent==="Фонд"));
+  }
+});
+
 test("model abstention distinguishes no suitable option from ambiguity and unavailable verifier",async()=>{
   const {searchVerdict}=await import("../dataguard/workspace_assets/discovery.mjs");
   const items=[{id:"A",title:"Состав показателя"}];

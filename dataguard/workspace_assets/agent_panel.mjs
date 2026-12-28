@@ -1,6 +1,6 @@
 import {reviewPanel} from "./discovery.mjs";
 
-export function setupAgentPanel({ search, discover, openSource, loadModels, view = document }) {
+export function setupAgentPanel({ search, discover, parallel, openSource, loadModels, view = document }) {
   const el = (id) => view.getElementById(id);
   const panel = el("workspace-agent");
   const launcher = el("agent-launcher");
@@ -390,7 +390,7 @@ export function setupAgentPanel({ search, discover, openSource, loadModels, view
       if (response.hint && response.evidence.length) status.textContent+=" "+response.hint;
       const version=reviewVersion;
       const block=view.createElement("li");
-      const pane=reviewPanel(view,block,response.discovery,{query},discover,()=>account && version===reviewVersion);
+      const pane=reviewPanel(view,block,response.discovery,{query},discover,()=>account && version===reviewVersion,parallel);
       pane.open=!response.evidence.length;
       results.append(block);
     }

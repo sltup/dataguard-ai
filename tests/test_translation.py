@@ -110,6 +110,37 @@ class Translation(unittest.TestCase):
                     self.assertEqual(path.read_bytes(),b"old")
             self.assertEqual(list(folder.iterdir()),[path])
 
+    def test_order_number_is_not_a_denial_and_explicit_exceptions_cannot_disappear(self):
+        from dataguard.translation import consistent
+        for ru,en in [
+                ("Приказ № 107н", "Order No. 107n"),
+                ("Исключение по приказу N 132н", "Exclusion under Order No. 132n"),
+                ("Отразить, если иное не установлено настоящим Положением.",
+                 "Report unless otherwise provided by this Regulation."),
+                ("За месяц или более короткий период.","For one month or a shorter period."),
+                ("На срок до трех месяцев.","For up to three months."),
+                ("По обязательным неснижаемым остаткам.","For mandatory minimum balances."),
+                ("Недоступные для использования остатки.","Balances not available for use."),
+        ]:
+            with self.subTest(ru):
+                self.assertTrue(consistent(ru,en,"ru_en"))
+                self.assertTrue(consistent(en,ru,"en_ru"))
+        for ru,en in [
+                ("Сумма по приказу 107н","No amount under Order No. 107n"),
+                ("Лимит по приказу 107н","No. No. 107n"),
+                ("Если иное не указано, сумма включается.","The amount is included."),
+                ("Расходы включаются, кроме процентов.","Expenses are included."),
+                ("Лимит более 5%.","The limit is 5%."),
+                ("Срок до трех месяцев.","For up to six months."),
+                ("Ставка не более 5%.","The rate is above 5%."),
+                ("Лимит не применяется.","Unless the limit applies."),
+                ("Не менее 15 млн рублей.","At least 15 million dollars."),
+                ("Срок 5 рабочих дней.","A period of 5 calendar days."),
+                ("Платежи по договорам.","Payments must be made under the contracts."),
+        ]:
+            with self.subTest(ru):
+                self.assertFalse(consistent(ru,en,"ru_en"))
+
     def test_one_bad_translation_does_not_replace_a_good_neighbour(self):
         from dataguard import translation as tr
         words=["Сумма кредита","Материальные запасы","Бухгалтерский баланс"]

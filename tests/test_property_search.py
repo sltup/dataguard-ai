@@ -212,6 +212,39 @@ class SearchAPI(unittest.TestCase):
     call = live.LiveMonitoringTest.call
     signup = live.LiveMonitoringTest.signup
 
+    def test_translation_fetch_only_accepts_live_public_passages_and_rechecks_account(self):
+        from dataguard import regulatory_corpus
+        from dataguard.source_markdown import markdown
+        root=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        doc=markdown("a"*64,["Контроль фонда."])
+        regulatory_corpus.build(root,[("cbr","596-П","a"*64,doc)])
+        self.enterContext(patch.object(regulatory_corpus,"ROOT",root))
+        data=self.call("rules/discover",dict(query="596-П"),self.owner)[2]["items"][0]
+        payload={"key":data["parallel_key"]}
+        endpoint="rules/parallel"
+        with patch("dataguard.translation.translate_many",return_value=["Fund monitoring."]) as translator, \
+                patch("dataguard.agent_graph.external_selection",side_effect=AssertionError):
+            self.assertEqual(self.call(endpoint,payload)[0],401)
+            for bad in ({"key":"file:///tmp/x"},dict(payload,text="private"),dict(payload,url="https://invalid.test"),
+                        {"key":"../../settings"},{"key":123},dict(payload,model="cloud")):
+                self.assertEqual(self.call(endpoint,bad,self.owner)[0],400)
+            self.assertEqual(self.call(endpoint,{"key":"core.2."+"a"*64},self.owner)[0],404)
+            translator.assert_not_called()
+            status,_,body=self.call(endpoint,payload,self.owner)
+            self.assertEqual(status,200)
+            self.assertEqual(body["segments"],[{"original":"Контроль фонда.","translation":"Fund monitoring."}])
+            self.assertTrue(body["review_only"])
+            translator.assert_called_once_with(["Контроль фонда."],"ru_en")
+            with patch.object(self.server.state,"user",side_effect=[(1,"owner"),None]):
+                no_access=self.call(endpoint,payload,self.owner)
+                self.assertIn(no_access[0],(401,403))
+                self.assertNotIn("Fund monitoring",str(no_access))
+            self.assertEqual(self.call("rules",cookie=self.owner)[2],[])
+            with patch("dataguard.parallel_text.read",side_effect=RuntimeError("private-error")):
+                failed=self.call(endpoint,payload,self.owner)
+                self.assertEqual(failed[0],503)
+                self.assertNotIn("private-error",str(failed))
+
     def test_search_is_private_read_only_and_rechecks_session(self):
         endpoint="rules/search"
         query=dict(query="валвая прибыль",verify=False)
