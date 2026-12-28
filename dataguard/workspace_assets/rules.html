@@ -44,6 +44,7 @@ table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td{b
 <form>
 <label>Поиск по смыслу, номеру акта или полю<input id="q" type="search" maxlength="160" placeholder="Например, актив и пассив, 5 96-П или Н2"></label>
 <label>Источник<select id="org"><option value="">Все источники</option></select></label>
+<label>Стандарт отчётности<select id="standard"><option value="">Все проверки</option><option value="rsbu">РСБУ</option><option value="ifrs_ru">МСФО · введено в РФ</option></select></label>
 <label>Дата проверки<input type="date" id="day"></label>
 </form>
 </div></header>
@@ -126,7 +127,8 @@ function demoTable(parent,items){
 }
 function variant(parent,r){
   parent.replaceChildren();
-  add(parent,"small",groups[r.authority]+" · "+bases[r.basis],"pill");
+  const regime=({rsbu:"РСБУ",ifrs_ru:"МСФО · введено в РФ"})[r.standard];
+  add(parent,"small",[groups[r.authority],regime,r.kind==="reporting"?"Сверка раскрытий":bases[r.basis]].filter(Boolean).join(" · "),"pill");
   add(parent,"h3","Как проверяем");
   add(parent,"p",r.method);
   add(parent,"p",r.label);
@@ -136,6 +138,8 @@ function variant(parent,r){
   add(parent,"small","Покрытие с "+r.valid_from+" до "+r.valid_to+" (не включая).");
   if (r.report_dates) add(parent,"small","Даты срезов — "+r.report_dates.join(", ")+".");
   link(parent,r.document+" · "+r.clause,r.url);
+  if (r.order_url) link(add(parent,"p"),r.order,r.order_url);
+  for (const [index,url] of (r.extra_urls||[]).entries()) link(add(parent,"p"),"Смежное положение · "+(index+1),url);
   const sample=r.sample,obs=sample.observation;
   if (obs){
     const block=add(parent,"div","","example");
@@ -171,7 +175,7 @@ function select(item,button){
 }
 function apply(){
  const query=$("#q").value.trim();
- const items=search(query,$("#org").value,$("#day").value);
+ const items=search(query,$("#org").value,$("#day").value,$("#standard").value);
  list.replaceChildren();detail.replaceChildren();
  let section="";
  for (const item of items){

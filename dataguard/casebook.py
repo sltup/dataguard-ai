@@ -12,9 +12,12 @@ from .rule_graph import catalog, run
 LABELS={"within":"Совпадение","outside":"Расхождение","review":"Нужна сверка",
         "missing":"Не хватает полей","invalid":"Несопоставимые данные"}
 SCOPE={**SCOPES,**products.PRODUCT_SCOPES,**{k:name for k,(_,name) in finance.FORMS.items()}}
+SCOPE.update(rsbu="РСБУ",ifrs_ru="МСФО · введено в РФ")
 
 
 def organization(s):
+    if s["kind"]=="reporting":
+        return "commercial"
     if s["kind"]=="formula":
         return "budget" if s["scope"]=="f0503737" else "commercial"
     return None
@@ -28,7 +31,7 @@ def observed(key):
     source,location,report=data
     name,day,unit,url,sha256=public.SOURCES[source]
     line,*others=s["fields"]
-    extra=finance.additional_lines(s["scope"],line,others,report)
+    extra=finance.additional_lines(s["scope"],line,others,report) if s["kind"]=="formula" else []
     values={k:report[k] for k in s["fields"]+extra if k in report}
     if not values:
         return None
@@ -124,8 +127,11 @@ def render():
         for key,s in rows:
             case=book[key]
             observation=case["observation"]
-            out+=[f'### {SCOPE[s["scope"]]} · {display(s)}',"",f'`{key}` · [{s["document"]}]({s["url"]}) · {s["clause"]}',"",
+            label=("РСБУ · " if s.get("standard")=="rsbu" and s["kind"]=="formula" else "")+SCOPE[s["scope"]]
+            out+=[f'### {label} · {display(s)}',"",f'`{key}` · [{s["document"]}]({s["url"]}) · {s["clause"]}',"",
                   case["caution"],""]
+            if s["kind"]=="reporting":
+                out += [s["order"]+". Конфигурация для полных 2025 и 2026 годов.","",f'`{s["expression"]}`',""]
             if observation:
                 values=", ".join(k+" → "+v for k,v in observation["values"].items())
                 out+=[f'**Публичные данные** · [{observation["name"]}]({observation["url"]}) · {observation["location"]} · '

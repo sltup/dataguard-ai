@@ -136,6 +136,9 @@ def scenarios():
         number=f"{prop}.{sequence[prop]:02}"
         if spec["kind"]=="formula":
             items=[example_reports.financial(spec)]
+        elif spec["kind"]=="reporting":
+            from .reporting_examples import scenario
+            items=[scenario(spec["link"])]
         elif spec["kind"]=="payment":
             items=payments()
         elif spec["kind"]=="mpl":

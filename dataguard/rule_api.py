@@ -114,6 +114,7 @@ class CandidateSearch(Body):
 
 
 class PropertySearch(CandidateSearch):
+    standard: Literal["rsbu","ifrs_ru"] | None = None
     day: str | None = Field(default=None,max_length=10)
     scope: str | None = Field(default=None,max_length=32)
     verify: bool = False

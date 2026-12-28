@@ -15,7 +15,7 @@ test("offline CSV pairs match the tested UTF-8 files exactly, including order an
   const hashes=JSON.parse(execFileSync(python,["-c",
     "from dataguard.control_examples import *; import hashlib; print(json.dumps({s.number+v:hashlib.sha256(spreadsheet([getattr(s,v)])).hexdigest() for s in scenarios() for v in ('normal','changed')}))"]));
   const samples=Object.values(data.rules).flatMap(r=>r.examples);
-  assert.equal(samples.length,210);
+  assert.equal(samples.length,222);
   for(const s of samples)for(const v of ["normal","changed"]){
     const body=engine.exampleCSV(s,v);
     assert.equal(createHash("sha256").update(body).digest("hex"),hashes[s.number+v]);
@@ -27,13 +27,35 @@ test("offline CSV pairs match the tested UTF-8 files exactly, including order an
 });
 
 test("offline view shows every property, genuine examples, synthetic fallbacks and no implicit ratings",()=>{
-  assert.equal(find("").length,63);
-  assert.equal(find("").flatMap(h=>h.cases).length,194);
+  assert.equal(find("").length,72);
+  assert.equal(find("").flatMap(h=>h.cases).length,206);
   assert.equal(find("")[0].id,"balance.identity");
   assert.equal(data.properties["balance.identity"].number,"01");
   assert.equal(data.rules[find("")[0].cases[0]].sample.observation.name.includes("МТС"),true);
   assert.equal(find("019273654")[0],undefined);
   assert.equal(find("марсоходы и телескопы").length,0);
+});
+
+test("offline directory separates financial regimes and homonymous IAS and IFRS numbers",()=>{
+  assert.equal(find("IAS 7 cash flows")[0]?.id,"reporting.cash_flow");
+  assert.equal(find("IFRS 7")[0]?.id,"reporting.loss_allowance");
+  assert.equal(find("IAS7 para 46")[0]?.id,"reporting.cash_composition");
+  assert.equal(find("МСФО 7").length,3);
+  assert.deepEqual(find("ПБУ 8/2011"),[]);
+  assert.deepEqual(find("IFRS 7","minfin","","rsbu"),[]);
+  assert.equal(find("ФСБУ 5/2019").length,2);
+  for(const item of Object.values(data.rules).filter(x=>x.kind==="reporting")){
+    assert.ok(item.order_url.startsWith("https://"));
+  }
+  assert.equal(find("МСФО (IAS) 7 пункт 45")[0]?.id,"reporting.cash_composition");
+  assert.deepEqual(find("МСФО (IFRS) 77"),[]);
+  assert.equal(find("","minfin","2025-12-31","ifrs_ru").flatMap(x=>x.cases).length,8);
+  assert.deepEqual(find("","minfin","2025-06-30","ifrs_ru"),[]);
+  for (const [q,s] of [["МФСО запасы","ifrs_ru"],["РСБУ запасы","rsbu"]]){
+    const matches=find(q);
+    assert.ok(matches.length);
+    assert.ok(matches.flatMap(x=>x.cases).every(k=>data.rules[k].standard===s));
+  }
 });
 
 test("offline learned search keeps noisy references and explicit constraints",()=>{

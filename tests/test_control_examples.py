@@ -24,10 +24,10 @@ class ControlExamples(unittest.TestCase):
     def test_every_configuration_and_every_nested_product_check_has_a_real_pair(self):
         from dataguard.casebook import explorer
         samples = self.samples
-        self.assertEqual(len(samples), 210)
+        self.assertEqual(len(samples), 222)
         self.assertEqual(len({s.number for s in samples}), len(samples))
         self.assertEqual({s.key for s in samples}, set(catalog()))
-        self.assertEqual(sum(not s.number[-1].isalpha() for s in samples), 194)
+        self.assertEqual(sum(not s.number[-1].isalpha() for s in samples), 206)
         listing = explorer()["properties"]
         groups, payment_types = defaultdict(set), set()
         for s in samples:
@@ -133,12 +133,12 @@ class ControlExamples(unittest.TestCase):
         self.assertEqual(data, archive())
         with ZipFile(BytesIO(data)) as pack:
             self.assertIsNone(pack.testzip())
-            self.assertEqual(len(pack.namelist()), 423)
-            self.assertEqual(len(set(pack.namelist())),423)
+            self.assertEqual(len(pack.namelist()), 447)
+            self.assertEqual(len(set(pack.namelist())),447)
             self.assertIn("синтетич", pack.read("README.md").decode().lower())
             manifest = json.loads(pack.read("index.json"))
             rows = list(csv.DictReader(StringIO(pack.read("index.csv").decode("utf-8-sig")),delimiter=";"))
-            self.assertEqual(len(rows),210)
+            self.assertEqual(len(rows),222)
             self.assertEqual([r["id"] for r in manifest], [s.number for s in self.samples])
             for s, record in zip(self.samples,manifest,strict=True):
                 self.assertEqual(record["key"],s.key)
@@ -156,7 +156,7 @@ class ControlExamples(unittest.TestCase):
                         if cell.lstrip().startswith(("+","-","=","@")):
                             self.assertRegex(cell,r"^-\d+(?:\.\d+)?$")
 
-    def test_all_420_csv_files_import_and_trigger_the_intended_check_in_the_workspace_engine(self):
+    def test_all_444_csv_files_import_and_trigger_the_intended_check_in_the_workspace_engine(self):
         from dataguard.control_examples import archive
         count = 0
         with TemporaryDirectory() as root, ZipFile(BytesIO(archive())) as pack:
@@ -173,7 +173,12 @@ class ControlExamples(unittest.TestCase):
                         table = sheets[0]["table"]
                         profile = dict(id=1,label="Training",project="DataGuard",engine="duckdb",
                                        _sandbox_path=file,sheets=sheets)
-                        if spec["kind"]=="formula":
+                        if spec["kind"]=="reporting":
+                            result=finance_controls.run(profile,table,dict(form="reporting",standard=spec["standard"],
+                                    organization="commercial",link=spec["link"],day=s.day))
+                            self.assertEqual(result["status"],"pass" if expected=="within" else "breach")
+                            self.assertEqual(result["checks"][0]["formula"],spec["expression"])
+                        elif spec["kind"]=="formula":
                             result = finance_controls.run(profile,table,dict(form=spec["scope"],day=s.day,
                                                                             organization=s.organization))
                             self.assertEqual(len(result["checks"]),result["total"])
@@ -194,4 +199,4 @@ class ControlExamples(unittest.TestCase):
                                 if spec["kind"]=="mpl":
                                     self.assertIn(s.labels[s.column],changed[0]["title"])
                         count += 1
-        self.assertEqual(count,420)
+        self.assertEqual(count,444)

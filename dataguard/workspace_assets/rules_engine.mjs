@@ -65,6 +65,32 @@ export function exampleCSV(sample,version) {
   return "\uFEFF"+keys.map(cell).join(";")+"\r\n"+row.map(cell).join(";")+"\r\n";
 }
 
+// Match the series before ranking words. A bare МСФО number can refer to either series.
+const reference=/(?<![\p{Letter}0-9_])(IAS|IFRS|Ф\s*С\s*Б\s*У|П\s*Б\s*У|FSBU|PBU|М\s*(?:С\s*Ф|Ф\s*С)\s*О|MSFO)\s*\)?\s*[№\-–]?\s*([0-9]{1,4})(?:\s*\/\s*([0-9]{4}))?(?![0-9/])/giu;
+function references(text){
+  const found=[];
+  for (const [,s,n,year] of text.matchAll(reference)){
+    const raw=s.replace(/\s/g,"").toUpperCase();
+    const family=({FSBU:"ФСБУ",PBU:"ПБУ",МФСО:"МСФО",MSFO:"МСФО"})[raw]||raw;
+    for (const series of (family==="МСФО"?["IAS","IFRS"]:[family])) found.push({series,n,year});
+  }
+  return found;
+}
+
+function standards(text){
+  const list=new Set();
+  if (/(?<![\p{Letter}0-9_])(?:р\s*с\s*б\s*у|rsbu|ras|russian\s+gaap|ru\s+gaap|ф\s*с\s*б\s*у|п\s*б\s*у|fsbu|pbu)(?!\p{Letter})/iu.test(text)) list.add("rsbu");
+  if (/(?<![\p{Letter}0-9_])(?:м\s*(?:с\s*ф|ф\s*с)\s*о|msfo|ifrs|ias(?=\s*[-№]?\s*\d))(?!\p{Letter})/iu.test(text)) list.add("ifrs_ru");
+  return list;
+}
+
+function hasClause(parts,clause){
+  if (!parts.length) return false;
+  for (const [,a,b] of (clause||"").toUpperCase().matchAll(/(\d+[A-Z]?)(?:[–-](\d+))?/gu))
+    if (parts.some(x=>x===a||(b&&Number(a)<=Number(x)&&Number(x)<=Number(b)))) return true;
+  return false;
+}
+
 export function createSearch(data) {
   const stop=new Set(data.stop);
   const words=text=>(text.toLowerCase().replaceAll("ё","е").match(/[а-яa-z0-9]+/gu)||[])
@@ -74,7 +100,7 @@ export function createSearch(data) {
   const rows=Object.entries(data.rules).map(([key,rule])=>{
     const counts=grams(words(rule.search_text));
     for (const k of counts.keys()) frequency.set(k,(frequency.get(k)||0)+1);
-    return {key,rule,counts};
+    return {key,rule,counts,sources:references(rule.document)};
   });
   function vector(counts) {
     const v=new Map();
@@ -91,18 +117,22 @@ export function createSearch(data) {
     row.vector=vector(row.counts);
     delete row.counts;
   }
-  return (input,authority="",day="")=>{
+  return (input,authority="",day="",standard="")=>{
     const q=input.trim().slice(0,200);
     const {docs,text}=actNumbers(q,data.model);
     const query=text.replace(/\d{4}-\d\d-\d\d|\d\d\.\d\d\.\d{4}|\d+(?:[.,]\d+)?\s*%/g," ");
-    const ids=(query.match(/(?<![а-яa-z0-9])(?:[нhn]\s*\d+(?:[.,_]\d+)?|lex_gsib|total_capital|cet1|tier1|leverage|lex|lcr|nsfr|r?\d{3,4}(?:_c\d+)?)(?![а-яa-z0-9])/giu)||[])
+    const refs=references(query),regimes=standards(query);
+    const clauses=[...query.matchAll(/(?<![\p{Letter}0-9_])(?:пп?\.|пункт(?:а|е)?|para(?:graph)?\.?|§)\s*([0-9]{1,3}[a-z]?)\b/giu)].map(m=>m[1].toUpperCase());
+    const ids=(query.replace(reference," ").match(/(?<![а-яa-z0-9])(?:[нhn]\s*\d+(?:[.,_]\d+)?|lex_gsib|total_capital|cet1|tier1|leverage|lex|lcr|nsfr|r?\d{3,4}(?:_c\d+)?)(?![а-яa-z0-9])/giu)||[])
       .map(x=>x.toUpperCase().replace(/\s/g,"").replace(/^[HN](?=\d)/,"Н").replace(/^R(?=\d)/,"").replace(/^(Н\d+)[_,]/u,"$1."));
     const tokens=words(query);
     const v=vector(grams(tokens));
     const parts=[...new Set(tokens)].map(x=>[...grams([x]).keys()]);
     const grouped=new Map();
-    for (const {key,rule,vector:doc} of rows) {
+    for (const {key,rule,sources,vector:doc} of rows) {
       if ((authority&&rule.authority!==authority)||!applicable(rule,day)) continue;
+      if ((standard&&rule.standard!==standard)||(regimes.size&&!regimes.has(rule.standard))) continue;
+      if (refs.length&&!sources.some(s=>refs.some(r=>s.series===r.series&&s.n===r.n&&(!r.year||s.year===r.year)))) continue;
       if (docs.size&&!docs.has(rule.document.split(" ")[0])) continue;
       if (!ids.every(id=>rule.codes.includes(id))) continue;
       let cosine=0,coverage=0;
@@ -111,8 +141,9 @@ export function createSearch(data) {
         const overlap=part.filter(k=>doc.has(k)).length/part.length;
         if (overlap>=.43) coverage+=overlap/parts.length;
       }
-      const score=(coverage?.68*cosine+.32*coverage:0)+(ids.length&&ids.includes(rule.fields[0])?.7:0);
-      if (q && !docs.size && !ids.length && score<.125) continue;
+      const score=(coverage?.68*cosine+.32*coverage:0)+(ids.length&&ids.includes(rule.fields[0])?.7:0)
+        +(refs.length&&hasClause(clauses,rule.clause)?.6:0);
+      if (q && !docs.size && !ids.length && !refs.length && score<.125) continue;
       const id=rule.property_id;
       if (!grouped.has(id)) grouped.set(id,{id,number:data.properties[id].number,score:0,cases:[]});
       const result=grouped.get(id);

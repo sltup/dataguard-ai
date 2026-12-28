@@ -84,6 +84,9 @@ for _activity in ("operating","investing","financing"):
             f"Cash {_flow} from {_activity} activities reconcile to the full breakdown of that category.",
         )
 
+from .reporting_rules import PRINCIPLES
+
+_TEXT.update({"reporting."+key:(p.title_en,p.statement_en) for key,p in PRINCIPLES.items()})
 ENGLISH = {key:dict(title=title,statement=statement) for key,(title,statement) in _TEXT.items()}
 ALIASES = {
     "profits.gross":"cost of goods sold COGS gross margin",
@@ -102,4 +105,8 @@ ALIASES = {
     "cbr.overall":"regulatory bank capital adequacy ratio",
     "basel.lex":"large exposures limit",
     "basel.global":"G-SIB exposure",
+    "reporting.cash_flow":"cash flows foreign exchange effects reconciliation",
+    "reporting.cash_composition":"cash equivalents bank overdrafts reconciliation",
+    "reporting.inventory":"inventories lower of cost and net realisable value",
+    "reporting.loss_allowance":"expected credit losses ECL allowance changes",
 }

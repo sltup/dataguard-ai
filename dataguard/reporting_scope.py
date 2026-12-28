@@ -32,6 +32,46 @@ def requested(query):
     return result
 
 
+_REFERENCE=re.compile(r"(?<!\w)(IAS|IFRS|Ф\s*С\s*Б\s*У|П\s*Б\s*У|FSBU|PBU|М\s*(?:С\s*Ф|Ф\s*С)\s*О|MSFO)"
+                      r"\s*\)?\s*[№\-–]?\s*([0-9]{1,4})(?:\s*/\s*([0-9]{4}))?(?![0-9/])",re.I)
+_FAMILY={"FSBU":"ФСБУ","PBU":"ПБУ","МФСО":"МСФО","MSFO":"МСФО"}
+_CLAUSE=re.compile(r"(?<!\w)(?:пп?\.|пункт(?:а|е)?|para(?:graph)?\.?|§)\s*([0-9]{1,3}[a-z]?)\b",re.I)
+
+
+def references(text):
+    """Keep ambiguous МСФО 7 broad but never substitute IFRS 7 for IAS 7 (or vice versa)."""
+    result=set()
+    for family,number,year in _REFERENCE.findall(text):
+        family="".join(family.upper().split())
+        family=_FAMILY.get(family,family)
+        for series in (("IAS","IFRS") if family=="МСФО" else (family,)):
+            result.add((series,number,year))
+    return result
+
+
+def without_references(text):
+    return _REFERENCE.sub(" ",text)
+
+
+def matches_document(refs,title):
+    return not refs or any((series,n,year) in refs or (series,n,"") in refs
+                           for series,n,year in references(title))
+
+
+def clauses(text):
+    return {match.upper() for match in _CLAUSE.findall(text)}
+
+
+def matches_clause(parts,clause):
+    if not parts:
+        return False
+    for start,end in re.findall(r"([0-9]+[A-Z]?)(?:[–-]([0-9]+))?",clause.upper()):
+        if start in parts or end and start.isdecimal() and any(
+                v.isdecimal() and int(start)<=int(v)<=int(end) for v in parts):
+            return True
+    return False
+
+
 def column(names):
     matches=[]
     for name in names:

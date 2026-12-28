@@ -8,7 +8,7 @@ from functools import lru_cache
 
 from . import regulations as ratios, product_controls as products, finance_controls as finance
 from .structured_source import TYPES, records, flatten
-from . import reporting_scope
+from . import reporting_scope,reporting_rules
 from .properties import (BALANCE, BALANCE_ROLES, REPORT_DIMENSIONS, finance_case, ratio_case, product_case)
 
 
@@ -67,6 +67,8 @@ def catalog():
                 title=name+" · "+products.PRODUCT_SCOPES[scope],document="Решение ЦБ от 24.07.2026",
                 clause="1",url=products.MPL_URL,period=["2026-10-01","2026-12-31"],
                 signals="regulatory_threshold",edition=hashlib.sha256((products.SQL/"mpl_limits.sql").read_bytes()).hexdigest())
+    for item in reporting_rules.RULES.values():
+        add("minfin",item.standard,item.property,**reporting_rules.graph_fields(item))
     return result
 
 
@@ -92,6 +94,8 @@ def graph(product=None,day=None,standard=None):
         if day is not None:
             if not s["valid_from"]<=day<s["valid_to"]:
                 continue
+            if s.get("report_dates") and day not in s["report_dates"]:
+                continue
             if s["kind"]=="formula":
                 try:
                     finance.perimeter("budget" if s["scope"]=="f0503737" else "commercial",s["scope"],day)
@@ -105,6 +109,10 @@ def graph(product=None,day=None,standard=None):
         edges.add((identity,"tested_by",key))
         if s.get("standard"):
             edges.add((key,"reporting_standard",node("standard",reporting_scope.STANDARDS[s["standard"]])))
+        if s.get("order"):
+            edges.add((key,"introduced_by",node("order",s["order"])))
+        for stamp in s.get("report_dates",[]):
+            edges.add((key,"report_date",node("report_date",stamp)))
         for role, inputs in s["mapping"].items():
             role_id=node("role",s["property_id"]+":"+role)
             edges.add((identity,"requires",role_id))
@@ -140,6 +148,14 @@ def mapped(spec,fmt,payload,fields,layout,day):
     financial = spec["kind"]=="formula"
     identity = spec["property_id"]==BALANCE.key
     fields = dict(fields)
+    if spec["kind"]=="reporting":
+        # A dry run is one observation. Context is optional here, but any explicit context must agree.
+        for row in rows:
+            if (any(k in row and row[k]!=day for k in ("date","report_date","as_of"))
+                    or "period_start" in row and row["period_start"]!=day[:4]+"-01-01"
+                    or "perimeter" in row and row["perimeter"] not in (
+                        ("separate",) if spec["standard"]=="rsbu" else ("separate","consolidated"))):
+                return None
     if financial:
         selected={fields[k] for k in REPORT_DIMENSIONS if k in fields}
         dims = {k:fields.pop(k,k) for k in REPORT_DIMENSIONS}
@@ -167,6 +183,11 @@ def mapped(spec,fmt,payload,fields,layout,day):
         reference=None
         for row in rows:
             name=row.get(code)
+            if spec["kind"]=="reporting":
+                context={k:v for k,v in row.items() if k not in (code,value)}
+                if reference is not None and context!=reference:
+                    return None
+                reference=context
             if financial:
                 if {value,code} & set(dims.values()):
                     raise ValueError
@@ -222,6 +243,8 @@ def run(key,day,fmt,payload,fields=None,layout="wide",organization=None):
         raise ValueError("Неизвестный ключ или дата.")
     if spec["kind"]=="formula":
         finance.perimeter(organization,spec["scope"],day)
+    elif spec["kind"]=="reporting":
+        reporting_rules.select(spec["standard"],organization,spec["link"],day)
     elif not spec["valid_from"]<=day<spec["valid_to"]:
         raise ValueError("Период вне проверенной конфигурации.")
     try:
@@ -236,6 +259,8 @@ def run(key,day,fmt,payload,fields=None,layout="wide",organization=None):
         if spec["kind"]=="threshold":
             rule=next(x for x in ratios.RULES[spec["scope"]] if x.code==spec["code"])
             status=ratios.compare(rule,data)["status"]
+        elif spec["kind"]=="reporting":
+            status=reporting_rules.assess(reporting_rules.RULES[spec["link"]],data)
         elif any(data.get(k) in (None,"") for k in required):
             status="missing"
         elif spec["kind"]=="formula":
@@ -253,6 +278,8 @@ def run(key,day,fmt,payload,fields=None,layout="wide",organization=None):
         else:
             status=product_status(spec,day,data)
     signal="data_quality" if status in ("missing","invalid") else spec["signals"] if status=="outside" else status
+    if status=="rounding":
+        signal="report_rounding"
     return dict(status=status,signal=signal,revision=spec["revision"])
 
 

@@ -199,8 +199,8 @@ class DisclosureTests(unittest.TestCase):
         from tempfile import TemporaryDirectory
         import base64,hashlib,re
         items=explorer()
-        self.assertEqual(len(items["properties"]),63)
-        self.assertEqual(len(items["rules"]),194)
+        self.assertEqual(len(items["properties"]),72)
+        self.assertEqual(len(items["rules"]),206)
         for key,row in items["rules"].items():
             prop=items["properties"][row["property_id"]]
             self.assertIn(prop["description"],Path("docs/RULES.md").read_text())
@@ -212,6 +212,9 @@ class DisclosureTests(unittest.TestCase):
             export(Path(d))
             html=(Path(d)/"rules.html").read_text()
             self.assertIn("Список правил",html)
+            for pointer in ('select id="standard"', 'value="rsbu"', 'value="ifrs_ru"',
+                            '$("#standard").value', 'r.order_url', 'r.extra_urls'):
+                self.assertTrue(pointer in html,pointer)
             self.assertNotIn("innerHTML",html)
             self.assertNotIn("fetch(",html)
             self.assertNotIn("localStorage",html)

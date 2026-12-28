@@ -27,6 +27,7 @@ class Examples(unittest.TestCase):
         with ZipFile(BytesIO(pack)) as files:
             self.assertEqual(len(files.namelist()),len(self.cards)+1)
             text=files.read("README.md").decode()
+            self.assertTrue("единый результат со знаком" in text)
             self.assertEqual((Path(__file__).parents[1]/"docs/STATEMENT_CHECKS.md").read_text(),text)
             for card in self.cards:
                 name=card["key"]+".csv"

@@ -26,6 +26,10 @@ class Source:
     article:str=""
     extra:tuple=()
 
+    @property
+    def order_url(self):
+        return "https://minfin.gov.ru/ru/document?id_4="+self.article if self.article else ORDER_URL
+
 
 def international(title,annex,url,*extra):
     return Source(title,f"{ORDER} · приложение № {annex}",url,extra=extra)
@@ -225,6 +229,22 @@ def select(standard,organization,key,day):
     return item
 
 
+def graph_fields(item):
+    """Same economic concept can be represented by different disclosures under each regime."""
+    from .properties import Property,binding
+    names={"original_cost":"gross_amount","interest":"discount_effect"}
+    mapping={names.get(name,name):[name] for name in item.fields}
+    p=item.principle
+    prop=Property("reporting."+item.property,p.title,p.statement,tuple(mapping),
+                  p.level+" за один период в одной версии, валюте, единице измерения и периметре.")
+    return dict(kind="reporting",standard=item.standard,link=item.key,title=p.title,product=p.product,
+                document=item.source.title,order=item.source.order,order_url=item.source.order_url,url=item.source.url,
+                extra_urls=list(item.source.extra),expression=item.expression,fields=list(item.fields),
+                edition=item.revision,operation=item.operation,signals="review",report_dates=list(DAYS),
+                period=["2025-01-01",DAYS[-1]],**binding(prop,mapping,item.expression,item.review,
+                   "interpretation",clause=item.clause))
+
+
 def example(key,*,changed=False,day=DAYS[0]):
     item=RULES[key]
     year=day[:4]
@@ -247,11 +267,10 @@ def cards():
     result=[]
     for key,rule in RULES.items():
         src=rule.source
-        official=("https://minfin.gov.ru/ru/document?id_4="+src.article if src.article else ORDER_URL)
         result.append(dict(key=key,standard=rule.standard,organization="commercial",days=list(DAYS),
                            title=rule.principle.title,description=rule.principle.statement,
                            english=rule.principle.title_en,document=src.title,clause=rule.clause,
-                           order=src.order,order_url=official,reference=src.url,other_sources=list(src.extra),
+                           order=src.order,order_url=src.order_url,reference=src.url,other_sources=list(src.extra),
                            formula=rule.expression,example=example(key),review=rule.review,
                            level=rule.principle.level,measurement=rule.measurement))
     return result

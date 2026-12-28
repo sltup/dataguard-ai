@@ -5,6 +5,9 @@ legal thresholds, training labels or a claim about a filer's compliance.
 """
 
 SOURCES={
+    "mts_ifrs": ("Группа МТС · МСФО за 2025 год","2025-12-31","млн руб.",
+                 "https://mts.ru/upload/contents/10677/MTS_IFRS_Cons_FS_24-25-rus.pdf",
+                 "b29c1eae526d930a9b2c8ce8da6749bad296cf0cf1ed6744c88139918b1bc357"),
     "mts": ("МТС · РСБУ за 2025 год","2025-12-31","тыс. руб.",
             "https://mts.ru/upload/contents/10677/otchetnost_rsbu_2025.pdf",
             "be1047c713fe21e3935cb68be5098609d7389f26b4c044adb3ef373cf9860677"),
@@ -66,6 +69,10 @@ KM1=amounts("CET1=14.65 TIER1=19.38 TOTAL_CAPITAL=19.38 LEVERAGE=5.86 LCR=177.83
 
 def dataset(spec):
     scope,code=spec["scope"],spec["code"]
+    if scope=="ifrs_ru" and code=="cash_flow":
+        return "mts_ifrs","с. 14–15 файла · 2025 год · группа",dict(
+            cash_opening="109776",operating_net="274431",investing_net="-321939",financing_net="15927",
+            fx_effect="-229",cash_closing="77966")
     if scope in ("balance","profits","flow"):
         page={"balance":9,"profits":10,"flow":12}[scope]
         return "mts",f"с. {page} · колонка за 2025 год",MTS

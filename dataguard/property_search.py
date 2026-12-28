@@ -8,6 +8,7 @@ import re
 from threading import BoundedSemaphore
 
 from .local_model import local_json
+from . import reporting_scope
 from .property_en import ENGLISH, ALIASES as ENGLISH_ALIASES
 
 STOP = set(("для или где что это как какие какой чем можно при про есть были быть когда нет "
@@ -155,9 +156,13 @@ def case_codes(case):
 
 def description(case):
     prop=case["property"]
+    details=""
+    if case["kind"]=="reporting":
+        details=" ".join((case["document"],case["clause"],ENGLISH[case["property_id"]]["title"],
+                          ENGLISH_ALIASES.get(case["property_id"],"")))
     return " ".join((prop["title"],prop["title"],prop["statement"],ALIASES.get(case["property_id"],""),
                      case["method"],case["title"] if case["kind"]!="formula" else "",
-                     "базель basel" if case["authority"]=="basel" else ""))
+                     "базель basel" if case["authority"]=="basel" else details))
 
 
 @lru_cache(maxsize=1)
@@ -226,7 +231,7 @@ def decide(items, tokens):
         LOCAL_SLOTS.release()
 
 
-def search(query, *, authority=None, product=None, scope=None, day=None, verify=False):
+def search(query, *, authority=None, product=None, scope=None, day=None, standard=None, verify=False):
     from .act_search import accepted, replace_spans
     from .discovery import readings
     from .rule_graph import graph
@@ -235,8 +240,11 @@ def search(query, *, authority=None, product=None, scope=None, day=None, verify=
         return dict(items=[],suggestion=None,agent="not_requested",decision="unknown")
     if requested:
         query=replace_spans(query,remove=True)
-    active = {n["id"] for n in graph(product,day)["nodes"]} if day is not None else None
-    ids=identifiers(query)
+    active = {n["id"] for n in graph(product,day,standard)["nodes"]} if day is not None else None
+    regimes=reporting_scope.requested(query)
+    refs=reporting_scope.references(query)
+    clauses=reporting_scope.clauses(query)
+    ids=identifiers(reporting_scope.without_references(query))
     tokens=set(words(query))
     grouped={}
     model=index()
@@ -244,6 +252,10 @@ def search(query, *, authority=None, product=None, scope=None, day=None, verify=
     english_scores=list(en.score(query)) if en else []
     for i,((key,s),score) in enumerate(zip(cases_for_search().items(),model.score(query))):
         if requested and requested!={s["document"].split()[0]}:
+            continue
+        if ((regimes and s.get("standard") not in regimes) or
+                (standard and s.get("standard")!=standard) or
+                not reporting_scope.matches_document(refs,s["document"])):
             continue
         if (authority and s["authority"]!=authority or scope and s["scope"]!=scope
                 or product and s["product"]!=product or active is not None and key not in active):
@@ -257,8 +269,10 @@ def search(query, *, authority=None, product=None, scope=None, day=None, verify=
             if not set(ids)<=set(case_codes(s)):
                 continue
             score+=0.7 if s["fields"][0].upper() in ids else 0.5
-        elif score<0.125 and not requested:
+        elif score<0.125 and not requested and not refs:
             continue
+        if refs and reporting_scope.matches_clause(clauses,s.get("clause","")):
+            score+=.6
         if requested:
             score+=.16
         matched=sorted(tokens.intersection(model.tokens[i]+(en.tokens[i] if en else []))-set(ids))

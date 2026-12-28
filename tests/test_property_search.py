@@ -254,6 +254,10 @@ class SearchAPI(unittest.TestCase):
         self.assertEqual(data["items"][0]["id"],"profits.gross")
         self.assertEqual(self.call("rules",cookie=self.owner)[2],[])
         self.assertEqual(self.call(endpoint,dict(query="test",model="external"),self.owner)[0],400)
+        code,_,data=self.call(endpoint,dict(query="IAS 7",standard="ifrs_ru"),self.owner)
+        self.assertEqual(code,200)
+        self.assertEqual({h["id"] for h in data["items"]},{"reporting.cash_flow","reporting.cash_composition"})
+        self.assertEqual(self.call(endpoint,dict(query="IAS 7",standard="iasb"),self.owner)[0],400)
         with patch.object(self.server.state,"user",side_effect=[(1,"owner"),None]):
             self.assertIn(self.call(endpoint,query,self.owner)[0],(401,403))
 
