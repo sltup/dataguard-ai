@@ -18,6 +18,17 @@ LABEL=re.compile(r"(Абзац|Строка текста|Примечание) (
 LABELS={"Абзац":"Paragraph","Строка текста":"Text line","Примечание":"Note"}
 COORD=re.compile(r"([A-Z]{1,3})([1-9]\d{0,6}) = (.*)",re.S)
 CLAUSE=re.compile(r"((?:\d{1,4}(?:\.\d{1,4}){0,6}[.)]?|[а-яё]\))\s+)(.+)",re.I)
+ORDER=re.compile(r"от (\d{2}\.\d{2}\.\d{4}) № (\d+[а-яё]?)",re.I)
+PERIOD=re.compile(r"(на|за)([ \t_]+20__)[ \t]*г\.(\d*)",re.I)
+LABEL_TRANSLATIONS={
+    "организация":"Organization", "идентификационный номер налогоплательщика":"Taxpayer identification number",
+    "форма собственности":"Form of ownership","организационно-правовая форма":"Legal form",
+    "адрес в пределах места нахождения":"Address at the registered location",
+    "указывается отчетный период.":"Specify the reporting period.",
+    "наименование органа, утверждающего бухгалтерскую отчетность":"Name of the body approving the financial statements",
+    "наименование показателя":"Indicator name", "инн":"INN", "единица измерения:":"Unit of measure:",
+    "вид экономической деятельности":"Economic activity",
+}
 
 
 def structured(row):
@@ -29,9 +40,24 @@ def structured(row):
 def value(text):
     if not re.search("[а-яё]{2}",text,re.I):
         return [text]
-    start=len(text)-len(text.lstrip())
-    end=len(text.rstrip())
-    return [text[:start],Text(" ".join(text[start:end].split())),text[end:]]
+    left=text[:len(text)-len(text.lstrip())]
+    right=text[len(text.rstrip()):]
+    if order:=ORDER.fullmatch(text.strip()):
+        return [left,f"dated {order[1]} No. {order[2]}",right]
+    if period:=PERIOD.fullmatch(text.strip()):
+        phrase="For" if period[1].lower()=="за" else "As of"
+        return [left,phrase,period[2]," (year).",period[3],right]
+    result=[]
+    for piece in re.split(r"(_{2,})",text):
+        if not re.search("[а-яё]{2}",piece,re.I):
+            result.append(piece)
+            continue
+        start=len(piece)-len(piece.lstrip())
+        end=len(piece.rstrip())
+        label=" ".join(piece[start:end].split())
+        body=LABEL_TRANSLATIONS.get(label.lower().replace("ё","е")) or Text(label)
+        result.extend((piece[:start],body,piece[end:]))
+    return result
 
 
 def cells(payload,row=None):

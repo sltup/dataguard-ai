@@ -86,3 +86,17 @@ class StructuredTranslation(unittest.TestCase):
         data=pt.read(self.root,discover(self.root,"КВР")["items"][0]["parallel_key"])
         self.assertEqual(data["status"],"unverified")
         self.assertFalse(any(x["translation"] for x in data["segments"]))
+
+    def test_form_blanks_cannot_turn_into_invented_company_data_and_preserve_footnotes(self):
+        body=("Абзац 8 · от 04.10.2023 № 157н\n"
+              "Таблица 1, строка 1 · Организация________ | За ______ 20__ г.3\n"
+              "Таблица 1, строка 2 · Расходы | На ____ 20__ г.2")
+        self.create([body],"supplement")
+        item=pt.read(self.root,discover(self.root,"КВР")["items"][0]["parallel_key"])
+        self.assertEqual(item["status"],"translated")
+        text="".join(s["translation"] for s in item["segments"])
+        self.assertIn("dated 04.10.2023 No. 157н",text)
+        self.assertIn("Organization________",text)
+        self.assertIn("For ______ 20__ (year).3",text)
+        self.assertIn("As of ____ 20__ (year).2",text)
+        self.engine.assert_called_once_with(["Расходы"],"ru_en")
