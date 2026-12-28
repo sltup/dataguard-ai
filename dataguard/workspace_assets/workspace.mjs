@@ -2,7 +2,7 @@ import { setupSchemaMonitor } from "./schema_monitor.mjs";
 import { showPreview } from "./file_preview.mjs";
 import { setupOneCFiles } from "./one_c_files.mjs";
 import { setupOneC } from "./one_c_demo.mjs";
-import { openSchema, setupRules, setupCashXML } from "./custom_rules.mjs";
+import { openSchema, setupRules, setupCashXML, statementOptions, statementCSV } from "./custom_rules.mjs";
 import { setupInvestigations } from "./investigations.mjs";
 import { incidentCategory, attemptLabel, condition, historyStrip, renderBudget, renderDebt, renderSales, renderOverview, overviewStats, tip } from "./monitor_dashboard.mjs";
 import { setupAgentPanel } from "./agent_panel.mjs";
@@ -1237,6 +1237,61 @@ function renderPsk(report) {
 const finance = id => el("finance-" + id);
 let financePlan = null;
 let financeRevision = 0;
+let statementCard = null;
+let statementCatalog = null;
+async function updateStatementChoices() {
+  const revision=financeRevision;
+  const active=finance("form").value==="links";
+  finance("link-label").hidden=!active;
+  finance("link-card").hidden=true;
+  finance("link").replaceChildren(new Option("Выбери сверку",""));
+  finance("preview").disabled=active;
+  statementCard=null;
+  if (!active) return;
+  const day=finance("day").value, org=finance("org").value;
+  if (!day || !org) return;
+  if (!statementCatalog) {
+    try {
+      const cards=await api("rules/statement-links");
+      if (revision!==financeRevision) return;
+      statementCatalog=cards;
+    } catch {
+      if (revision===financeRevision) finance("note").textContent="Не удалось загрузить список сверок.";
+      return;
+    }
+  }
+  const cards=statementOptions(statementCatalog,org,day);
+  if (!cards.length) {
+    finance("note").textContent="Для этого сочетания нет сверок. Нужна коммерческая организация или НКО и 31 декабря 2020–2026 года.";
+    return;
+  }
+  for (const card of cards) finance("link").add(new Option(card.title,card.key));
+}
+finance("link").addEventListener("input",()=>{
+  clearFinance();
+  statementCard=statementOptions(statementCatalog || [],finance("org").value,finance("day").value)
+    .find(card=>card.key===finance("link").value);
+  finance("preview").disabled=!statementCard;
+  finance("link-card").hidden=!statementCard;
+  if (statementCard) {
+    finance("link-code").textContent=statementCard.formula;
+    finance("link-explain").textContent=statementCard.review;
+  }
+});
+finance("example").onclick=()=>{
+  if (!statementCard) return;
+  try {
+    const example=statementCSV(statementCard,finance("day").value);
+    const url=URL.createObjectURL(new Blob([example],{type:"text/csv;charset=utf-8"}));
+    const a=document.createElement("a");
+    a.download="dataguard-statements.csv";
+    a.href=url;
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),2000);
+  } catch {
+    finance("note").textContent="Не удалось подготовить пример.";
+  }
+};
 function clearFinance(reset = false) {
   financeRevision++;
   financePlan = null;
@@ -1248,13 +1303,18 @@ function clearFinance(reset = false) {
     for (const id of ["org","form","day"]) finance(id).value = "";
     finance("editor").open = false;
     finance("editor").hidden = true;
+    updateStatementChoices();
   }
   finance("hint").textContent = ({
     vat:"Конец квартала 2026 года. Для плательщика НДС. Суммы налога в целых рублях, строки 200 и 210 заполни явно, включая ноль.",
     f0503737:"Пилот по форме 0503737 за 2025 год. Сохрани знаки строк. Для одного учреждения выгрузи один вид деятельности.",
+    links:"Полные годовые формы · 31 декабря 2020–2026. Нужны entity_id, date, unit и суммы со знаком в rXXXX или code и amount. Сравни итоговую графу в одном периметре. Без колонки currency суммы считаются рублёвыми. Разница в одну единицу откроет отдельный инцидент о возможном округлении.",
   })[finance("form").value] || "Годовой отчёт за 2025 или 2026 год по полной форме. Расходы и выплаты укажи со знаком минус.";
 }
-for (const id of ["org","form","day"]) finance(id).addEventListener("input", () => clearFinance());
+for (const id of ["org","form","day"]) finance(id).addEventListener("input", () => {
+  clearFinance();
+  updateStatementChoices();
+});
 finance("preview").onclick = () => perform(async () => {
   clearFinance();
   if (!activeMart || !finance("org").value || !finance("form").value || !finance("day").value) {
@@ -1263,7 +1323,10 @@ finance("preview").onclick = () => perform(async () => {
   }
   const revision = financeRevision;
   try {
+    const linked=finance("form").value==="links";
+    if (linked && !statementCard) return;
     const plan = await api("rules/finance", {...activeMart,organization:finance("org").value,
+      ...(linked ? {link:statementCard.key}:{}),
       form:finance("form").value,day:finance("day").value});
     if (revision !== financeRevision) return;
     finance("reference").textContent = plan.summary + " ↗";
@@ -1275,6 +1338,8 @@ finance("preview").onclick = () => perform(async () => {
       const state = document.createElement("span");
       title.textContent = item.formula;
       state.textContent = "Совпало " + item.passed + " · Расхождений " + item.failed + " · Нет данных " + item.unknown;
+      if (linked) state.textContent = "Совпало " + item.passed + " · Возможное округление " + item.rounding
+        + " · Других расхождений " + item.differences + " · Не сопоставлено " + item.unknown;
       row.dataset.attention = String(Boolean(item.failed || item.unknown));
       row.append(title, state);
       return row;

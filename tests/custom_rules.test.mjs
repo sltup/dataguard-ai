@@ -132,3 +132,41 @@ test("clearing or changing the cash file suppresses late replies even across log
   await last;
   assert.equal(f.result.textContent,"");
 });
+
+test("comparison choices follow the edition and organization with no fallback to another form", async () => {
+  const {statementOptions} = await import("../dataguard/workspace_assets/custom_rules.mjs");
+  const cards=[
+    {key:"profit.loss",organization:"commercial",since:2020,until:2024},
+    {key:"profit.signed",organization:"commercial",since:2025,until:2026},
+    {key:"funds.movement",organization:"nonprofit",since:2020,until:2026}
+  ];
+  assert.deepEqual(statementOptions(cards,"commercial","2024-12-31"),[cards[0]]);
+  assert.deepEqual(statementOptions(cards,"commercial","2025-12-31"),[cards[1]]);
+  assert.deepEqual(statementOptions(cards,"nonprofit","2025-12-31"),[cards[2]]);
+  for (const [org,stamp] of [["commercial","2025-03-31"],["commercial","2027-12-31"],
+      ["","2025-12-31"],["commercial",""],["autonomous","2024-12-31"]]) {
+    assert.deepEqual(statementOptions(cards,org,stamp),[]);
+  }
+});
+
+test("example CSV demonstrates matching, rounding and a separate difference with paired adjacent years", async () => {
+  const {statementCSV} = await import("../dataguard/workspace_assets/custom_rules.mjs");
+  const card={organization:"commercial",since:2020,until:2026,key:"cash.continuity",formula:"4450 ↔ 4500 (пред. год)",
+    previous:true,example:[
+      {entity_id:"demo",date:"2025-12-31",unit:"thousands",currency:"RUB",r4450:930},
+      {entity_id:"demo",date:"2024-12-31",unit:"thousands",currency:"RUB",r4500:930}
+    ]};
+  const csv=statementCSV(card,"2026-12-31");
+  const rows=csv.replace(/^\uFEFF/,"").trim().split(/\r?\n/);
+  assert.equal(rows[0],"entity_id;date;unit;currency;r4450;r4500");
+  assert.equal(rows.length,7);
+  for (let i=0;i<3;i++) {
+    assert.equal(rows[i*2+1],"demo-"+(i+1)+";2026-12-31;thousands;RUB;"+[930,931,934][i]+";");
+    assert.equal(rows[i*2+2],"demo-"+(i+1)+";2025-12-31;thousands;RUB;;930");
+  }
+  assert.equal(card.example[0].r4450,930);
+  assert.throws(()=>statementCSV(card,"2026-03-31"));
+  for (const change of [{r4450:"=1+1"},{"r4450;foo":3},{r4450:Infinity},{unit:"=bad()"}]) {
+    assert.throws(()=>statementCSV({...card,example:[{...card.example[0],...change},card.example[1]]},"2026-12-31"));
+  }
+});

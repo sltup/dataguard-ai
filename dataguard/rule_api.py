@@ -75,6 +75,7 @@ class FinancialReport(Source):
     form: str = Field(max_length=16)
     day: str = Field(max_length=10)
     fields: dict[str,str] | None = Field(default=None,max_length=9,repr=False)
+    link: str | None = Field(default=None,min_length=1,max_length=48,repr=False)
 
 
 class SchemaRequest(Source):
@@ -382,6 +383,12 @@ def install_rule_routes(app, server, owner, error):
                 "conflict":conflict, "source": f'{profile["label"]} · {profile["schema"]}.{body.table}',
                 "credential_env": key if key and not os.getenv(key) else None}
 
+    @app.get("/api/rules/statement-links")
+    def statement_catalog(request: Request):
+        from .statement_monitor import catalog
+        owner(request)
+        return catalog()
+
     @app.post("/api/rules/finance")
     def finance_preview(request: Request, body: FinancialReport):
         user = owner(request)
@@ -391,13 +398,25 @@ def install_rule_routes(app, server, owner, error):
         if not row:
             raise error(404, "Подключение не найдено.")
         profile = state.source_profile(user, json.loads(row[0]))
-        finance.perimeter(body.organization, body.form, body.day)
-        doc_id, name = finance.FORMS[body.form]
-        doc = finance.DOCUMENTS[doc_id]
+        if body.form=="links":
+            from . import statement_monitor
+            selected=statement_monitor.select(body.organization,body.link,body.day)
+            doc={"url":selected.edition(int(body.day[:4]))}
+            label=selected.title+" · "+selected.formula
+            org=statement_monitor.ORG[body.organization]
+        else:
+            if body.link is not None:
+                raise error(400,"Укажите сверку для набора отчётов.")
+            finance.perimeter(body.organization, body.form, body.day)
+            doc_id, name = finance.FORMS[body.form]
+            doc = finance.DOCUMENTS[doc_id]
+            label=f"{name} · {doc['title']} · ред. {doc['edition']}"
+            org=finance.ORGS[body.organization]
         spec = {"engine":"finance", "day_column":"date", "day":body.day, "form":body.form,
                 "organization":body.organization, "boundary_ok":True,
-                "summary":f"{name} · {doc['title']} · ред. {doc['edition']}",
-                "scope":f"{finance.ORGS[body.organization]} · {body.day} · отдельно по entity_id"}
+                "summary":label, "scope":f"{org} · {body.day} · отдельно по entity_id"}
+        if body.form=="links":
+            spec["link"]=body.link
         if body.fields is not None:
             if not body.fields or body.form!="balance":
                 raise error(400,"Уточните привязку итогов баланса.")
@@ -407,6 +426,12 @@ def install_rule_routes(app, server, owner, error):
             if not acquired:
                 raise error(409,"Подключение занято. Повтори проверку позже.")
             result = finance.run(profile, body.table, spec)
+        if owner(request)!=user:
+            raise error(403,"Доступ изменился.")
+        with state.transaction() as db:
+            if not db.execute("SELECT 1 FROM connections WHERE id=? AND user_id=? AND profile=?",
+                              (body.id,user,row[0])).fetchone():
+                raise error(409,"Источник изменился. Откройте предпросмотр заново.")
         spec["baseline"] = result.pop("baseline")
         draft = {}
         if result["checks"] and not result["incomplete"]:

@@ -303,5 +303,9 @@ def run(profile, table, spec):
         records = cursor.fetchall()
     if len(records)>MAX_ROWS or len(set(fields)) != len(fields):
         raise ValueError("Проверь размер и уникальность заголовков.")
+    if spec["form"]=="links":
+        from . import statement_monitor
+        return statement_monitor.evaluate((dict(zip(fields,row)) for row in records),spec["organization"],
+                                          spec["link"],spec["day"],baseline=spec.get("baseline"))
     return evaluate((dict(zip(fields,row)) for row in records),spec["organization"],spec["form"],spec["day"],
                     baseline=spec.get("baseline"), fields=spec.get("fields"))

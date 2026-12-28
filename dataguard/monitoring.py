@@ -14,6 +14,8 @@ from .table_source import READ_FAILURES, SourceError, profile_table
 MIN_INTERVAL = 5
 MAX_INTERVAL = 86400
 LABELS = {
+    "report_rounding": "Возможное округление на одну единицу отчёта",
+    "report_difference": "Расхождение при сверке отчётности",
     "rule_breach": "Нарушено пользовательское правило",
     "rule_unavailable": "Нет результата пользовательской проверки",
     "product_findings": "Отклонение в выборке продукта",
@@ -105,7 +107,7 @@ def observation_conditions(snapshot, before):
 
 
 def observation_evidence(code, detected, snapshot, before):
-    if code.startswith(("rule_breach:", "rule_unavailable:")):
+    if code.startswith(("rule_breach:", "rule_unavailable:", "report_rounding:", "report_difference:")):
         return snapshot
     if code == "source_unavailable":
         evidence = {"source_readable": not detected}

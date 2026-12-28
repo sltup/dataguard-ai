@@ -663,6 +663,13 @@ body:has(#signed-in:not([hidden])) .workspace { max-width: 1800px; padding: 26px
 #finance-findings>div { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; background:#edf8f3; font-size:14px; margin:6px 0; padding:12px; border-radius:10px }
 #finance-findings>[data-attention=true] { background:#fff0df; color:#893414 }
 #finance-findings span { font-size:13px }
+#finance-editor #finance-link-label[hidden] { display:none }
+#finance-editor #finance-link-label { flex:2 1 270px }
+#finance-link-card:not([hidden]) { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:18px; padding:16px; margin:14px 0; background:#edf8f3; color:#155940; border-radius:12px; align-items:center }
+#finance-link-card strong { display:block; font-size:clamp(17px,2vw,24px); font-variant-numeric:tabular-nums; margin-top:5px }
+#finance-link-card p { margin:0 0 10px; font-size:14px; line-height:1.45 }
+#finance-link-card small { display:block; font-size:12px; color:#416455; line-height:1.45 }
+#finance-link-card button { margin-bottom:6px }
 .ticket-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr)); gap:14px; padding:16px; }
 .ticket-grid article { background:#f6faf8; border:1px solid var(--edge); border-radius:16px; padding:18px; overflow-wrap:anywhere; }
 .ticket-grid article strong { display:block; font-size:17px }

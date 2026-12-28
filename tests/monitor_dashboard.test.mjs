@@ -60,6 +60,8 @@ test("monitor feed separates data issues, service failures and user rules", asyn
   assert.equal(incidentCategory("schema_changed"), "Качество данных");
   assert.equal(incidentCategory("source_unavailable"), "Доступность");
   assert.equal(incidentCategory("rule_breach:12"), "Правило пользователя");
+  assert.equal(incidentCategory("report_rounding:12"), "Возможное округление");
+  assert.equal(incidentCategory("report_difference:12"), "Сверка отчётности");
   assert.equal(incidentCategory("budget_variance"), "План-факт");
 });
 

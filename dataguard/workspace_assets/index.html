@@ -672,6 +672,7 @@
                 <label>Организация<select id="finance-org">
                   <option value="">Выбери тип</option>
                   <option value="commercial">Коммерческая</option>
+                  <option value="nonprofit">НКО · целевые средства</option>
                   <option value="budget">Бюджетное учреждение</option>
                   <option value="autonomous">Автономное учреждение</option>
                 </select></label>
@@ -680,13 +681,22 @@
                   <option value="balance">Бухгалтерский баланс</option>
                   <option value="profits">Финансовые результаты</option>
                   <option value="flow">Движение денежных средств</option>
+                  <option value="links">Сверка форм и годовых остатков</option>
                   <option value="f0503737">План ФХД · 0503737</option>
                   <option value="vat">НДС · раздел 3</option>
                 </select></label>
                 <label>Дата отчёта<input id="finance-day" type="date" required></label>
+                <label id="finance-link-label" hidden>Сверка<select id="finance-link"></select></label>
                 <button class="secondary" type="button" id="finance-preview">Проверить отчёт</button>
               </div>
               <p class="hint" id="finance-hint"></p>
+              <div id="finance-link-card" hidden>
+                <div><small>СОПОСТАВЛЯЕМЫЕ СТРОКИ</small><strong id="finance-link-code"></strong></div>
+                <div><p id="finance-link-explain"></p>
+                  <button class="secondary" type="button" id="finance-example">Скачать пример CSV</button>
+                  <small>Три организации · совпадение, разница в одну и четыре единицы</small>
+                </div>
+              </div>
               <div id="finance-result" hidden>
                 <a id="finance-reference" target="_blank" rel="noopener noreferrer"></a>
                 <p id="finance-coverage"></p>

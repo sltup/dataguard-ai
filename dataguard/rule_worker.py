@@ -115,7 +115,12 @@ class RuleWorker:
             delay = min(86400, delay * 2 ** min(failures, 5))
         unknown = result["status"] in ("unknown", "error")
         conditions = {"rule_unavailable:" + token: unknown or result.get("incomplete",False)}
-        if not unknown:
+        if spec.get("engine")=="finance" and spec.get("form")=="links":
+            # Missing inputs cannot close an earlier discrepancy, including a one-unit difference.
+            for key,code in (("rounding","report_rounding:"),("differences","report_difference:")):
+                if result.get(key) or not conditions["rule_unavailable:" + token]:
+                    conditions[code+token]=bool(result.get(key))
+        elif not unknown:
             conditions["rule_breach:" + token] = result["status"] == "breach"
         now = datetime.fromtimestamp(finished, timezone.utc).isoformat()
         db.execute("""INSERT INTO rule_results(edition,checked_at,status)

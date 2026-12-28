@@ -373,5 +373,6 @@ export function incidentCategory(code) {
     accounting_findings: "Бухгалтерская сверка", budget_variance: "План-факт",
     source_unavailable: "Доступность", rule_unavailable: "Доступность",
     rule_breach: "Правило пользователя",
+    report_rounding: "Возможное округление", report_difference: "Сверка отчётности",
   })[String(code).split(":")[0]] || "Мониторинг";
 }

@@ -473,3 +473,37 @@ export function setupCashXML(form, result, api) {
     compare.disabled = true;
   }};
 }
+
+export function statementOptions(cards, organization, day) {
+  if (!/^\d{4}-12-31$/.test(day)) return [];
+  const year=Number(day.slice(0,4));
+  return cards.filter(card=>card.organization===organization && year>=card.since && year<=card.until);
+}
+
+// Only the authenticated, synthetic catalog is used here. Never combine this CSV with an uploaded row.
+export function statementCSV(card, day) {
+  if (!statementOptions([card],card.organization,day).length || card.example.length!==(card.previous?2:1))
+    throw new Error("Пример для выбранной даты недоступен.");
+  const columns = new Set();
+  for (const row of card.example) {
+    if (row.entity_id!=="demo" || row.unit!=="thousands" || row.currency!=="RUB")
+      throw new Error("Неверные измерения примера.");
+    for (const [k,v] of Object.entries(row)) {
+      if (["entity_id","unit","currency","date"].includes(k)) continue;
+      if (!/^r[12346][0-9]{3}$/.test(k) || !Number.isSafeInteger(v) || Math.abs(v)>1e8)
+        throw new Error("Неизвестный показатель примера.");
+      columns.add(k);
+    }
+  }
+  const left="r"+card.formula.slice(0,4);
+  if (!columns.has(left) || !Object.hasOwn(card.example[0],left)) throw new Error("Нет сравниваемого поля.");
+  const year=Number(day.slice(0,4));
+  const rows=[["entity_id","date","unit","currency",...columns]];
+  for (const [index,delta] of [0,1,4].entries()) {
+    for (const [period,row] of card.example.entries()) {
+      rows.push(["demo-"+(index+1),(year-period)+"-12-31","thousands","RUB",
+        ...Array.from(columns,code => !period && code===left ? row[code]+delta : row[code]??"")]);
+    }
+  }
+  return "\uFEFF"+rows.map(row=>row.join(";")).join("\r\n")+"\r\n";
+}
