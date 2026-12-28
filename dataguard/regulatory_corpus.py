@@ -81,7 +81,7 @@ def build(root, sources):
                 stats[authority] += 1
                 db.execute("INSERT INTO versions VALUES(?,?,?,?,?)", (*key,sum(counts.values()),counts["review"]+counts["empty"]))
                 number=discovery.add(db,key,doc,url,locator,PATTERNS,stats)
-                if locator in ("ocr", "supplement", "worksheet"):
+                if locator in ("ocr", "supplement", "worksheet", "annex"):
                     # Reference-only copies and OCR cannot seed a binding.
                     continue
                 for i,item in enumerate(candidates(doc,english)):
@@ -104,7 +104,7 @@ def build(root, sources):
 
 def indexes(root):
     for path in (root/"minfin/index.sqlite3",root/"updates/index.sqlite3",root/"index.sqlite3",
-                 root/"recovery/index.sqlite3"):
+                 root/"recovery/index.sqlite3",root/"annex/index.sqlite3"):
         if path.is_file():
             yield path.resolve().as_uri()+"?mode=ro"
 

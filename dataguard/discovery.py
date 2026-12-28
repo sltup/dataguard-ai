@@ -85,7 +85,7 @@ def add(db, key, md, url, locator, tags, stats):
         if not body.strip():
             continue
         stats["searchable_pages"]+=1
-        rating="review" if locator=="ocr" else quality(body,authority=="basel")
+        rating="review" if locator in ("ocr","annex") else quality(body,authority=="basel")
         for text in sections(body):
             labels="|"+"|".join(name for name,pattern in tags.items() if pattern.search(text))+"|"
             example=int(bool(EXAMPLE.search(text)))
@@ -157,13 +157,15 @@ def _targets(query,authority,product):
 def _plan(db,query,authority,product,only_mentions,targets,aliases,ministry=None,extra_terms=(),
           *,layer=None,translated=()):
     from .minfin_subjects import ranked_refs
+    from .language_search import field_names
     numbers={}
     for number,_,confident in readings(query):
         numbers[number]=confident or numbers.get(number,False)
     strong={code for code,ok in numbers.items() if ok}
     tokens=list(dict.fromkeys(words(replace_spans(query,remove=True))))
+    fields=[] if numbers else field_names(query)
     if not numbers:
-        tokens=list(dict.fromkeys([*aliases,*tokens[:5],*extra_terms,*tokens[5:]]))
+        tokens=list(dict.fromkeys([*fields,*aliases,*tokens[:5],*extra_terms,*tokens[5:]]))
     boost=ranked_refs(db,ministry) if not numbers else {}
     if only_mentions and not strong or not numbers and not tokens and not boost:
         return None
@@ -254,6 +256,11 @@ def _plan(db,query,authority,product,only_mentions,targets,aliases,ministry=None
         if page:
             binds.append(page)
     anchor=(" OR ".join(clauses)) or "0"
+    if fields:
+        # Match the original XSD field before preferring a more readable but unrelated
+        # passage. This is only a rank bonus within the same result category.
+        anchor=f"({anchor}) + 4*({key} IN (SELECT rowid FROM passages WHERE passages MATCH ?))"
+        binds.append(" OR ".join('"'+field+'"' for field in fields))
     if boost and current:
         weights=" ".join(f"WHEN {int(k)} THEN {int(v)}" for k,v in boost.items())
         anchor=f"({anchor})+CASE p.ref {weights} ELSE 0 END"
@@ -267,7 +274,7 @@ def _plan(db,query,authority,product,only_mentions,targets,aliases,ministry=None
         binds.extend(numbers)
     point=points[0] if boost and current and len(points)==1 else ""
     return dict(db=db,counts=counts,base=base,args=args,category=category,pos=pos,order=order,tokens=tokens,point=point,
-                key=key,anchor=anchor,binds=binds,layer=layer,translated=translated)
+                key=key,anchor=anchor,binds=binds,layer=layer,translated=translated,fields=fields)
 
 
 def _find(plan,level,offset,limit):
@@ -303,6 +310,10 @@ def _find(plan,level,offset,limit):
         if tokens:
             positions=[text.lower().find(w[:max(3,len(w)-3)]) for w in tokens]
             pivot=next((x for x in positions if x>=0),pivot)
+        if plan["fields"]:
+            match=re.search(r"(?<![a-zA-Z0-9])(?:"+"|".join(plan["fields"])+r")(?![a-zA-Z0-9])",text,re.I)
+            if match:
+                pivot=match.start()
         if plan["point"]:
             line=re.search(r"(?:^| · |\n)"+re.escape(plan["point"])+r"\. ",text)
             if line:

@@ -63,6 +63,12 @@ def direction(text):
     return "en_ru" if en>ru else "ru_en"
 
 
+def field_names(query):
+    """Keep identifier spelling and acronym boundaries intact in technical searches."""
+    identifiers = re.findall(r"(?<!\w)[a-zA-Z][a-zA-Z0-9]{3,47}(?!\w)",query)
+    return list(dict.fromkeys(t.lower() for t in identifiers if re.search("[a-z][A-Z]",t)))[:4]
+
+
 def expansion(query,authority=None):
     """Offer alphabetic search terms only. Keep the primary query and filters separately."""
     from .property_search import words
@@ -74,7 +80,7 @@ def expansion(query,authority=None):
     # The Russian collection is already in its source language. Only the Basel branch needs
     # English expansion for Russian requests. Do not run neural inference on every keystroke.
     use_model=key=="en_ru" or authority=="basel" or re.search(r"\b(?:basel|базел\w*)\b",query,re.I)
-    if use_model and not terms and len(query)<=700:
+    if use_model and not terms and len(query)<=700 and not field_names(query):
         translated=translation.translate_many([query],key)[0]
         if translated:
             terms=words(translated)

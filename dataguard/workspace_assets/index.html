@@ -387,6 +387,17 @@
                   <label>Проект для файла<input name="project" maxlength="128" list="agent-projects" placeholder="Личное"></label>
                   <button type="submit" class="primary">Загрузить в песочницу</button>
                 </form>
+                <details class="psk-details">
+                  <summary>Сверить XML заявки на наличные или извещения ЦБ</summary>
+                  <form id="cash-xml" class="workspace-form" method="post">
+                    <p class="hint">СТО БР НДО-1.0-2026 · UTF-8 или Windows-1251, до 512 КиБ. Разовая проверка на сервере без добавления в проект и отправки в Банк России.</p>
+                    <label>Сообщение XML<input name="message" type="file" accept=".xml,application/xml,text/xml" required></label>
+                    <button class="secondary" type="submit" name="compare" disabled>Сверить формат</button>
+                    <output id="cash-xml-result" role="status"></output>
+                    <small><a target="_blank" rel="noopener noreferrer" href="https://cbr.ru/Crosscut/LawActs/File/12252#page=7">Стандарт, страница 7</a> ·
+                      <a target="_blank" rel="noopener noreferrer" href="https://cbr.ru/Crosscut/LawActs/File/12253">Схемы ЦБ, архив RAR</a></small>
+                  </form>
+                </details>
                 <details id="excel-log-panel" class="psk-details" hidden>
                   <summary>Журнал импорта</summary>
                   <div class="table-wrap">

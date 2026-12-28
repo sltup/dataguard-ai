@@ -26,6 +26,31 @@ class Search(unittest.TestCase):
             sample("cbr","Данные для поиска","7","Резервирование и обесценение","Пример. Обесценение."),
         ])
 
+    def test_schema_identifiers_are_not_sent_to_nmt_and_rank_above_close_spelling(self):
+        long_text=("Пояснение к заявке. "*36)+" В заявке заполните OperationDate."
+        build(self.root/"annex",[
+            ("cbr","Официальная схема","9"*64,markdown("9"*64,[long_text,
+             "Уведомление NoticeRecDepCash по сообщению."]), "https://cbr.ru/", "annex"),
+        ])
+        build(self.root/"updates",[
+            ("cbr","Сходный термин","8"*64,markdown("8"*64,
+                ["Дата операции с полем OperationData. "+"Дополнительная информация. "*7]*67+[
+                 "Образец сообщения NoticeRecDepChange. "+"Дополнительная информация. "*7])),
+        ])
+        with patch("dataguard.translation.translate_many",side_effect=AssertionError):
+            for label in ("OperationDate","NoticeRecDepCash","формат OperationDate"):
+                with self.subTest(label):
+                    result=discover(self.root,label,authority="cbr",limit=4)
+                    best=result["items"][0]
+                    self.assertEqual(best["digest"],"9"*64)
+                    self.assertIn(label.split()[-1],best["text"])
+                    self.assertEqual(best["quality"],"review")
+                    self.assertFalse({"id","parallel_key"} & best.keys())
+                    self.assertEqual(result["counts"]["source"],0)
+                    self.assertEqual(result["items"][1:],discover(self.root,label,"cbr",limit=3,offset=1)["items"])
+            self.assertGreater(discover(self.root,"OperationDate")["total"],50)
+            self.assertFalse(discover(self.root,"OperationDate","basel")["items"])
+
     def test_explicit_references_cross_alphabets_without_inventing_a_new_version(self):
         for question,digest,page in [
             ("PBU 23/2011 clause 22","d",2),("FSBU 6/2020","e",1),("KVR and KOSGU 2026","f",1),

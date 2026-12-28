@@ -64,3 +64,71 @@ test("conflicts and review requests remain distinct, without claiming legal viol
   assert.match(ticketTitle({reason:"review"}),/сверка/);
   assert.match(ticketTitle({reason:"incompatible_bounds"}),/границ/);
 });
+
+function cashForm() {
+  const events = {};
+  const elements = {message: {files: [], value: "", addEventListener(name, fn) { events[name]=fn; }},
+    compare: {disabled:false}};
+  const result = {textContent:""};
+  const form = {elements, addEventListener(name, fn) {events[name]=fn;}};
+  function pick(bytes, size = bytes.length) {
+    elements.message.files = [{name: "PRIVATE.xml", size, arrayBuffer: async () => Uint8Array.from(bytes).buffer}];
+    elements.message.value = "PRIVATE.xml";
+    events.change();
+  }
+  return {form, result, pick, submit: () => events.submit({preventDefault(){}})};
+}
+
+test("cash form sends only bytes after explicit click and labels a match as format only", async () => {
+  const {setupCashXML} = await import("../dataguard/workspace_assets/custom_rules.mjs");
+  const f=cashForm(), calls=[];
+  const pane=setupCashXML(f.form,f.result,async (path, body) => {
+    calls.push([path,body]);return {status:"format_match",schema:"RequestRecDepCash"};
+  });
+  pane.setAccount("demo");
+  f.pick([60,62]);
+  assert.equal(calls.length,0);
+  await f.submit();
+  assert.deepEqual(calls,[["rules/cash-xml",{data:"PD4="}]]);
+  assert.match(f.result.textContent,/заявк/i);
+  assert.match(f.result.textContent,/XSD/);
+  assert.doesNotMatch(f.result.textContent,/PRIVATE|нарушений нет|операция разрешена/);
+  assert.equal(f.form.elements.message.value,"");
+  f.pick([],524289);
+  await f.submit();
+  assert.equal(calls.length,1);
+  assert.match(f.result.textContent,/512/);
+});
+
+test("clearing or changing the cash file suppresses late replies even across logins", async () => {
+  const {setupCashXML} = await import("../dataguard/workspace_assets/custom_rules.mjs");
+  const f=cashForm();
+  let resolve,signal;
+  const pane=setupCashXML(f.form,f.result,async (_,body,s) => {
+    signal=s;return new Promise(done=>{resolve=done;});
+  });
+  pane.setAccount("demo");
+  f.pick([60,62]);
+  const first=f.submit();
+  await new Promise(done=>setImmediate(done));
+  pane.setAccount(null);
+  pane.setAccount("another");
+  assert.equal(signal.aborted,true);
+  resolve({status:"format_review",findings:[{message:"OLD"}]});
+  await first;
+  assert.equal(f.result.textContent,"");
+  assert.equal(f.form.elements.message.value,"");
+  f.pick([60,62]);
+  const next=f.submit();
+  await new Promise(done=>setImmediate(done));
+  resolve({status:"format_review",schema:"NoticeRecDepCash",findings:[{message:"Сверьте CtrlCode."}]});
+  await next;
+  assert.match(f.result.textContent,/CtrlCode/);
+  assert.match(f.result.textContent,/свер/i);
+  f.pick([60,63]);
+  assert.equal(f.result.textContent,"");
+  const last=f.submit();
+  pane.setAccount(null);
+  await last;
+  assert.equal(f.result.textContent,"");
+});

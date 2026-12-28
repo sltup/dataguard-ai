@@ -2,7 +2,7 @@ import { setupSchemaMonitor } from "./schema_monitor.mjs";
 import { showPreview } from "./file_preview.mjs";
 import { setupOneCFiles } from "./one_c_files.mjs";
 import { setupOneC } from "./one_c_demo.mjs";
-import { openSchema, setupRules } from "./custom_rules.mjs";
+import { openSchema, setupRules, setupCashXML } from "./custom_rules.mjs";
 import { setupInvestigations } from "./investigations.mjs";
 import { incidentCategory, attemptLabel, condition, historyStrip, renderBudget, renderDebt, renderSales, renderOverview, overviewStats, tip } from "./monitor_dashboard.mjs";
 import { setupAgentPanel } from "./agent_panel.mjs";
@@ -21,6 +21,7 @@ const selection = el("pick-connection");
 const oneC = setupOneC(api);
 const oneCFiles = setupOneCFiles(api);
 const rules = setupRules({ api, sourceLink, monitorTime, refreshMonitorList, message });
+const cashXML = setupCashXML(el("cash-xml"), el("cash-xml-result"), api);
 const investigations = setupInvestigations({ api, perform, message, submitAnalysis });
 const agentPanel = setupAgentPanel({
   loadModels: () => api("agent/models"),
@@ -191,6 +192,7 @@ function showAccount(username) {
   el("incidents-link").hidden = !username;
   el("investigations-link").hidden = !username;
   agentPanel.setAccount(username);
+  cashXML.setAccount(username);
   if (username) rules.tickets();
   el("account-name").textContent = username || "";
   if (!username) {

@@ -4,6 +4,8 @@ impyla>=0.24,<1
 duckdb>=1.4,<2
 openpyxl>=3.1.5,<4
 defusedxml>=0.7,<1
+olefile==0.47
+lxml==6.2.1
 pytz>=2025.2
 qdrant-client>=1.20,<2
 fastapi>=0.115,<1

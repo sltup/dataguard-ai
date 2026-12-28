@@ -413,3 +413,63 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
     for (const id of ["queue","tickets","history"]) el(id).replaceChildren();
   } };
 }
+
+const cashResult = {
+  format_match: "Формат соответствует XSD. Условия операции требуют отдельной сверки.",
+  format_review: "XSD пройдена. Нужна сверка со стандартом.",
+  format_error: "Ошибка формата XSD.",
+  invalid_xml: "Проверьте синтаксис XML и кодировку. Ссылки на внешние ресурсы запрещены.",
+  unsupported: "Ожидается заявка RequestRecDepCash или извещение NoticeRecDepCash из СТО БР НДО-1.0-2026.",
+  unavailable: "Схемы ЦБ пока недоступны на этом сервере. Проверка не проведена."
+};
+
+export function setupCashXML(form, result, api) {
+  const {message, compare} = form.elements;
+  let active = false, pending = null;
+  function clear() {
+    pending?.abort();
+    pending = null;
+    result.textContent = "";
+    compare.disabled = !active || !message.files.length;
+  }
+  message.addEventListener("change", clear);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const file = message.files[0];
+    if (!active || !file || pending) return;
+    if (!file.size || file.size > 524288) {
+      result.textContent = "Выберите непустой XML до 512 КиБ.";
+      return;
+    }
+    const job = new AbortController();
+    pending = job;
+    compare.disabled = true;
+    result.textContent = "Сверяем с локальной схемой…";
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (job.signal.aborted) return;
+      if (bytes.length !== file.size) throw new Error();
+      let binary = "";
+      for (let i=0; i<bytes.length; i+=8192) binary += String.fromCharCode(...bytes.subarray(i,i+8192));
+      const data = await api("rules/cash-xml", {data: btoa(binary)}, job.signal);
+      if (job.signal.aborted) return;
+      const title = data.schema === "RequestRecDepCash" ? "Заявка · " :
+        data.schema === "NoticeRecDepCash" ? "Извещение · " : "";
+      const summary = Object.hasOwn(cashResult, data.status) ? cashResult[data.status] : cashResult.unavailable;
+      result.textContent = title + [summary, ...(data.findings || []).map(item=>item.message)].join(" ");
+    } catch {
+      if (!job.signal.aborted) result.textContent = "Не удалось проверить XML. Повторите проверку позже.";
+    } finally {
+      if (pending === job) {
+        message.value = "";
+        pending = null;
+      }
+    }
+  });
+  return {setAccount(account) {
+    active = Boolean(account);
+    message.value = "";
+    clear();
+    compare.disabled = true;
+  }};
+}

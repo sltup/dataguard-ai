@@ -126,6 +126,10 @@ class ParallelRequest(Body):
     key: str = Field(pattern=r"^(core|minfin|updates|recovery)\.[1-9][0-9]{0,11}\.[a-f0-9]{64}$",max_length=88)
 
 
+class CashXML(Body):
+    data: str = Field(min_length=4, max_length=699052, repr=False)
+
+
 class Portfolio(Body):
     rules: list[dict] = Field(min_length=1,max_length=32,repr=False)
     day: str = Field(max_length=10)
@@ -234,6 +238,24 @@ def install_rule_routes(app, server, owner, error):
         if owner(request)!=user:
             raise error(403,"Доступ изменился.")
         return result
+
+    @app.post("/api/rules/cash-xml")
+    def cash_xml(request: Request, body: CashXML):
+        from . import cash_schema
+        user = owner(request)
+        try:
+            data = base64.b64decode(body.data, validate=True)
+            if not 0 < len(data) <= cash_schema.LIMIT:
+                raise ValueError
+        except ValueError:
+            raise error(400, "Проверьте кодировку и размер файла XML.") from None
+        try:
+            answer = cash_schema.validate(data)
+        except Exception:
+            raise error(503, "Локальная проверка XML недоступна.") from None
+        if owner(request) != user:
+            raise error(403, "Доступ изменился.")
+        return answer
 
     @app.post("/api/rules/parallel")
     def parallel(request: Request, body: ParallelRequest):

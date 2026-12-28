@@ -5,7 +5,7 @@ function isPage(item) {
 export function referenceLabel(item) {
   const name = {cbr:"ЦБ РФ",minfin:"Минфин",fns:"ФНС",basel:"Ориентир Basel"}[item.authority];
   const place = isPage(item) ? "с. " : {paragraph:"фрагмент главы ",text:"фрагмент ",worksheet:"фрагмент таблицы ",
-    supplement:"фрагмент ",ocr:"OCR · с. "}[item.locator] || "с. ";
+    supplement:"фрагмент ",annex:"фрагмент приложения ",ocr:"OCR · с. "}[item.locator] || "с. ";
   return name + " · " + item.document + " · " + place + item.page;
 }
 
@@ -128,7 +128,8 @@ export function reviewPanel(view,parent,data,request,fetchPage,active,parallel) 
       badge.className="discovery-tag "+(entry.match==="source"?"primary-source":"");
       append(view,row,"div",referenceLabel(entry));
       if (entry.via_translation) append(view,row,"small","Совпадение в переводе");
-      if (entry.quality==="review") append(view,row,"small","Сомнительное распознавание текста");
+      if (entry.quality==="review") append(view,row,"small",entry.locator==="annex"?
+        "Вложение · сверьте исходный файл и границы документа":"Сомнительное распознавание текста");
       append(view,row,"p",entry.text);
       if (parallel && entry.parallel_key && entry.quality!=="review") {
         const stamp=version;
