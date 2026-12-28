@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 
-from . import statement_links as spec
+from . import statement_links as spec, reporting_scope
 
 ORG={"commercial":"Коммерческая организация","nonprofit":"НКО · целевые средства"}
 FORMS={"1":"balance","2":"profits","3":"equity","4":"flow","6":"funds"}
@@ -134,6 +134,9 @@ def evaluate(rows,org,key,day,*,baseline=None):
     def unknown(message):
         return dict(status="unknown",checks=[],incomplete=True,rounding=0,differences=0,breaches=0,
                     baseline=shape.hexdigest(),total=1,detail=message)
+    rows=list(rows)
+    if not reporting_scope.compatible(rows,reporting_scope.RSBU):
+        return unknown("Для межформенной сверки РСБУ нужны данные одного стандарта.")
     try:
         collected=_collect(rows,day,link)
     except SourceReview as exc:

@@ -5,10 +5,12 @@ from decimal import Decimal, localcontext
 import hashlib
 import json
 import re
-from contextlib import closing
+from contextlib import closing,contextmanager
+from collections import Counter
 
 from .excel_source import MAX_ROWS, open_sandbox, quoted
 from .finance_library import DOCUMENTS
+from . import reporting_scope
 from .properties import BALANCE, BALANCE_ROLES, REPORT_DIMENSIONS, finance_case
 
 FORMS = {
@@ -178,6 +180,11 @@ def mapped_rows(rows, fields):
 
 def evaluate(rows, organization, form, day, *, baseline=None, fields=None):
     perimeter(organization, form, day)
+    if form in reporting_scope.RUSSIAN_FORMS:
+        rows=list(rows)
+        if not reporting_scope.compatible(rows,reporting_scope.RSBU):
+            return dict(status="unknown",checks=[],incomplete=True,breaches=0,baseline="",total=0,
+                        detail="В одной проверке РСБУ нельзя объединять строки разных стандартов.")
     entities = {}
     duplicate = False
     invalid = False
@@ -294,18 +301,74 @@ def evaluate(rows, organization, form, day, *, baseline=None, fields=None):
             "detail":detail,"baseline":fingerprint,"total":len(formulas_list)}
 
 
-def run(profile, table, spec):
+@contextmanager
+def _sandbox(profile,table):
     if profile["engine"] != "duckdb" or table not in {s["table"] for s in profile["sheets"]}:
         raise ValueError("Выбери свою витрину из песочницы.")
     with closing(open_sandbox(profile["_sandbox_path"],read_only=True)) as db:
-        cursor = db.execute("SELECT * FROM "+quoted(table)+f" LIMIT {MAX_ROWS+1}")
-        fields = [column[0].lower() for column in cursor.description]
-        records = cursor.fetchall()
-    if len(records)>MAX_ROWS or len(set(fields)) != len(fields):
-        raise ValueError("Проверь размер и уникальность заголовков.")
+        cursor = db.execute("SELECT * FROM "+quoted(table)+" LIMIT 0")
+        fields = [column[0] for column in cursor.description]
+        if len(set(k.lower() for k in fields))!=len(fields):
+            raise ValueError("Проверьте уникальность заголовков.")
+        yield db,fields
+
+
+def _counts(db,table,column):
+    if column is None:
+        return Counter()
+    expression,params=reporting_scope.expression(column)
+    sql=f"SELECT {expression}, count(*) FROM (SELECT {quoted(column)} FROM {quoted(table)} LIMIT {MAX_ROWS+1}) GROUP BY 1"
+    counts=Counter(dict(db.execute(sql,params).fetchall()))
+    if counts.total()>MAX_ROWS:
+        raise ValueError("Проверьте размер отчёта.")
+    return counts
+
+
+def standards(profile,table):
+    with _sandbox(profile,table) as (db,fields):
+        column=reporting_scope.column(fields)
+        return dict(reporting_scope.summary(_counts(db,table,column)),marked=column is not None)
+
+
+def run(profile,table,spec):
+    standard=reporting_scope.resolve(spec["form"],spec.get("standard"))
+    selection=None
+    with _sandbox(profile,table) as (db,fields):
+        where,params="",[]
+        if standard:
+            column=reporting_scope.column(fields)
+            binding=hashlib.sha256(json.dumps([standard,column,"scope-v1"]).encode()).hexdigest()
+            if "baseline" in spec and (spec.get("binding",binding if column is None else None)!=binding):
+                return dict(status="unknown",checks=[],incomplete=True,breaches=0,baseline="",total=0,
+                            detail=reporting_scope.CHANGE)
+            if column is not None:
+                if spec.get("standard") is None:
+                    raise ValueError("Выберите отдельный стандарт для мониторинга строк.")
+                counts=_counts(db,table,column)
+                selection=dict(standard=standard,selected=counts[standard],unknown=counts["unknown"],
+                               other=counts.total()-counts[standard]-counts["unknown"])
+                expression,params=reporting_scope.expression(column)
+                where=f" WHERE ({expression})=?"
+                params.append(standard)
+        records=db.execute(f"SELECT * FROM {quoted(table)}{where} LIMIT {MAX_ROWS+1}",params).fetchall()
+    if len(records)>MAX_ROWS:
+        raise ValueError("Проверьте размер отчёта.")
+    names=[k.lower() for k in fields]
+    result=_evaluate((dict(zip(names,row)) for row in records),spec)
+    if standard:
+        result["binding"]=binding
+    if selection:
+        result["selection"]=selection
+        result["detail"]+=f" Отобрано строк {selection['selected']}, другой стандарт у {selection['other']}."
+        if selection["unknown"]:
+            result.update(status="unknown",incomplete=True)
+            result["detail"]+=f" Не определён стандарт у {selection['unknown']} строк. Сверьте обозначения."
+    return result
+
+
+def _evaluate(rows,spec):
     if spec["form"]=="links":
         from . import statement_monitor
-        return statement_monitor.evaluate((dict(zip(fields,row)) for row in records),spec["organization"],
-                                          spec["link"],spec["day"],baseline=spec.get("baseline"))
-    return evaluate((dict(zip(fields,row)) for row in records),spec["organization"],spec["form"],spec["day"],
+        return statement_monitor.evaluate(rows,spec["organization"],spec["link"],spec["day"],baseline=spec.get("baseline"))
+    return evaluate(rows,spec["organization"],spec["form"],spec["day"],
                     baseline=spec.get("baseline"), fields=spec.get("fields"))

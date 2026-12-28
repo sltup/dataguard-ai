@@ -12,7 +12,7 @@ from fastapi import Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from .custom_rules import extract, interpret
-from . import finance_controls as finance
+from . import finance_controls as finance,reporting_scope
 from . import regulatory_corpus as corpus, rule_graph, rule_timeline as timeline, support
 from .table_source import MAX_DISTRIBUTED_FIELDS, read_columns, rule_columns, source_cursor
 from .monitoring import MAX_INTERVAL, MIN_INTERVAL, credential_key
@@ -21,6 +21,8 @@ from .monitoring import MAX_INTERVAL, MIN_INTERVAL, credential_key
 def setup_rules(state):
     with state.transaction() as db:
         db.executescript(timeline.DDL+support.DDL)
+        if "standard" not in {r[1] for r in db.execute("PRAGMA table_info(rule_editions)")}:
+            db.execute("ALTER TABLE rule_editions ADD COLUMN standard TEXT")
         db.executescript("""
             CREATE TABLE IF NOT EXISTS rule_schemas (
                 connection_id INTEGER NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
@@ -71,6 +73,7 @@ class Source(Body):
 
 
 class FinancialReport(Source):
+    standard: str | None = Field(default=None,max_length=24)
     organization: str = Field(max_length=32)
     form: str = Field(max_length=16)
     day: str = Field(max_length=10)
@@ -158,7 +161,7 @@ def install_rule_routes(app, server, owner, error):
         with state.transaction() as db:
             db.row_factory=sqlite3.Row
             items=[dict(r) for r in db.execute("""SELECT e.rule_id,e.report_date,e.valid_from,e.valid_to,
-                e.recorded_at,e.superseded_at,e.revision,e.op,e.threshold,x.status,x.checked_at
+                e.recorded_at,e.superseded_at,e.revision,e.op,e.threshold,e.standard,x.status,x.checked_at
                 FROM rule_editions e JOIN connections c ON c.id=e.connection_id
                 LEFT JOIN rule_results x ON x.edition=e.id WHERE c.user_id=?
                 ORDER BY e.id DESC,x.checked_at DESC LIMIT 200""",(user,))]
@@ -167,10 +170,10 @@ def install_rule_routes(app, server, owner, error):
         return {"items":items}
 
     @app.get("/api/rules/graph")
-    def graph(request: Request, product: str | None = None, day: str | None = None):
+    def graph(request: Request, product: str | None = None, day: str | None = None,standard: str | None = None):
         user = owner(request)
-        data = rule_graph.graph(product,day)
-        if not product:
+        data = rule_graph.graph(product,day,standard)
+        if not product and not standard:
             with state.transaction() as db:
                 rows = db.execute("""SELECT r.rowid,r.connection_id,r.table_name,r.enabled,
                     json_extract(r.spec,'$.kind'),json_extract(r.spec,'$.evidence'),
@@ -389,15 +392,37 @@ def install_rule_routes(app, server, owner, error):
         owner(request)
         return catalog()
 
-    @app.post("/api/rules/finance")
-    def finance_preview(request: Request, body: FinancialReport):
+    def finance_source(request,body):
         user = owner(request)
         with state.transaction() as db:
             row = db.execute("SELECT profile FROM connections WHERE user_id=? AND id=?",
                              (user,body.id)).fetchone()
         if not row:
             raise error(404, "Подключение не найдено.")
-        profile = state.source_profile(user, json.loads(row[0]))
+        return user,row[0],state.source_profile(user,json.loads(row[0]))
+
+    def check_finance_source(request,user,body,stored):
+        if owner(request)!=user:
+            raise error(403,"Доступ изменился.")
+        with state.transaction() as db:
+            if not db.execute("SELECT 1 FROM connections WHERE id=? AND user_id=? AND profile=?",
+                              (body.id,user,stored)).fetchone():
+                raise error(409,"Источник изменился. Откройте предпросмотр заново.")
+
+    @app.post("/api/rules/finance-scope")
+    def finance_scope(request: Request,body: Source):
+        user,stored,profile=finance_source(request,body)
+        with server.jobs.monitor_slot(user,profile,body.id) as acquired:
+            if not acquired:
+                raise error(409,"Подключение занято. Повторите проверку позже.")
+            result=finance.standards(profile,body.table)
+        check_finance_source(request,user,body,stored)
+        return result
+
+    @app.post("/api/rules/finance")
+    def finance_preview(request: Request, body: FinancialReport):
+        user,stored,profile=finance_source(request,body)
+        standard=reporting_scope.resolve(body.form,body.standard)
         if body.form=="links":
             from . import statement_monitor
             selected=statement_monitor.select(body.organization,body.link,body.day)
@@ -415,6 +440,8 @@ def install_rule_routes(app, server, owner, error):
         spec = {"engine":"finance", "day_column":"date", "day":body.day, "form":body.form,
                 "organization":body.organization, "boundary_ok":True,
                 "summary":label, "scope":f"{org} · {body.day} · отдельно по entity_id"}
+        if body.standard:
+            spec["standard"]=standard
         if body.form=="links":
             spec["link"]=body.link
         if body.fields is not None:
@@ -426,16 +453,14 @@ def install_rule_routes(app, server, owner, error):
             if not acquired:
                 raise error(409,"Подключение занято. Повтори проверку позже.")
             result = finance.run(profile, body.table, spec)
-        if owner(request)!=user:
-            raise error(403,"Доступ изменился.")
-        with state.transaction() as db:
-            if not db.execute("SELECT 1 FROM connections WHERE id=? AND user_id=? AND profile=?",
-                              (body.id,user,row[0])).fetchone():
-                raise error(409,"Источник изменился. Откройте предпросмотр заново.")
+        check_finance_source(request,user,body,stored)
+        if standard:
+            spec.update(standard=standard,binding=result.pop("binding"),
+                        summary=reporting_scope.STANDARDS[standard]+" · "+spec["summary"])
         spec["baseline"] = result.pop("baseline")
         draft = {}
         if result["checks"] and not result["incomplete"]:
-            draft = create_draft(user, body, row[0], spec)
+            draft = create_draft(user, body, stored, spec)
         return {"result":result, "reference":doc["url"], "summary":spec["summary"], "scope":spec["scope"],
                 "token":draft.get("token")}
 
@@ -524,6 +549,7 @@ def install_rule_routes(app, server, owner, error):
                     json_extract(spec,'$.report_date') AS report_date,json_extract(spec,'$.valid_from') AS valid_from,
                     json_extract(spec,'$.valid_to') AS valid_to,
                     json_extract(profile,'$.label') AS label, json_extract(spec,'$.summary') AS summary,
+                    json_extract(spec,'$.standard') AS standard, json_extract(spec,'$.form') AS form,
                     json_extract(spec,'$.scope') AS scope, status, detail, checked_at, failures, interval_seconds,
                     CASE WHEN enabled THEN next_at END AS next_at FROM custom_rules r
                     JOIN connections c ON c.id=r.connection_id

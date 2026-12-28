@@ -8,6 +8,7 @@ from functools import lru_cache
 
 from . import regulations as ratios, product_controls as products, finance_controls as finance
 from .structured_source import TYPES, records, flatten
+from . import reporting_scope
 from .properties import (BALANCE, BALANCE_ROLES, REPORT_DIMENSIONS, finance_case, ratio_case, product_case)
 
 
@@ -24,6 +25,8 @@ def catalog():
             raise ValueError("Duplicate rule identity")
         spec.update(authority=authority,scope=scope,code=code)
         if spec["kind"]=="formula":
+            if scope in reporting_scope.RUSSIAN_FORMS:
+                spec["standard"]=reporting_scope.RSBU
             first,last={"vat":(2026,2026),"f0503737":(2025,2025)}.get(scope,(2025,2026))
             start,end=f"{first}-01-01",f"{last+1}-01-01"
             if scope=="f0503737":
@@ -67,7 +70,9 @@ def catalog():
     return result
 
 
-def graph(product=None,day=None):
+def graph(product=None,day=None,standard=None):
+    if standard is not None and standard not in reporting_scope.STANDARDS:
+        raise ValueError("Неизвестный стандарт отчётности.")
     if day is not None:
         try:
             if date.fromisoformat(day).isoformat()!=day:
@@ -80,6 +85,8 @@ def graph(product=None,day=None):
         nodes[key]=dict(id=key,kind=kind,label=label)
         return key
     for key,s in catalog().items():
+        if standard is not None and s.get("standard")!=standard:
+            continue
         if product and product!=s["product"]:
             continue
         if day is not None:
@@ -96,6 +103,8 @@ def graph(product=None,day=None):
             raise ValueError("Inconsistent property definition")
         nodes[key]=dict(id=key,**{k:v for k,v in s.items() if k!="property"})
         edges.add((identity,"tested_by",key))
+        if s.get("standard"):
+            edges.add((key,"reporting_standard",node("standard",reporting_scope.STANDARDS[s["standard"]])))
         for role, inputs in s["mapping"].items():
             role_id=node("role",s["property_id"]+":"+role)
             edges.add((identity,"requires",role_id))
@@ -125,6 +134,8 @@ def mapped(spec,fmt,payload,fields,layout,day):
         raise ValueError
     if not 1<=len(rows)<=128 or not all(isinstance(row,dict) for row in rows):
         raise ValueError
+    if spec.get("standard") and not reporting_scope.compatible(rows,spec["standard"]):
+        return None
     names=spec["fields"]
     financial = spec["kind"]=="formula"
     identity = spec["property_id"]==BALANCE.key

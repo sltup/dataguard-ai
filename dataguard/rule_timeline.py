@@ -9,7 +9,7 @@ DDL = """
 CREATE TABLE IF NOT EXISTS rule_editions(
     id INTEGER PRIMARY KEY, connection_id INTEGER NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
     rule_id INTEGER NOT NULL, recorded_at TEXT NOT NULL, superseded_at TEXT, revision TEXT NOT NULL,
-    report_date TEXT, valid_from TEXT, valid_to TEXT, candidate TEXT, op TEXT, threshold TEXT);
+    report_date TEXT, valid_from TEXT, valid_to TEXT, candidate TEXT, op TEXT, threshold TEXT, standard TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS active_edition ON rule_editions(connection_id,rule_id) WHERE superseded_at IS NULL;
 CREATE TABLE IF NOT EXISTS rule_results(
     edition INTEGER NOT NULL REFERENCES rule_editions(id) ON DELETE CASCADE,
@@ -121,6 +121,6 @@ def edition(db,connection,i,spec):
     db.execute("""UPDATE rule_editions SET superseded_at=? WHERE connection_id=? AND rule_id=?
                   AND superseded_at IS NULL""",(now,connection,i))
     db.execute("""INSERT INTO rule_editions(connection_id,rule_id,recorded_at,revision,report_date,
-        valid_from,valid_to,candidate,op,threshold) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+        valid_from,valid_to,candidate,op,threshold,standard) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
         (connection,i,now,fingerprint(spec),spec.get("report_date") or spec.get("day"),spec.get("valid_from"),
-         spec.get("valid_to"),spec.get("evidence",{}).get("id"),spec.get("op"),spec.get("limit")))
+         spec.get("valid_to"),spec.get("evidence",{}).get("id"),spec.get("op"),spec.get("limit"),spec.get("standard")))
