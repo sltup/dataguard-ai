@@ -392,6 +392,12 @@ def install_rule_routes(app, server, owner, error):
         owner(request)
         return catalog()
 
+    @app.get("/api/rules/reporting")
+    def reporting_catalog(request: Request):
+        from .reporting_rules import cards
+        owner(request)
+        return cards()
+
     def finance_source(request,body):
         user = owner(request)
         with state.transaction() as db:
@@ -423,7 +429,13 @@ def install_rule_routes(app, server, owner, error):
     def finance_preview(request: Request, body: FinancialReport):
         user,stored,profile=finance_source(request,body)
         standard=reporting_scope.resolve(body.form,body.standard)
-        if body.form=="links":
+        if body.form=="reporting":
+            from . import reporting_rules
+            selected=reporting_rules.select(standard,body.organization,body.link,body.day)
+            doc={"url":selected.source.url}
+            label=f"{selected.principle.title} · {selected.source.title} · {selected.clause}"
+            org=finance.ORGS[body.organization]
+        elif body.form=="links":
             from . import statement_monitor
             selected=statement_monitor.select(body.organization,body.link,body.day)
             doc={"url":selected.edition(int(body.day[:4]))}
@@ -442,8 +454,13 @@ def install_rule_routes(app, server, owner, error):
                 "summary":label, "scope":f"{org} · {body.day} · отдельно по entity_id"}
         if body.standard:
             spec["standard"]=standard
-        if body.form=="links":
+        if body.form in ("links","reporting"):
             spec["link"]=body.link
+        if body.form=="reporting":
+            year=int(body.day[:4])
+            spec.update(report_date=body.day,valid_from=f"{year}-01-01",valid_to=f"{year+1}-01-01",
+                        document=selected.source.title,clause=selected.clause,reference=doc["url"],
+                        scope=f"{org} · {body.day} · {selected.principle.level}")
         if body.fields is not None:
             if not body.fields or body.form!="balance":
                 raise error(400,"Уточните привязку итогов баланса.")

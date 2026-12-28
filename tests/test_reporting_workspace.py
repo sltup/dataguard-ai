@@ -133,3 +133,86 @@ class ReportingWorkspace(unittest.TestCase):
             status,_,body=self.call("rules/finance-scope",self.source,self.owner)
         self.assertEqual(status,409)
         self.assertNotIn("counts",str(body))
+
+    def test_commercial_dual_ledger_requires_two_consents_and_two_histories(self):
+        from dataguard.workspace import file_revision
+        from dataguard.reporting_rules import RULES
+        head="entity_id;item_id;reporting_standard;date;period_start;unit;perimeter;measurement;cost;nrv;carrying_amount\n"
+        raw=("demo-x;sku-001;РСБУ;2025-12-31;2025-01-01;thousands;separate;lower_cost_nrv;900;890;891\n"
+             "demo-x;sku-001;МСФО РФ;2025-12-31;2025-01-01;thousands;consolidated;lower_cost_nrv;920;895;900\n")
+        self.ready(head+raw)
+        cards_api="rules/reporting"
+        self.assertEqual(self.call(cards_api)[0],401)
+        status,_,cards=self.call(cards_api,cookie=self.owner)
+        self.assertEqual(status,200)
+        self.assertEqual({c["key"] for c in cards},set(RULES))
+        for card in cards:
+            self.assertEqual(card["standard"],card["key"].split(".")[0])
+            self.assertEqual(card["days"],[DAY,"2026-12-31"])
+            self.assertIn("Минфина",card["order"])
+            self.assertIn("reporting_standard",card["example"])
+            self.assertIn("https://",card["reference"])
+            self.assertIn("clause",card)
+        def preview(standard,**updates):
+            body={**self.source,"form":"reporting","link":standard+".inventory",
+                  "organization":"commercial","day":DAY,"standard":standard}
+            return self.call("rules/finance",{**body,**updates},self.owner)
+        for change in (dict(link="rsbu.inventory"),dict(organization="budget"),dict(day="2027-12-31"),
+                       dict(fields={"cost":"nrv"}),dict(link=""),dict(form="vat")):
+            self.assertEqual(preview("ifrs_ru",**change)[0],400)
+        drafts=[preview(s)[2] for s in ("rsbu","ifrs_ru")]
+        self.assertNotEqual(drafts[0]["token"],drafts[1]["token"])
+        self.assertIn("РСБУ",drafts[0]["summary"])
+        self.assertIn("МСФО",drafts[1]["summary"])
+        self.assertEqual(drafts[0]["result"]["rounding"],1)
+        self.assertEqual(drafts[1]["result"]["differences"],1)
+        self.assertEqual(drafts[1]["result"]["rounding"],0)
+        self.assertNotIn("sku-001",str(drafts))
+        events=lambda:self.call("monitor/incidents",cookie=self.owner)[2]
+        monitors=lambda:self.call("rules",cookie=self.owner)[2]
+        history=lambda:self.call("rules/history",cookie=self.owner)[2]["items"]
+        def apply(i):
+            body=dict(token=drafts[i]["token"],boundary_ok=True,interval_seconds=60+i,confirmed=True)
+            self.assertEqual(self.call("rules/confirm",body,self.owner)[0],200)
+            self.server.rule_worker.check_due()
+        self.assertEqual(events()+monitors()+history(),[])
+        apply(0)
+        self.assertEqual([x["standard"] for x in monitors()],["rsbu"])
+        self.assertEqual([x["standard"] for x in history()],["rsbu"])
+        self.assertEqual([x["code"].split(":")[0] for x in events()],["report_rounding"])
+        apply(1)
+        self.assertEqual({x["standard"] for x in monitors()},{"rsbu","ifrs_ru"})
+        self.assertEqual({x["standard"] for x in history()},{"rsbu","ifrs_ru"})
+        self.assertEqual({x["code"].split(":")[0] for x in events()},{"report_rounding","report_difference"})
+        for x in history():
+            self.assertEqual((x["valid_from"],x["valid_to"]),("2025-01-01","2026-01-01"))
+        self.assertEqual(self.call("rules",cookie=self.other)[2],[])
+        def reload(text):
+            state=self.server.state
+            key=self.source["id"]
+            state.import_excel(1,"reports.csv",text.encode(),replace=f"{key}:{file_revision(state.connection(1,key))}")
+            with state.transaction() as db:
+                db.execute("UPDATE custom_rules SET next_at=0")
+            self.server.rule_worker.check_due()
+        reload((head+raw).replace(";891\n",";890\n"))
+        self.assertEqual([x["code"].split(":")[0] for x in events() if x["status"]=="resolved"],
+                         ["report_rounding"])
+        from dataguard.workspace import RequestError
+        with self.assertRaises(RequestError):
+            reload((head+raw).replace("reporting_standard","scenario"))
+        reload((head+raw).replace("РСБУ;",";").replace("МСФО РФ;",";"))
+        self.assertEqual(sum(x["code"].startswith("rule_unavailable:") for x in events()),2)
+        self.assertEqual(sum(x["status"]=="resolved" for x in events()),1)
+        self.assertFalse(any("sku-001" in str(x) or "demo-x" in str(x) for x in events()+monitors()+history()))
+
+    def test_mixed_annual_rows_do_not_pair_prior_ifrs_with_current_rsbu(self):
+        text=("entity_id;date;unit;gaap;r4450;r4500\n"
+              "demo;2024-12-31;thousands;IFRS;100;121\n"
+              "demo;2025-12-31;thousands;РСБУ;121;175\n")
+        self.ready(text)
+        body=dict(**self.source,organization="commercial",day=DAY,form="links",link="cash.continuity",standard="rsbu")
+        status,_,reply=self.call("rules/finance",body,self.owner)
+        self.assertEqual(status,200)
+        self.assertTrue(reply["result"]["incomplete"])
+        self.assertFalse(reply["token"])
+        self.assertFalse(self.call("rules",cookie=self.owner)[2])

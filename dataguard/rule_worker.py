@@ -115,7 +115,7 @@ class RuleWorker:
             delay = min(86400, delay * 2 ** min(failures, 5))
         unknown = result["status"] in ("unknown", "error")
         conditions = {"rule_unavailable:" + token: unknown or result.get("incomplete",False)}
-        if spec.get("engine")=="finance" and spec.get("form")=="links":
+        if spec.get("engine")=="finance" and spec.get("form") in ("links","reporting"):
             # Missing inputs cannot close an earlier discrepancy, including a one-unit difference.
             for key,code in (("rounding","report_rounding:"),("differences","report_difference:")):
                 if result.get(key) or not conditions["rule_unavailable:" + token]:

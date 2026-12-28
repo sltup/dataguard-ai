@@ -367,6 +367,10 @@ def run(profile,table,spec):
 
 
 def _evaluate(rows,spec):
+    if spec["form"]=="reporting":
+        from . import reporting_rules
+        rule=reporting_rules.select(spec["standard"],spec["organization"],spec["link"],spec["day"])
+        return reporting_rules.evaluate(rows,rule,spec["day"],baseline=spec.get("baseline"))
     if spec["form"]=="links":
         from . import statement_monitor
         return statement_monitor.evaluate(rows,spec["organization"],spec["link"],spec["day"],baseline=spec.get("baseline"))
