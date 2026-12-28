@@ -51,6 +51,16 @@ class Search(unittest.TestCase):
             self.assertGreater(discover(self.root,"OperationDate")["total"],50)
             self.assertFalse(discover(self.root,"OperationDate","basel")["items"])
 
+    def test_explicit_financial_codes_never_need_a_cold_translation_model(self):
+        from dataguard.language_search import expansion
+        with patch("dataguard.translation.translate_many",side_effect=AssertionError):
+            for label in ("Н6 и LEX","N6 and LEX","CET1","Tier1","LCR","NSFR","R1600 R1700","H1.0 vs CET1"):
+                with self.subTest(label):
+                    self.assertEqual(expansion(label),[])
+        with patch("dataguard.translation.translate_many",return_value=["невзвешенные требования"]) as engine:
+            self.assertIn("требования",expansion("LEX unsecured exposures"))
+            engine.assert_called_once()
+
     def test_explicit_references_cross_alphabets_without_inventing_a_new_version(self):
         for question,digest,page in [
             ("PBU 23/2011 clause 22","d",2),("FSBU 6/2020","e",1),("KVR and KOSGU 2026","f",1),

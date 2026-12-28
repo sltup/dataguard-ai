@@ -71,11 +71,15 @@ def field_names(query):
 
 def expansion(query,authority=None):
     """Offer alphabetic search terms only. Keep the primary query and filters separately."""
-    from .property_search import words
+    from .property_search import CODE,words
     from .minfin_subjects import requested
     key=direction(query)
     if requested(query) or not re.search("[а-яёa-z]{3}",query,re.I):
         return []
+    if CODE.search(query):
+        remainder=re.sub(r"\b(?:и|или|с|vs|and|or|versus)\b"," ",CODE.sub(" ",query),flags=re.I)
+        if not re.search("[а-яёa-z]",remainder,re.I):
+            return []
     terms=equivalent(query,key)
     # The Russian collection is already in its source language. Only the Basel branch needs
     # English expansion for Russian requests. Do not run neural inference on every keystroke.
