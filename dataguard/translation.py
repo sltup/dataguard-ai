@@ -235,10 +235,10 @@ def _chunks(text):
         yield text
 
 
-def _repair_literals(original, translate, direction):
-    """Re-translate the spans between literals, never infer which changed value goes where."""
+def _literal_plan(original, direction):
+    """Keep the original literals and positions. Only text between them may be translated."""
     if len(_LITERAL.findall(original))>24:
-        return ""
+        return None
     marker = _CYR if direction == "ru_en" else _LAT
     parts, spans = [], []
     def add(piece):
@@ -254,11 +254,34 @@ def _repair_literals(original, translate, direction):
         pos = hit.end()
     add(original[pos:])
     if not 1 <= len(spans) <= 24:
-        return ""
-    converted = translate(spans)
-    if len(converted) != len(spans) or not all(isinstance(t,str) and t.strip() for t in converted):
-        return ""
-    return " ".join(converted[p] if isinstance(p,int) else p for p in parts)
+        return None
+    return parts,spans
+
+
+def _repair_literals(parts, answers, translate, direction):
+    """Batch shared spans within one request. A failed span invalidates only its own rows."""
+    outputs=list(answers)
+    plans={}
+    for i,(part,answer) in enumerate(zip(parts,answers,strict=True)):
+        if not isinstance(answer,str) or not answer.strip() or _LITERAL.findall(part)==_LITERAL.findall(answer):
+            continue
+        outputs[i]=_original_spelling(part,answer)
+        if outputs[i] is None and (plan:=_literal_plan(part,direction)):
+            plans[i]=plan
+    unique=list(dict.fromkeys(span for _,spans in plans.values() for span in spans))
+    translations={}
+    for start in range(0,len(unique),256):
+        names=unique[start:start+256]
+        values=translate(names)
+        if len(values)==len(names):
+            for name,value in zip(names,values,strict=True):
+                # Whole-sentence counts cannot detect negation moved across a threshold.
+                if consistent(name,value,direction):
+                    translations[name]=value.strip()
+    for i,(pieces,spans) in plans.items():
+        if all(span in translations for span in spans):
+            outputs[i]=" ".join(translations[spans[p]] if isinstance(p,int) else p for p in pieces)
+    return outputs
 
 
 def enabled():
@@ -289,14 +312,13 @@ def translate_many(texts, direction, *, translator=None):
         answers = translator(parts)
         if len(answers) != len(parts):
             return missing
+        answers = _repair_literals(parts,answers,translator,direction)
         result = []
         for raw,(start,end) in zip(texts,indexes):
             output = []
             for part,body in zip(parts[start:end],answers[start:end]):
                 if not isinstance(body,str) or not body.strip():
                     break
-                if _LITERAL.findall(part) != _LITERAL.findall(body):
-                    body = _original_spelling(part,body) or _repair_literals(part,translator,direction)
                 if not consistent(part,body,direction):
                     break
                 output.append(body.strip())

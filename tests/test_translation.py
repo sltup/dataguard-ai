@@ -7,6 +7,33 @@ import os
 
 
 class Translation(unittest.TestCase):
+    def test_numeric_repairs_share_one_batch_and_keep_each_source_value(self):
+        from dataguard.translation import translate_many
+        texts=["Сумма от 50 рублей.", "Сумма от 75 рублей.", "Сумма от 60 евро.", "Сумма от 50 рублей."]
+        phrases={"Сумма от":"Amount from","рублей.":"rubles.","евро.":"euros."}
+        engine=Mock(side_effect=lambda xs:[phrases.get(x,"Amount from 0 rubles.") for x in xs])
+        self.assertEqual(translate_many(texts,"ru_en",translator=engine),[
+            "Amount from 50 rubles.","Amount from 75 rubles.","Amount from 60 euros.","Amount from 50 rubles."])
+        self.assertEqual([x.args[0] for x in engine.call_args_list],[texts,list(phrases)])
+
+    def test_repair_cannot_move_a_denial_across_a_number_or_replace_good_neighbours(self):
+        from dataguard.translation import translate_many
+        phrases={"Не применять ставку":"Apply rate","при расчете.":"not in calculation.",
+                 "Доля":"Share","Активы":"Assets"}
+        engine=Mock(side_effect=lambda xs:[phrases.get(x,"Missing number") for x in xs])
+        self.assertEqual(translate_many(["Не применять ставку 5% при расчете.","Доля 6%","Активы"],
+                                         "ru_en",translator=engine),[None,"Share 6%","Assets"])
+
+    def test_many_numeric_repairs_are_bounded_and_keep_good_rows_when_batch_is_short(self):
+        from dataguard.translation import translate_many
+        texts=["Left"+chr(65+i//26)+chr(65+i%26)+" 50 right"+chr(65+i//26)+chr(65+i%26) for i in range(201)]
+        engine=Mock(side_effect=lambda xs:["Без числа"]*len(xs) if "50" in xs[0] else ["Слово"]*len(xs))
+        self.assertEqual(translate_many(texts,"en_ru",translator=engine),["Слово 50 Слово"]*201)
+        sizes=[len(c.args[0]) for c in engine.call_args_list]
+        self.assertEqual(sizes,[201,256,146])
+        short=Mock(side_effect=[["Bad","Bank"],["Amount"]])
+        self.assertEqual(translate_many(["Сумма 12 рублей","Банк"],"ru_en",translator=short),[None,"Bank"])
+
     def test_real_weights_are_optional_and_both_directions_are_offline(self):
         from dataguard import translation as tr
         if not all(tr.package_path(tr.ROOT,key).is_file() for key in tr.PACKAGES):
