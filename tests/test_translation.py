@@ -177,3 +177,34 @@ class Translation(unittest.TestCase):
         self.assertEqual(translated.count("Loan amount"),120)
         self.assertGreater(len(chunks),1)
         self.assertLessEqual(max(map(len,chunks)),480)
+
+    def test_short_headers_have_a_small_decoding_budget_and_never_lose_their_original_order(self):
+        from dataguard.translation import Runtime
+        from types import SimpleNamespace
+        runtime=object.__new__(Runtime)
+        runtime.codec=Mock()
+        runtime.codec.encode.return_value=[["a"]*140,["b"]*5,["c"]*17,["d"]*2,["e"]*3]
+        runtime.codec.decode.side_effect=lambda tokens:"".join(tokens)
+        runtime.engine=Mock()
+        def inference(inputs,**options):
+            limit=options["max_decoding_length"]
+            output=[]
+            for seq in inputs:
+                if len(seq)<=5:
+                    self.assertLessEqual(limit,40)
+                if len(seq)>100:
+                    self.assertGreater(limit,140)
+                self.assertEqual(options["max_input_length"],0)
+                output.append(SimpleNamespace(hypotheses=[[seq[0]]*(limit if seq[0]=="d" else 1)]))
+            return output
+        runtime.engine.translate_batch.side_effect=inference
+        self.assertEqual(runtime(list("abcde")),["a","b","c","","e"])
+        self.assertLessEqual(runtime.engine.translate_batch.call_count,4)
+
+    def test_repeated_decoder_fragments_and_pathological_anchors_do_not_delay_the_other_rows(self):
+        from dataguard.translation import consistent,translate_many
+        self.assertFalse(consistent("Расходы на закупку","Expenses on "*5,"ru_en"))
+        raw="Приказ "+" ".join(str(i) for i in range(100))
+        fake=Mock(side_effect=lambda rows:["Order" if row.startswith("Приказ") else "Assets" for row in rows])
+        self.assertEqual(translate_many([raw,"Активы"],"ru_en",translator=fake),[None,"Assets"])
+        fake.assert_called_once()

@@ -85,12 +85,24 @@ class Runtime:
         tokens = self.codec.encode(texts, out_type=str, num_threads=1)
         if any(len(row) > 510 for row in tokens):
             raise ValueError("Too many pieces")
-        outputs = self.engine.translate_batch(
-            tokens, beam_size=1, max_batch_size=640, batch_type="tokens", max_input_length=0,
-            max_decoding_length=512, disable_unk=True,
-        )
-        return [self.codec.decode(item.hypotheses[0]) if len(item.hypotheses[0]) < 512 else ""
-                for item in outputs]
+        # A decoder loop on a two-word column heading should not keep 100 unrelated
+        # cells busy for 512 steps. Bucket similar lengths without reordering callers.
+        buckets = {}
+        output = [""] * len(tokens)
+        for i,row in enumerate(tokens):
+            limit = next(k for k in (36,96,224,512) if k>=min(512,2*len(row)+12))
+            if row:
+                buckets.setdefault(limit,[]).append(i)
+        for limit,ids in buckets.items():
+            outputs = self.engine.translate_batch(
+                [tokens[i] for i in ids], beam_size=1, max_batch_size=640, batch_type="tokens",
+                max_input_length=0, max_decoding_length=limit, disable_unk=True,
+            )
+            for i,item in zip(ids,outputs,strict=True):
+                prediction = item.hypotheses[0]
+                if len(prediction)<limit:
+                    output[i] = self.codec.decode(prediction)
+        return output
 
 
 @lru_cache(maxsize=2)
@@ -186,6 +198,12 @@ def _original_spelling(part,body):
     return _LITERAL.sub(lambda _:next(originals),body)
 
 
+def _repetitive(text):
+    tokens = re.findall(r"\w+",text.casefold())
+    return any(tokens[i:i+5*n]==tokens[i:i+n]*5
+               for n in range(1,min(9,len(tokens)//5+1)) for i in range(len(tokens)-5*n+1))
+
+
 def consistent(source, translated, direction):
     """Conservative rejection checks for obvious drift. Passing them never proves equivalence."""
     if (not isinstance(translated, str) or not translated.strip() or len(translated) > 4*len(source)+40
@@ -196,6 +214,8 @@ def consistent(source, translated, direction):
     target, other = (_LAT, _CYR) if direction == "ru_en" else (_CYR, _LAT)
     clean = _LITERAL.sub("", translated)
     if not target.search(clean) or len(other.findall(clean)) > len(target.findall(clean)):
+        return False
+    if _repetitive(translated) and not _repetitive(source):
         return False
     if _operators(ru, _RU) != _operators(en, _EN):
         return False
@@ -217,6 +237,8 @@ def _chunks(text):
 
 def _repair_literals(original, translate, direction):
     """Re-translate the spans between literals, never infer which changed value goes where."""
+    if len(_LITERAL.findall(original))>24:
+        return ""
     marker = _CYR if direction == "ru_en" else _LAT
     parts, spans = [], []
     def add(piece):
