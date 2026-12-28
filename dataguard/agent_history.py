@@ -6,7 +6,7 @@ import time
 
 from .agent_memory import project_name
 
-PAST_METRIC = re.compile(r'где я считал[а]?\s+(?:«([^«»]+)»|"([^"]+)"|“([^“”]+)”)', re.I)
+PAST_METRIC = re.compile(r'(?:где я считал[а]?|where did i calculate)\s+(?:«([^«»]+)»|"([^"]+)"|“([^“”]+)”)', re.I)
 
 
 def setup_history(workspace):
@@ -28,7 +28,7 @@ def setup_history(workspace):
 def safe_question(question):
     if re.search(r"парол|токен|секрет|password|token|secret|api[ _-]?key|bearer\s|sk-|gh[pousr]_", question, re.I):
         return "[скрыто]"
-    if re.match(r"\s*най(?:ди|ти)\b", question, re.I):
+    if re.match(r"\s*(?:най(?:ди|ти)|find)\b", question, re.I):
         return "Найди «[значение скрыто]»"
     return question
 
@@ -61,11 +61,14 @@ def intent(text):
     if PAST_METRIC.fullmatch(text.strip().rstrip("?.")):
         return "metric"
     text = text.strip().casefold().replace("ё", "е").rstrip("?.")
-    if text in {"что я спрашивал", "что я спрашивала", "история вопросов", "мои вопросы"}:
+    if text in {"что я спрашивал", "что я спрашивала", "история вопросов", "мои вопросы",
+                "what did i ask", "my questions", "question history"}:
         return "questions"
-    if text in {"что я считал", "что я считала", "мои расчеты", "история расчетов"}:
+    if text in {"что я считал", "что я считала", "мои расчеты", "история расчетов",
+                "what did i calculate", "my calculations", "calculation history"}:
         return "calculations"
-    if text in {"мои проекты", "какие проекты я вел", "какие проекты я вела", "какие у меня проекты"}:
+    if text in {"мои проекты", "какие проекты я вел", "какие проекты я вела", "какие у меня проекты",
+                "my projects", "what are my projects"}:
         return "projects"
 
 

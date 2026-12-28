@@ -154,7 +154,7 @@ def _targets(query,authority,product):
     return sorted(focus),sorted(aliases)
 
 
-def _plan(db,query,authority,product,only_mentions,targets,aliases,ministry=None):
+def _plan(db,query,authority,product,only_mentions,targets,aliases,ministry=None,extra_terms=()):
     from .minfin_subjects import ranked_refs
     numbers={}
     for number,_,confident in readings(query):
@@ -162,7 +162,7 @@ def _plan(db,query,authority,product,only_mentions,targets,aliases,ministry=None
     strong={code for code,ok in numbers.items() if ok}
     tokens=list(dict.fromkeys(words(replace_spans(query,remove=True))))
     if not numbers:
-        tokens=list(dict.fromkeys([*aliases,*tokens]))
+        tokens=list(dict.fromkeys([*aliases,*tokens[:5],*extra_terms,*tokens[5:]]))
     boost=ranked_refs(db,ministry) if not numbers else {}
     if only_mentions and not strong or not numbers and not tokens and not boost:
         return None
@@ -325,13 +325,18 @@ def discover(root,query,authority=None,product=None,*,limit=20,offset=0,only_men
         raise ValueError("Invalid search limits")
     if category is not None and category not in CATEGORIES:
         raise ValueError("Invalid category")
+    from .language_search import canonical,expansion
+    query=canonical(query)
     items=[]
     total=0
     missing=False
     counts={key:0 for key in CATEGORIES}
     paths=list(indexes(root))
     from .minfin_subjects import selection
+    extra=expansion(query,authority) if paths and not only_mentions and not any(readings(query)) else []
     ministry=selection(query) if paths and authority in (None,"minfin") else {}
+    if extra and paths and not ministry and authority in (None,"minfin"):
+        ministry=selection(" ".join(extra))
     targets,aliases=_targets(query,authority,product) if paths else ([],[])
     with ExitStack() as stack:
         plans=[]
@@ -341,7 +346,7 @@ def discover(root,query,authority=None,product=None,*,limit=20,offset=0,only_men
             if not db.execute("SELECT 1 FROM sqlite_master WHERE name='passages'").fetchone():
                 missing=True
                 continue
-            plan=_plan(db,query,authority,product,only_mentions,targets,aliases,ministry)
+            plan=_plan(db,query,authority,product,only_mentions,targets,aliases,ministry,extra)
             if plan:
                 plans.append(plan)
         for level,name in enumerate(CATEGORIES):

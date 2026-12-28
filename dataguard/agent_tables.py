@@ -22,22 +22,22 @@ class Plan:
 def sheet_plan(question):
     """Match the entire question. Never silently omit a condition."""
     text = question.strip().rstrip("?.").strip()
-    previous = re.search(r"\s+(?:на том же листе|в той же таблице|там же)$", text, re.I)
+    previous = re.search(r"\s+(?:на том же листе|в той же таблице|там же|on the same sheet|in the same table)$", text, re.I)
     if previous:
         text = text[:previous.start()]
     day = None
-    when = re.search(r"\s+за (\d{4}-\d\d-\d\d)$", text, re.I)
+    when = re.search(r"\s+(?:за|on|for) (\d{4}-\d\d-\d\d)$", text, re.I)
     if when:
         try:
             day = date.fromisoformat(when[1])
         except ValueError:
             return None
         text = text[:when.start()]
-    if re.fullmatch(r"сколько строк(?: (?:на листе|в таблице))?|число строк", text, re.I):
+    if re.fullmatch(r"сколько строк(?: (?:на листе|в таблице))?|число строк|how many rows|count rows", text, re.I):
         return Plan("count", day=day, previous=bool(previous))
-    match = re.fullmatch(r'(найди|найти|сумма по|сумма)\s+(?:«([^«»]+)»|"([^"]+)"|“([^“”]+)”)', text, re.I)
+    match = re.fullmatch(r'(найди|найти|сумма по|сумма|find|sum of|sum)\s+(?:«([^«»]+)»|"([^"]+)"|“([^“”]+)”)', text, re.I)
     if match:
-        operation = "find" if match[1].casefold().startswith("най") else "sum"
+        operation = "find" if match[1].casefold().startswith(("най","find")) else "sum"
         return Plan(operation, match[2] or match[3] or match[4], day, bool(previous))
     return None
 

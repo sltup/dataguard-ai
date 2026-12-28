@@ -274,6 +274,13 @@ class AgentMemory:
             result = self.client.query_points(COLLECTION, query=vector, query_filter=self.where(**filters),
                                               limit=8, with_payload=True, score_threshold=0.12)
         points = result.points
+        from .language_search import alternate_question
+        alternate = alternate_question(question)
+        if alternate and alternate.casefold() != question.casefold():
+            with self.lock:
+                more = self.client.query_points(COLLECTION, query=embedding(alternate), query_filter=self.where(**filters),
+                                                limit=8, with_payload=True, score_threshold=0.12)
+            points = ranked_union(points,more.points)
         retrieval = "lexical"
         if self.semantic and self.encoded.get(owner) == revision[0]:
             try:

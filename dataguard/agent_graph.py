@@ -9,6 +9,7 @@ from .agent_memory import project_name
 from .agent_history import intent, locate_sheet, recall, safe_question
 from .agent_provider import external_selection, topics
 from .agent_tables import read_sheet, sheet_plan
+from .language_search import canonical
 from .regulations import check_sheet, lookup_with_hint
 from .reporting_guides import references
 from .investigations import evidence_for, investigation_answer
@@ -40,14 +41,17 @@ def route(state):
         return "sheet"
     if intent(query["question"]):
         return "history"
-    if re.match(r"^(?:сумма по\b|сколько строк\b|число строк\b|най(?:ди|ти)\s+[«“\"])", query["question"], re.I):
+    if re.match(r"^(?:сумма по\b|сколько строк\b|число строк\b|най(?:ди|ти)\s+[«“\"]|"
+                r"sum of\b|count rows\b|how many rows\b|find\s+[«“\"])", query["question"], re.I):
         return "sheet"
     if sheet_plan(query["question"]):
         return "sheet"
     if not query.get("project"):
         from .discovery import readings
         from .minfin_subjects import requested
-        if references(query["question"]) or any(readings(query["question"])) or requested(query["question"]):
+        question=canonical(query["question"])
+        if (references(question) or any(readings(question)) or requested(question)
+                or re.search(r"\b(?:basel|bcbs|bank of russia|cbr|minfin)\b",question,re.I)):
             return "library"
     return "projects"
 
@@ -84,7 +88,7 @@ def build_graph(server, error_type):
         from . import regulatory_corpus
         from .discovery import discover
         examples = []
-        facts, hint = lookup_with_hint(state["query"]["question"], examples=examples)
+        facts, hint = lookup_with_hint(canonical(state["query"]["question"]), examples=examples)
         if examples and not facts:
             hint = "Найдены только примеры. Подтверждения требования нет. Уточни документ и пункт."
         labelled = []

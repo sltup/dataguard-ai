@@ -415,6 +415,60 @@ class AgentRagTest(unittest.TestCase):
             external.assert_not_called()
             local.assert_not_called()
 
+    def test_english_standard_and_clause_route_to_local_source_without_outbound_calls(self):
+        from dataguard import regulatory_corpus
+        from dataguard.source_markdown import markdown
+        root=Path(self.enterContext(TemporaryDirectory()))
+        regulatory_corpus.build(root/"minfin",[
+            ("minfin","Минфин № 12405 · ПБУ 23/2011","a"*64,markdown("a"*64,[
+                "Оглавление","22. Денежные средства и их эквиваленты."]),
+             "https://minfin.gov.ru/ru/document?id_4=12405","supplement")])
+        with patch.object(regulatory_corpus,"ROOT",root),patch("dataguard.agent_graph.external_selection") as remote, \
+                patch("dataguard.agent_graph.investigation_answer") as local:
+            result=self.ask(question="PBU 23/2011 clause 22",provider="external")
+            self.assertEqual(result["retrieval"],"regulations")
+            self.assertEqual(result["decision"],"unknown")
+            self.assertEqual(result["discovery"]["items"][0]["page"],2)
+            self.assertFalse(result["evidence"])
+            remote.assert_not_called()
+            local.assert_not_called()
+
+    def test_english_sheet_and_history_intents_preserve_literals_and_never_let_a_model_drop_filters(self):
+        private="PROBE-TEXT-012"
+        book=self.upload(workbook([["Код","Сумма"],[private,34],["B",14]]))
+        scope={"connection_id":book["id"],"table":"Платежи"}
+        with patch("dataguard.translation.translate_many",side_effect=AssertionError), \
+                patch("dataguard.agent_graph.external_selection",side_effect=AssertionError):
+            self.assertEqual(self.ask(question="How many rows?",**scope)["evidence"][0]["rows"],2)
+            self.assertEqual(self.ask(question='Sum of "Сумма"',**scope)["evidence"][0]["totals"],{"RUB":"48"})
+            lookup=self.ask(question='Find "'+private+'"',provider="external",**scope)
+            self.assertEqual(lookup["decision"],"select")
+            self.assertIn(private,json.dumps(lookup))
+            for bad in ('Sum of "Сумма" except refunds','Find "'+private+'" or anything','Count rows last week'):
+                self.assertEqual(self.ask(question=bad,**scope)["decision"],"unknown")
+            history=self.ask(question="My questions")
+            self.assertEqual(history["retrieval"],"history")
+            self.assertNotIn(private,json.dumps(history))
+            self.assertEqual(self.ask(question="My projects")["evidence"][0]["project"],"Казначейство")
+            other=self.account("other-en")
+            self.assertEqual(other.post("/api/agent/search",json={**scope,"question":"Count rows"}).status_code,404)
+
+    def test_english_project_search_keeps_owner_and_project_filters_on_both_vector_requests(self):
+        self.upload(workbook([["Сумма"],[35]],title="Сверхприбыль"))
+        self.upload(workbook([["Сумма"],[10]],title="Сверхприбыль"),project="Прочие",label="Private.xlsx")
+        with patch("dataguard.translation.translate_many",return_value=["Сверхприбыль"]) as translator:
+            deadline=time.monotonic()+6
+            while True:
+                result=self.ask(question="Windfall",project="Казначейство")
+                if result["status"]!="indexing" or time.monotonic()>deadline:
+                    break
+                time.sleep(.04)
+            translator.assert_called_with(["Windfall"],"en_ru")
+            self.assertIn("Сверхприбыль",[x.get("table") for x in result["evidence"]])
+            self.assertTrue(all(x["project"]=="Казначейство" for x in result["evidence"]))
+            self.assertNotIn("Private.xlsx",str(result))
+            self.assertEqual(self.ask(question="Windfall",project="пустой")["decision"],"unknown")
+
     def test_minfin_library_routes_by_standard_and_keeps_office_and_scan_text_local(self):
         from dataguard import regulatory_corpus
         from dataguard.source_markdown import markdown
