@@ -205,6 +205,8 @@ def install_marts(app, server, owner, error, cookie):
                 return dict(data, snapshot=stamp, standard=standard)
             if result.repeats and not body.acknowledge_repeats:
                 raise error(409, "Сначала проверь повторяющиеся суммы или сгруппируй строки.")
+            if standard["status"] == "review" and not body.acknowledge_repeats:
+                raise error(409, "Проверь даты, ключи и повторы. Подтверди сохранение с отмеченными проблемами.")
             key = uuid4().hex
             path = state.sandbox_file(user, key)
             sheet = dict(sheet=body.name, table=body.name, rows=len(result.rows),

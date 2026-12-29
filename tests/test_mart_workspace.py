@@ -81,6 +81,20 @@ class Studio(unittest.TestCase):
             for s in ["sensitive-test-only","C-001","Остатки","Реестр","a.xlsx"]:
                 self.assertNotIn(s,str(events))
 
+    def test_review_needs_acknowledgement_even_without_repeated_join_rows(self):
+        q=self.prepare()
+        q["links"][0]["aggregate"]=[dict(field="paid",op="sum")]
+        # A payments key exists only for the contract with a matching payment.
+        q["grain"]={"date":"date","keys":["ref"]}
+        status,_,meta=self.preview(q)
+        self.assertEqual(status,200)
+        self.assertFalse(meta["repeats"])
+        self.assertEqual(meta["standard"]["status"],"review")
+        self.assertEqual(meta["standard"]["incomplete_keys"],1)
+        self.assertEqual(self.publish(q,meta["snapshot"])[0],409)
+        self.assertEqual(len(self.call("connections",cookie=self.owner)[2]),2)
+        self.assertEqual(self.publish(q,meta["snapshot"],acknowledge_repeats=True)[0],201)
+
     def test_project_ownership_source_allowlist_and_strict_plan_rejected_without_reading(self):
         q=self.prepare()
         state=self.server.state
