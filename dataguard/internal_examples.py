@@ -2,6 +2,8 @@
 
 from decimal import Decimal
 from io import BytesIO
+from pathlib import Path
+from zipfile import ZIP_DEFLATED,ZipFile
 
 DAY="2025-12-31"
 VERSIONS=("normal","fault","partial")
@@ -98,3 +100,24 @@ def workbook(case,version):
     target=BytesIO()
     book.save(target)
     return target.getvalue()
+
+
+def export(destination):
+    """Generate an offline exercise. Never traverse the local knowledge directory."""
+    root=Path(destination)/"internal-examples"
+    root.mkdir(exist_ok=True,parents=True)
+    target=root.with_suffix(".zip")
+    bundle=BytesIO()
+    with ZipFile(bundle,"w",compression=ZIP_DEFLATED) as archive:
+        for case in _FACTORIES:
+            for version in VERSIONS:
+                name=f"{case}-{version}.xlsx"
+                payload=workbook(case,version)
+                (root/name).write_bytes(payload)
+                archive.writestr(name,payload)
+    target.write_bytes(bundle.getvalue())
+    return target
+
+
+if __name__=="__main__":
+    print(export("var/knowledge"))

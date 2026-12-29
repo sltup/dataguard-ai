@@ -308,6 +308,53 @@
           </details>
 
           </div>
+          <section class="card calc-lab" id="internal-reports" aria-labelledby="calc-title">
+            <header><div><h2 id="calc-title">Внутренние расчёты</h2>
+              <p>Проверь, что скрывается за верным итогом. В каждом примере четыре связанных регистра.</p></div>
+              <small>Демо · декабрь 2025</small>
+            </header>
+            <div class="calc-tabs" role="group" aria-label="Выбери расчёт">
+              <button type="button" id="internal-margin" aria-pressed="false">
+                <svg class="ui-icon" aria-hidden="true"><use href="#i-layers"/></svg>
+                <span><strong>Маржа по договорам</strong><small>Как возврат меняет долю расходов</small></span></button>
+              <button type="button" id="internal-treasury" aria-pressed="false">
+                <svg class="ui-icon" aria-hidden="true"><use href="#i-swap"/></svg>
+                <span><strong>Казначейство</strong><small>С какого дня начислять проценты</small></span></button>
+              <button type="button" id="internal-credit" aria-pressed="false">
+                <svg class="ui-icon" aria-hidden="true"><use href="#i-bars"/></svg>
+                <span><strong>Кредитные резервы</strong><small>На какой срок считать потери</small></span></button>
+            </div>
+            <div id="internal-body" hidden>
+              <div class="calc-controls">
+                <label>Источник<select id="internal-source"></select></label>
+                <div id="internal-versions" role="group" aria-label="Версия учебного примера">
+                  <button type="button" id="internal-fault" aria-pressed="false">Скрытый сбой</button>
+                  <button type="button" id="internal-normal" aria-pressed="false">Исправлено</button>
+                  <button type="button" id="internal-partial" aria-pressed="false">Не хватает данных</button>
+                </div>
+                <div id="internal-fields" class="actions" hidden>
+                  <label>Конец месяца<input type="date" id="internal-day" required></label>
+                  <button type="button" class="secondary" id="internal-preview">Пересчитать</button>
+                </div>
+              </div>
+              <p id="internal-note" class="hint" role="status"></p>
+              <div id="internal-result"></div>
+              <div id="internal-examples" class="actions" hidden>
+                <button type="button" class="secondary" id="internal-download" disabled>Скачать XLSX</button>
+                <button type="button" class="primary" id="internal-load" disabled>Создать копию и проверить</button>
+                <small>Новая книга в песочнице. Мониторинг включается отдельно.</small>
+              </div>
+              <div id="internal-consent" class="calc-controls" hidden>
+                <label>Интервал в секундах<input id="internal-interval" type="number" step="1" min="5" max="86400" value="3600" required></label>
+                <button type="button" class="primary" id="internal-confirm" disabled>Подтвердить и включить мониторинг</button>
+                <small>Проверяем выбранный месяц при смене версии файла. Исправление данных остаётся за тобой.</small>
+              </div>
+              <div id="internal-tracking" class="actions" hidden>
+                <a href="#live-incidents">Лента инцидентов</a><a href="#file-versions">Заменить книгу</a>
+                <small>Для повторной проверки загрузи исправленную версию в то же подключение.</small>
+              </div>
+            </div>
+          </section>
           <div class="connection-grid">
             <section class="card connection-panel">
               <div class="panel-header"><div><h2>Проверить витрину</h2><p id="connection-recap">Добавь подключение для начала.</p></div></div>
@@ -401,7 +448,7 @@
                 <details id="excel-log-panel" class="psk-details" hidden>
                   <summary>Журнал импорта</summary>
                   <div class="table-wrap">
-                    <table><thead><tr><th>Файл</th><th>Результат</th><th>Листы</th><th>Строки</th><th>Время</th></tr></thead><tbody id="excel-log"></tbody></table>
+                    <table><thead><tr><th>Формат и подключение</th><th>Результат</th><th>Листы</th><th>Строки</th><th>Время</th></tr></thead><tbody id="excel-log"></tbody></table>
                   </div>
                 </details>
               </section>

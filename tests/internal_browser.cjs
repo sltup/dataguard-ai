@@ -1,0 +1,128 @@
+// Optional headless end-to-end exercise. Start on an empty workspace, with no user profile or remote calls.
+const { chromium }=require("playwright");
+const { spawn }=require("node:child_process");
+const { once }=require("node:events");
+const { randomUUID }=require("node:crypto");
+const { createInterface }=require("node:readline");
+const assert=require("node:assert/strict");
+const { mkdirSync }=require("node:fs");
+const serverScript=`
+import sys,threading,tempfile
+from pathlib import Path
+from dataguard.workspace import create_server
+with tempfile.TemporaryDirectory() as root:
+    server=create_server(0,Path(root)/"demo.sqlite3")
+    thread=threading.Thread(target=server.serve_forever,daemon=True)
+    thread.start()
+    try:
+        print(server.server_port,flush=True)
+        sys.stdin.readline()
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        server.server_close()
+`;
+async function main(){
+  const env=Object.fromEntries(["PATH","HOME","TMPDIR","LANG","LC_ALL","SYSTEMROOT"].filter(k=>process.env[k])
+    .map(k=>[k,process.env[k]]));
+  const child=spawn("python",["-c",serverScript],{env,stdio:["pipe","pipe","inherit"]});
+  let browser;
+  try {
+    const lines=createInterface({input:child.stdout});
+    const [port]=await Promise.race([once(lines,"line"),once(child,"exit").then(()=>{throw Error("Server failed to start");})]);
+    assert.match(port,/^[0-9]{1,5}$/);
+    const origin="http://127.0.0.1:"+port;
+    browser=await chromium.launch({channel:"chrome",headless:true,env});
+    const ctx=await browser.newContext({locale:"ru-RU",viewport:{width:1360,height:940},serviceWorkers:"block"});
+    const external=[],errors=[],wide=[];
+    await ctx.route("**/*",route=>{
+      if (new URL(route.request().url()).origin===origin) return route.continue();
+      external.push("blocked");
+      return route.abort();
+    });
+    const page=await ctx.newPage();
+    page.setDefaultTimeout(16000);
+    page.on("pageerror",err=>errors.push(err.name));
+    page.on("response",response=>{if(response.status()>=400) errors.push(response.status());});
+    await page.goto(origin+"/",{waitUntil:"domcontentloaded"});
+    await page.fill("#auth input[name=username]","internal_demo");
+    await page.fill("#auth input[name=password]",randomUUID());
+    await page.click("#signup-button");
+    const calc=page.locator("#internal-reports");
+    const output=page.locator("#internal-result");
+    const incidents=page.locator("#monitor-incidents-rows");
+    await calc.waitFor();
+    mkdirSync("var/internal-ui",{recursive:true});
+    for (const [key,label,amount] of [
+      ["margin","Распределение логистики","80,00"],
+      ["treasury","Использована дата проводки","2 500,00"],
+      ["credit","Сохранился горизонт","1 005,00"]
+    ]){
+      await page.click("#internal-"+key);
+      await output.getByText(label,{exact:false}).first().waitFor();
+      const report=await output.innerText();
+      assert.ok(report.replace(/\s/g," ").includes(amount),key+" gap");
+      const capture=async (name,quality)=>{
+        // Capture the example panel alone. Fixed chat controls are outside it.
+        const launcher=page.locator("#agent-launcher");
+        const hidden=await launcher.evaluate(n=>n.hidden);
+        await launcher.evaluate(n=>{n.hidden=true;});
+        try {
+          await calc.screenshot({path:"var/internal-ui/"+name+".jpg",quality});
+        } finally {
+          await launcher.evaluate((n,value)=>{n.hidden=value;},hidden);
+        }
+      };
+      await capture(key,90);
+      await page.setViewportSize({width:375,height:812});
+      assert.ok(await calc.evaluate(n=>n.scrollWidth<=n.clientWidth+1&&n.getBoundingClientRect().right<=innerWidth+1),key+" mobile width");
+      if (await output.locator(".table-wrap:visible").evaluateAll(nodes=>nodes.some(n=>n.scrollWidth>n.clientWidth+1)))
+        wide.push(key);
+      await capture(key+"-mobile",85);
+      await page.setViewportSize({width:1360,height:940});
+      await page.click("#internal-partial");
+      await output.getByText("Данных недостаточно",{exact:true}).waitFor();
+      await page.click("#internal-normal");
+      await output.getByText("Расчёт подтверждён",{exact:true}).waitFor();
+      const pending=page.waitForEvent("download");
+      await page.click("#internal-download");
+      const file=await pending;
+      assert.equal(file.suggestedFilename(),"dataguard-"+key+"-normal.xlsx");
+      await page.click("#internal-fault");
+      await output.getByText(label,{exact:false}).first().waitFor();
+      await page.click("#internal-load");
+      await page.locator("#internal-consent").waitFor();
+      await page.fill("#internal-interval","60");
+      await page.click("#internal-confirm");
+      await page.locator("#internal-tracking").waitFor();
+      await incidents.locator("tr",{hasText:"dataguard-"+key+"-fault.xlsx"}).filter({hasText:"Открыт"}).first().waitFor();
+      await page.locator("#dismiss-incident").click({timeout:2000}).catch(()=>{});
+      await page.locator("#internal-tracking a[href='#file-versions']").click();
+      await page.setInputFiles("#replace-file input",{name:file.suggestedFilename(),
+        mimeType:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        buffer:require("node:fs").readFileSync(await file.path())});
+      await page.click("#replace-file button");
+      await page.locator("#file-preview").getByText("Прогноз после замены",{exact:true}).waitFor();
+      await page.locator("#file-preview").getByText("Расхождений после пересчёта — 0",{exact:false}).waitFor();
+      await page.click("#file-preview button[value=replace]");
+      await page.waitForFunction(filename=>document.querySelector("#version-history li")?.textContent.includes(filename),
+        file.suggestedFilename());
+      // The source label remains stable even when a new filename is recorded in its version history.
+      await incidents.locator("tr",{hasText:"dataguard-"+key+"-fault.xlsx"}).filter({hasText:"Устранён"}).first().waitFor();
+      await page.locator("#dismiss-incident").click({timeout:2000}).catch(()=>{});
+      console.log(key,"loaded, opened, replaced and resolved");
+    }
+    assert.equal(await incidents.locator("tr").count(),6);
+    await page.click("#logout");
+    await page.locator("#signed-out").waitFor();
+    assert.equal(await output.textContent(),"");
+    assert.deepEqual(external,[]);
+    assert.deepEqual(errors,[]);
+    assert.deepEqual(wide,[],"calculation tables need horizontal scrolling on a phone: "+wide.join(", "));
+  } finally {
+    await browser?.close();
+    child.stdin.end();
+    if (child.exitCode===null) await once(child,"exit");
+  }
+}
+main().catch(error=>{console.error(error.message.slice(0,530));process.exitCode=1;});

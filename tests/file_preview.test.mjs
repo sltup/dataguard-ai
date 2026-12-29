@@ -1,6 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { previewLines, confirmPreview } from "../dataguard/workspace_assets/file_preview.mjs";
+import { previewLines, confirmPreview, calculationLines } from "../dataguard/workspace_assets/file_preview.mjs";
+
+test("rebuild forecasts distinguish unverifiable data from a successful monitor check",()=>{
+  const trial={day:"2025-12-31",summary:"Договоры",differences:0,status:"pass",incomplete:false,detail:"Проверено"};
+  const ok=calculationLines(trial).join(" ");
+  assert.match(ok,/Расхождений после пересчёта — 0/);
+  assert.match(ok,/2025-12-31/);
+  assert.match(ok,/повторной проверки/);
+  const missing=calculationLines({...trial,status:"unknown",incomplete:true}).join(" ");
+  assert.doesNotMatch(missing,/расхождений после пересчёта — 0/i);
+  assert.match(missing,/Недостаточно данных/);
+  const mixed=calculationLines({...trial,status:"breach",incomplete:true,differences:2}).join(" ");
+  assert.match(mixed,/Недостаточно данных/);
+  assert.match(mixed,/2/);
+});
 
 test("budget preview distinguishes lost coverage from cleared breaches and preserves decimals", () => {
   const b = {matched:1, removed:1, added:0, changed:1, new_breaches:0, cleared:0, total_groups:1,

@@ -4,6 +4,7 @@ import { setupOneCFiles } from "./one_c_files.mjs";
 import { setupOneC } from "./one_c_demo.mjs";
 import { openSchema, setupRules, setupCashXML } from "./custom_rules.mjs";
 import { setupFinance } from "./finance.mjs";
+import { setupInternalReports } from "./internal_reports.mjs";
 import { setupInvestigations } from "./investigations.mjs";
 import { incidentCategory, attemptLabel, condition, historyStrip, renderBudget, renderDebt, renderSales, renderOverview, overviewStats, tip } from "./monitor_dashboard.mjs";
 import { setupAgentPanel } from "./agent_panel.mjs";
@@ -19,6 +20,19 @@ const riskForm = el("portfolio-risk-form");
 const retryForm = el("job-retry");
 const monitorSettings = el("monitor-settings");
 const selection = el("pick-connection");
+const internalReports = setupInternalReports({
+  view:document, api, refresh:refreshMonitorList,
+  imported:async id => {
+    await refreshConnections(id);
+    await refreshExcelLog();
+  },
+  selectBook:id => {
+    if (!signedIn || !connections.some(p=>p.id===id&&p.revision)) return;
+    selection.value=String(id);
+    resetSelection();
+    el("file-versions").open=true;
+  },
+});
 const oneC = setupOneC(api);
 const oneCFiles = setupOneCFiles(api);
 const rules = setupRules({ api, sourceLink, monitorTime, refreshMonitorList, message });
@@ -84,6 +98,7 @@ let activeMonitorDemo = null;
 let dailyHistory = null;
 let busy = false;
 let signedIn = false;
+let connectionRevision = 0;
 let jobPoll;
 let jobRefresh = 0;
 let auditRefresh = 0;
@@ -183,6 +198,8 @@ async function perform(task, pending = "Загружаю…") {
 }
 
 function showAccount(username) {
+  connectionRevision++;
+  internalReports.clear();
   signedIn = Boolean(username);
   highlightSection();
   el("signed-out").hidden = Boolean(username);
@@ -621,7 +638,11 @@ function resetSelection() {
 }
 
 async function refreshConnections(preferred) {
-  connections = await api("connections");
+  const revision = ++connectionRevision;
+  const profiles = await api("connections");
+  if (!signedIn || revision !== connectionRevision) return;
+  connections = profiles;
+  internalReports.sources(profiles,preferred);
   el("stat-connections").textContent = String(connections.length);
   investigations.sources(connections);
   agentPanel.setSources(connections);

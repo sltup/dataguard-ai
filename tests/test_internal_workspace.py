@@ -2,6 +2,8 @@
 import base64
 from io import BytesIO
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -13,6 +15,19 @@ from dataguard.workspace import file_revision
 
 
 class ExcelInputs(unittest.TestCase):
+    def test_offline_bundle_has_nine_independent_workbooks_and_no_other_local_files(self):
+        with TemporaryDirectory() as temp:
+            dest=Path(temp)
+            (dest/"private").write_text("never copy")
+            output=demo.export(dest)
+            self.assertEqual(output,dest/"internal-examples.zip")
+            self.assertEqual(len(list((dest/"internal-examples").glob("*.xlsx"))),9)
+            with ZipFile(output) as archive:
+                self.assertEqual(set(archive.namelist()),
+                                 {f"{c}-{v}.xlsx" for c in ic.SOURCES for v in demo.VERSIONS})
+                for name in archive.namelist():
+                    self.assertEqual(archive.read(name),(dest/"internal-examples"/name).read_bytes())
+
     def test_examples_are_regular_workbooks_without_macros_external_links_formula_caches_or_hidden_data(self):
         for case in ic.SOURCES:
             for version in demo.VERSIONS:

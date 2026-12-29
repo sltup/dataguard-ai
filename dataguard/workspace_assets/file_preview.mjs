@@ -53,6 +53,18 @@ export function currencyOffer(repair) {
   };
 }
 
+export function calculationLines(estimate) {
+  const lines=[estimate.day+" · "+estimate.summary];
+  if (estimate.incomplete||estimate.status==="unknown") {
+    lines.push("Недостаточно данных. Пропуски не закроют прежнее расхождение.");
+    if (estimate.differences) lines.push("Обнаружено расхождений в доступной части — "+estimate.differences+".");
+  } else {
+    lines.push("Расхождений после пересчёта — "+estimate.differences+".");
+  }
+  lines.push(estimate.detail,"Статус инцидента изменится только по результатам повторной проверки после замены.");
+  return lines;
+}
+
 export async function showPreview(profile, file, preview) {
   const dialog = document.getElementById("file-preview");
   const content = dialog.querySelector("section");
@@ -62,6 +74,12 @@ export async function showPreview(profile, file, preview) {
     content.append(node);
   }
   add("p", `${profile.project} · ${profile.label} → ${file.name}`);
+  if (preview.internal?.length) {
+    add("h3","Прогноз после замены");
+    for (const estimate of preview.internal) {
+      for (const line of calculationLines(estimate)) add("p",line);
+    }
+  }
   for (const sheet of preview.sheets) {
     add("h3", `${sheet.table} · строк ${sheet.before} → ${sheet.after}`);
     if (sheet.journal) {

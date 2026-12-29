@@ -702,10 +702,18 @@ class State:
     def import_log(self, owner):
         with self.transaction() as db:
             db.row_factory = sqlite3.Row
-            return [dict(row) for row in db.execute("""
-                SELECT status, resource, sheets, rows, created_at
+            events=[]
+            for record in db.execute("""
+                SELECT kind, status, resource, sheets, rows, created_at
                 FROM workspace_audit WHERE user_id = ? AND kind IN ('xlsx', 'csv', 'json', 'xml', 'jsonl', 'ndjson') ORDER BY id DESC LIMIT 20
-            """, (owner,))]
+            """, (owner,)):
+                event=dict(record)
+                kind=event.pop("kind").upper()
+                # Previously stored free-form names may contain personal information.
+                if not re.fullmatch(kind+r" №[0-9]{1,19}",event.get("resource") or ""):
+                    event["resource"]=kind
+                events.append(event)
+            return events
 
     def save_dbt_lineage(self, owner, profile, snapshot):
         key, invocation, stamp = profile["id"], snapshot["invocation_id"], snapshot["generated_at"]
@@ -781,8 +789,26 @@ class State:
             return {**profile, "_sandbox_path": str(self.sandbox_file(owner, profile["_sandbox_key"]))}
         return profile
 
+    @staticmethod
+    def _import_session(db,owner,session):
+        if session is not None and not db.execute("""SELECT 1 FROM sessions
+            WHERE user_id=? AND token_hash=? AND expires_at>?""",(owner,session,int(time.time()))).fetchone():
+            raise RequestError(401,"Сессия завершена. Войди снова.")
+
+    def _review_plans(self,owner,session,connection,previous):
+        with self.transaction() as db:
+            db.execute("BEGIN")
+            self._import_session(db,owner,session)
+            if not db.execute("""SELECT 1 FROM connections WHERE id=? AND user_id=?
+                AND json_extract(profile,'$._sandbox_key')=?""",
+                (connection,owner,previous["_sandbox_key"])).fetchone():
+                raise RequestError(409,"Подключение изменилось. Открой сравнение заново.")
+            return db.execute("""SELECT rowid,table_name,spec FROM custom_rules WHERE connection_id=?
+                AND enabled=1 AND interval_seconds IS NOT NULL AND json_extract(spec,'$.engine')='finance'
+                AND json_extract(spec,'$.form')='internal' ORDER BY rowid""",(connection,)).fetchall()
+
     def import_excel(self, owner, filename, content, *, demo_scenario=None, project="Личное", replace=None,
-                     preview=False, repair_token=None):
+                     preview=False, repair_token=None, session=None):
         repair = None
         if repair_token is not None and not re.fullmatch(r"[a-f0-9]{64}", repair_token):
             raise ValueError("Сначала выбери исправление в предпросмотре.")
@@ -825,10 +851,17 @@ class State:
                 if preview or repair_token is not None:
                     from .file_preview import compare_files
                     from .file_repair import propose
+                    if preview:
+                        plans=self._review_plans(owner,session,connection_id,previous)
                     comparison = compare_files(previous, path, sheets)
                     repair = propose(previous, path, sheets, comparison, replace, profile["_excel_sha256"])
                     if preview:
+                        if plans:
+                            from .internal_calculations import forecast
+                            comparison["internal"]=forecast(self.source_profile(owner,profile),plans)
                         path.unlink(missing_ok=True)
+                        if plans!=self._review_plans(owner,session,connection_id,previous):
+                            raise RequestError(409,"Изменились активные расчёты. Повтори сравнение.")
                         if repair:
                             comparison["repair"] = repair
                         return comparison
@@ -848,8 +881,9 @@ class State:
                 version["duplicates_removed"] = repair["removed"]
             profile["versions"] = history[-19:] + [version]
             with self.transaction() as db:
+                db.execute("BEGIN IMMEDIATE")
+                self._import_session(db,owner,session)
                 if previous:
-                    db.execute("BEGIN IMMEDIATE")
                     self.require_idle(db, owner, connection_id)
                     changed = db.execute("""
                         UPDATE connections SET profile=? WHERE id=? AND user_id=?
@@ -875,11 +909,11 @@ class State:
                     connection_id = db.execute(
                         "INSERT INTO connections (user_id, profile) VALUES (?, ?)", (owner, json.dumps(profile)),
                     ).lastrowid
-                self.audit(db, owner, kind, "imported", filename, len(sheets), version["rows"])
+                self.audit(db, owner, kind, "imported", f"{kind.upper()} №{connection_id}", len(sheets), version["rows"])
         except Exception:
             path.unlink(missing_ok=True)
             with self.transaction() as db:
-                self.audit(db, owner, kind, "rejected", filename)
+                self.audit(db, owner, kind, "rejected")
             raise
         if previous:
             Path(previous["_sandbox_path"]).unlink(missing_ok=True)
@@ -907,8 +941,8 @@ class State:
             profile = json.loads(row[0])
             if remove and profile["engine"] == "duckdb":
                 self.require_idle(db, owner, key)
-                self.audit(db, owner, profile["label"].rsplit(".", 1)[-1].lower(),
-                           "removed", profile["label"])
+                kind=profile["label"].rsplit(".", 1)[-1].lower()
+                self.audit(db,owner,kind,"removed",f"{kind.upper()} №{key}")
             if remove:
                 db.execute("DELETE FROM connections WHERE id = ? AND user_id = ?", (key, owner))
         source = self.source_profile(owner, profile)
@@ -922,6 +956,7 @@ FILES = {
     "/file_preview.mjs": (STATIC / "file_preview.mjs", "text/javascript; charset=utf-8"),
     "/workspace.mjs": (STATIC / "workspace.mjs", "text/javascript; charset=utf-8"),
     "/finance.mjs": (STATIC / "finance.mjs", "text/javascript; charset=utf-8"),
+    "/internal_reports.mjs": (STATIC / "internal_reports.mjs", "text/javascript; charset=utf-8"),
     "/one_c_files.mjs": (STATIC / "one_c_files.mjs", "text/javascript; charset=utf-8"),
     "/one_c_demo.mjs": (STATIC / "one_c_demo.mjs", "text/javascript; charset=utf-8"),
     "/custom_rules.mjs": (STATIC / "custom_rules.mjs", "text/javascript; charset=utf-8"),
@@ -1138,7 +1173,9 @@ class WorkspaceRequest:
             raise ValueError("Укажи название проекта длиной до 128 символов.")
         result = state.import_excel(user[0], filename, content, project=project, preview=preview,
                                     repair_token=self.headers.get("X-DataGuard-Repair", "") if repair else None,
-                                    replace=self.headers.get("X-DataGuard-Replace"))
+                                    replace=self.headers.get("X-DataGuard-Replace"),session=session_hash(self.token()))
+        if state.user(self.token())!=user:
+            raise RequestError(401,"Сессия завершена. Войди снова.")
         return self.json(200 if preview else 201, result)
 
     def download_parquet(self, owner, job_id):
@@ -1235,7 +1272,8 @@ class WorkspaceRequest:
             if scenario not in SCENARIOS:
                 raise RequestError(404, "Сценарий не найден.")
             label, table = SCENARIOS[scenario]
-            source = state.import_excel(owner, label + ".xlsx", demo_workbook(scenario), demo_scenario=scenario)
+            source = state.import_excel(owner, label + ".xlsx", demo_workbook(scenario), demo_scenario=scenario,
+                                        session=session_hash(self.token()))
             return self.json(201, {"id": source["id"], "table": table, "label": label})
         if path == "/api/monitor-demo/stage" and body is not None:
             profile = state.connection(owner, body.get("id"))

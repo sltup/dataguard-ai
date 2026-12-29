@@ -23,6 +23,41 @@ def observations(result):
 
 
 class InternalControls(unittest.TestCase):
+    def test_trace_explains_the_gap_and_wrong_inputs_cannot_masquerade_as_a_confirmed_method(self):
+        m=observations(run("margin"))["M-01"]
+        self.assertEqual(m["drivers"]["pool_net_kg"],"320.0")
+        self.assertEqual(m["drivers"]["pool_gross_kg"],"360.0")
+        self.assertEqual(m["drivers"]["before_returns"],"800.00")
+        b=demo.tables("margin","fault")
+        # A compensating error leaves margin and the top-level identity unchanged.
+        b["margin_report"][0].update(net_sales="9601",goods_cost="5601")
+        row=observations(ic.evaluate("margin",b,DAY,include_rows=True))["M-01"]
+        self.assertTrue(row["different"])
+        self.assertFalse(row["causes"])
+        t=observations(run("treasury"))["T-01"]
+        self.assertEqual(t["posting_effect"],[{"start":"2025-12-11","until":"2025-12-16","days":5,
+            "principal_delta":"1825000.00","interest_delta":"2500.00"}])
+        self.assertEqual(t["alternative_totals"]["posting_date"],"26200.00")
+        f=observations(run("credit"))["F-01"]
+        self.assertEqual(f["components"]["year_2"],"1005.00")
+        self.assertEqual([x["outside_first_year"] for x in f["scenarios"]],["588.00","2256.00"])
+        self.assertEqual(f["alternative_totals"]["prior_horizon"],"1500.00")
+        self.assertEqual(f["alternative_totals"]["no_survival"],"2550.00")
+        self.assertEqual(f["stage_drivers"],["dpd"])
+        self.assertEqual(observations(run("credit"))["F-03"]["stage_drivers"],["default"])
+        for case in EXPECTED:
+            data=ic.evaluate(case,demo.tables(case,"fault"),DAY)
+            self.assertNotIn("alternative_totals",str(data))
+
+    def test_rate_and_both_payment_dates_split_the_counterfactual_without_assuming_one_delay(self):
+        b=demo.tables("treasury","normal")
+        b["treasury_events"][0]["posting_date"]="2025-12-19"
+        row=observations(ic.evaluate("treasury",b,DAY,include_rows=True))["T-01"]
+        self.assertFalse(row["causes"])
+        self.assertEqual([s["days"] for s in row["posting_effect"]],[5,3])
+        self.assertEqual([s["interest_delta"] for s in row["posting_effect"]],["2500.00","2100.00"])
+        self.assertEqual(row["alternative_totals"]["posting_date"],"28300.00")
+
     def test_partial_only_blocks_dependent_groups_and_preserves_known_anomaly_during_monitoring(self):
         b=demo.tables("credit","fault")
         expected=ic.evaluate("credit",b,DAY)["baseline"]

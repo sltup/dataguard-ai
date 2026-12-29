@@ -150,6 +150,7 @@ def finding(key,actual,expected,models,components,steps,review,*,visible,extra=(
         deviations.append("target")
     return dict(object=key,expected=fmt(expected),reported=fmt(actual),gap=fmt(actual-expected),
                 components={k:fmt(x) for k,x in components.items()},steps=steps,review=review,
+                alternative_totals={key:fmt(value) for key,value in models.items()},
                 visible=bool(visible),different=bool(deviations or not visible),deviations=deviations,
                 **explain(actual,expected,models),**kwargs)
 
@@ -223,6 +224,9 @@ def _margin(rows,start,end):
                 options[field]=allocate(pool,weights)
         booked={k:recorded(report[k],"logistics") for k in keys}
         pool_ok=sum(booked.values())==pool
+        matching={field for field,values in options.items() if values==booked}
+        gross_kg=sum(amounts[k]["gross_weight"] for k in keys)
+        net_kg=sum(amounts[k]["net_weight"] for k in keys)
         for k in sorted(keys):
             a=amounts[k]
             net=a["net_sales"]-a["goods_cost"]
@@ -233,9 +237,10 @@ def _margin(rows,start,end):
             declared={field:recorded(report[k],field) for field in parts}
             actual=recorded(report[k],"margin")
             visible=pool_ok and actual==declared["net_sales"]-declared["goods_cost"]-declared["rebate"]-booked[k]
-            alternatives={field:base-v[k] for field,v in options.items()
-                          if field!="net_weight" and v==booked and visible}
-            if declared["rebate"]==a["gross_rebate"] and booked==options["net_weight"] and visible:
+            reliable=visible and declared["net_sales"]==a["net_sales"] and declared["goods_cost"]==a["goods_cost"]
+            alternatives={field:base-options[field][k] for field in sorted(matching)
+                          if field!="net_weight" and reliable and declared["rebate"]==a["rebate"]}
+            if declared["rebate"]==a["gross_rebate"] and "net_weight" in matching and reliable:
                 alternatives["gross_rebate"]=net-a["gross_rebate"]-booked[k]
             output.append(finding(k,actual,expected,alternatives,parts,
                 ["Привязать возвраты к продажам","Проверить порог ретробонуса после возвратов",
@@ -244,6 +249,8 @@ def _margin(rows,start,end):
                 "Проверьте расчёт по всем договорам пула до повторного закрытия.",
                 visible=visible,extra=[name for name in parts if parts[name]!=declared[name]],
                 drivers=dict(gross_kg=str(a["gross_weight"]),net_kg=str(a["net_weight"]),
+                             pool_gross_kg=str(gross_kg),pool_net_kg=str(net_kg),
+                             before_returns=fmt(options["gross_weight"][k]),
                              allocated=fmt(booked[k]),pool=fmt(pool))))
     return output
 
@@ -311,8 +318,22 @@ def _treasury(rows,start,end):
         other=360 if basis==365 else 365
         models={"basis_"+str(other):calculate(divide=other)[0],
                 "closing_rate":calculate(fixed=rates[-1][-1])[0],"opening_rate":calculate(fixed=rates[0][-1])[0]}
+        effect=[]
         try:
             models["posting_date"]=calculate(posting=True)[0]
+            changes=Counter()
+            for value,post,change in movements[k]:
+                changes[post]+=change
+                changes[value]-=change
+            points=sorted(set(changes)|{a for a,_,_ in rates}|{end})
+            delta=ZERO
+            for left,right in zip(points,points[1:]):
+                delta+=changes[left]
+                if delta:
+                    days=(right-left).days
+                    rate=next(r for a,b,r in rates if a<=left<b)+spread
+                    effect.append(dict(start=left.isoformat(),until=right.isoformat(),days=days,
+                                       principal_delta=fmt(delta),interest_delta=fmt(delta*rate*days/basis)))
         except Incomplete:
             pass  # An impossible counterfactual is not a candidate.
         published=report[k]
@@ -328,7 +349,7 @@ def _treasury(rows,start,end):
             ["Установить даты смены ставки и остатка","Рассчитать проценты за каждый интервал",
              "Округлить один раз за месяц","Сверить оплату и задолженность по процентам"],
             "Сопоставьте дату валютирования с датой проводки. Проверьте договорную базу дней и историю индекса.",
-            visible=visible,extra=flags,segments=segments,basis=basis))
+            visible=visible,extra=flags,segments=segments,basis=basis,posting_effect=effect))
     return output
 
 
@@ -350,8 +371,9 @@ def _credit(rows,start,end):
         dpd=integer(f,"days_past_due",0,36500)
         watch=flag(f,"watchlist")
         default=flag(f,"defaulted")
-        significant=dpd>=30 or watch or (original>0 and today>=2*original)
-        stage=3 if default else 2 if significant else 1
+        flags=["default"] if default else [label for label,flagged in (
+            ("dpd",dpd>=30),("watchlist",watch),("pd",original>0 and today>=2*original)) if flagged]
+        stage=3 if default else 2 if flags else 1
         previous=integer(f,"opening_stage",1,3)
         rate=num(f,"eir",0,3)
         gross=num(f,"gross_exposure",0)
@@ -363,6 +385,7 @@ def _credit(rows,start,end):
         for scenario,w in sorted(weights.items()):
             survival=ONE
             value=ZERO
+            outside=ZERO
             for y in range(1,term+1):
                 row=curves.get((k,scenario,str(y)))
                 need(row is not None,"Для каждого сценария нужна полная годовая траектория без пропущенных лет.")
@@ -379,6 +402,8 @@ def _credit(rows,start,end):
                     conditional=ead*pd*lgd
                     marginal=conditional*survival
                     parts["year_"+str(y)]+=w*marginal/discount
+                    if y>1:
+                        outside+=marginal/discount
                     if stage==2 or y==1:
                         value+=marginal/discount
                         naive+=w*conditional/discount
@@ -386,7 +411,8 @@ def _credit(rows,start,end):
                     survival*=ONE-pd
             weighted+=w*value
             flat+=value/len(weights)
-            scenarios.append(dict(scenario=scenario,weight=str(w),discounted=fmt(value),contribution=fmt(w*value)))
+            scenarios.append(dict(scenario=scenario,weight=str(w),discounted=fmt(value),
+                                  outside_first_year=None if default else fmt(outside),contribution=fmt(w*value)))
         if default:
             expected=max(ZERO,gross-weighted)
             components={"present_recoveries":weighted,"gross_exposure":gross}
@@ -409,7 +435,7 @@ def _credit(rows,start,end):
              "Применить веса сценариев и округлить итог","Сопоставить результат с движением резерва"],
             "Проверьте дату смены стадии и горизонт в расчётном задании. Сверьте период кривых, веса и ставку.",
             visible=visible,extra=["stage"] if stage!=reported_stage else [],stage=stage,
-            reported_stage=reported_stage,previous_stage=previous,scenarios=scenarios))
+            reported_stage=reported_stage,previous_stage=previous,stage_drivers=flags,scenarios=scenarios))
     need(used==len(curves),"Проверьте период кривых. Есть лишние годы или неоднозначные ключи.")
     return output
 
@@ -529,7 +555,7 @@ def evaluate(case,tables,day,*,include_rows=False,baseline=None):
     if visible=="match" and failed:
         details.append("Контрольные итоги совпали, расхождение найдено внутри расчёта.")
     for name,n in sorted(guesses.items()):
-        details.append(f"Возможная причина у {n} объектов — {CAUSES[name].lower()}.")
+        details.append(f"Гипотеза «{CAUSES[name]}» воспроизводит сумму в отчёте. Совпадений — {n}.")
     if any(r["ambiguous"] for r in result):
         details.append("Несколько вариантов дают ту же сумму. Требуется сверка исходных условий.")
     details.extend(notes)
@@ -575,3 +601,20 @@ def run(profile,table,spec,*,include_rows=False):
             cells-=len(rows)*len(keys)
             data[role]=[dict(zip(keys,row,strict=True)) for row in rows]
     return evaluate(case,data,spec["day"],include_rows=include_rows,baseline=spec.get("baseline"))
+
+
+def forecast(profile,plans):
+    """Dry run of already approved calculations. Never mutate stored checks or incident state."""
+    estimates=[]
+    for _,table,raw in plans:
+        spec=json.loads(raw)
+        case=spec["link"]
+        row=dict(case=case,day=spec["day"],summary=TITLES[case])
+        try:
+            result=run(profile,table,spec)
+            row.update({k:result[k] for k in ("status","incomplete","differences","detail")})
+        except Exception:
+            row.update(status="unknown",incomplete=True,differences=0,
+                       detail="Не удалось выполнить пробный расчёт. Проверьте состав листов.")
+        estimates.append(row)
+    return estimates
