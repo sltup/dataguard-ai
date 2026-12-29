@@ -825,7 +825,7 @@ class State:
                 raise ValueError("Некорректная версия подключения.")
             connection_id = int(match[1])
             previous = self.connection(owner, connection_id)
-            if (previous["engine"] != "duckdb" or previous.get("_monitor_demo")
+            if (previous["engine"] != "duckdb" or previous.get("_monitor_demo") or previous.get("derived")
                     or match[2] != file_revision(previous)):
                 raise RequestError(409, "Версия недоступна. Обнови страницу и проверь подключение.")
             if not previous["label"].lower().endswith("." + kind):
@@ -941,7 +941,7 @@ class State:
             profile = json.loads(row[0])
             if remove and profile["engine"] == "duckdb":
                 self.require_idle(db, owner, key)
-                kind=profile["label"].rsplit(".", 1)[-1].lower()
+                kind="mart" if profile.get("derived") else profile["label"].rsplit(".", 1)[-1].lower()
                 self.audit(db,owner,kind,"removed",f"{kind.upper()} №{key}")
             if remove:
                 db.execute("DELETE FROM connections WHERE id = ? AND user_id = ?", (key, owner))
