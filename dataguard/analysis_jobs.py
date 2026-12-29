@@ -119,10 +119,14 @@ class AnalysisJobs:
                    for conn in connections}
         return {("owner", owner), *(("source", *source) for source in sources)}
 
-    @contextmanager
     def monitor_slot(self, owner, profile, connection_id):
         """Never hold the queue lock during I/O or wait on a busy coordinator."""
-        scopes = self.scopes(owner, dict(profile, id=connection_id))
+        return self.monitor_slots(owner,dict(profile,id=connection_id))
+
+    @contextmanager
+    def monitor_slots(self, owner, *connections):
+        """Claim a set of related inputs together, without nested owner locks."""
+        scopes = self.scopes(owner,*connections)
         with self.condition:
             acquired = not self.closing and scopes.isdisjoint(self.active_scopes)
             if acquired:

@@ -4,6 +4,47 @@ from io import StringIO
 
 from . import reporting_rules as rules
 
+MAP_SHEETS=("Отчёт","Продажи","Прочие")
+MAP_DAY="2025-12-31"
+
+
+def map_workbook():
+    """Three ledgers, a compensated subtotal and one departure from an unlabelled pricing formula."""
+    from decimal import Decimal
+    from io import BytesIO
+    from random import Random
+    from openpyxl import Workbook
+    rng=Random(81)
+    book=Workbook(write_only=True)
+    report,sales,other=[book.create_sheet(title=name) for name in MAP_SHEETS]
+    headers=["entity_id","date","unit","currency","reporting_standard","version"]
+    report.append([*headers,"r2100","r2200","r2300","Комиссия"])
+    sales.append([*headers,"r2110","r2120","r2210","r2220","Объём","Тариф","Скидка"])
+    other.append([*headers,"code","amount"])
+    for i in range(120):
+        context=[f"demo-{i+1:03d}",MAP_DAY,"thousands","RUB","РСБУ","close-1"]
+        volume=rng.randrange(150,850)
+        tariff=Decimal(rng.randrange(5,35))/100
+        discount=Decimal(rng.randrange(1,21))/100
+        fee=volume*tariff*(1-discount)
+        revenue=rng.randrange(400,2000)
+        cost=rng.randrange(180,390)
+        distribution=rng.randrange(10,55)
+        overhead=rng.randrange(5,65)
+        additional=[rng.randrange(1,80),rng.randrange(1,60),-rng.randrange(1,90),
+                    rng.randrange(1,50),-rng.randrange(3,80)]
+        if i==0:
+            revenue,cost,distribution,overhead,additional=340,220,15,35,[4,1,-7,35,-20]
+        gross=revenue-cost
+        operating=gross-distribution-overhead
+        report.append([*context,gross+(40 if i==0 else 0),operating,operating+sum(additional),fee+(7 if i==0 else 0)])
+        sales.append([*context,revenue,-cost,-distribution,-overhead,volume,tariff,discount])
+        for key,value in zip(("2310","2320","2330","2340","2350"),additional,strict=True):
+            other.append([*context,key,value])
+    target=BytesIO()
+    book.save(target)
+    return target.getvalue()
+
 LABELS={
     "entity_id":"Организация или группа","item_id":"Объект или класс","period_start":"Начало периода",
     "date":"Дата отчёта","unit":"Единица измерения","currency":"Валюта","version":"Версия отчёта",

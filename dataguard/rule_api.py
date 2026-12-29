@@ -1,11 +1,13 @@
 """Owner-bound, short-lived rule proposals and explicit monitoring consent."""
 
 import base64
+from contextlib import ExitStack,closing
+import hmac
 import json
 import os
 import sqlite3
 import time
-from datetime import date,timedelta
+from datetime import date,datetime,timedelta,timezone
 from typing import Literal
 from uuid import uuid4
 
@@ -84,6 +86,22 @@ class InternalReport(Source):
 class InternalDemo(Body):
     case: Calculation
     version: Literal["normal","fault","partial"]
+
+
+class ReportInput(Source):
+    aliases: dict[str,str] = Field(default_factory=dict,max_length=128,repr=False)
+
+
+class ReportMap(Body):
+    sources: list[ReportInput] = Field(min_length=1,max_length=8)
+    day: str = Field(min_length=10,max_length=10)
+    standard: Literal["rsbu","ifrs_ru"]
+    organization: Literal["commercial","nonprofit"]
+    as_of: str | None = Field(default=None,max_length=42)
+    include_rows: bool = False
+    limit: int = Field(default=10,ge=1,le=25)
+    offset: int = Field(default=0,ge=0,le=200000)
+    snapshot: str | None = Field(default=None,pattern=r"^[a-f0-9]{64}$",repr=False)
 
 
 class FinancialReport(Source):
@@ -474,6 +492,75 @@ def install_rule_routes(app, server, owner, error):
             draft=create_draft(user,body,stored,spec)
         return dict(result=result,policy=ic.policy(body.case),summary=spec["summary"],
                     scope=spec["scope"],token=draft.get("token"))
+
+    @app.get("/api/rules/finance-map-fields")
+    def finance_map_fields(request: Request):
+        from .report_map import allowed_fields
+        owner(request)
+        return dict(fields=allowed_fields())
+
+    @app.get("/api/rules/finance-map-example")
+    def finance_map_example(request: Request):
+        from .reporting_examples import MAP_SHEETS,MAP_DAY,map_workbook
+        user=owner(request)
+        data=map_workbook()
+        if owner(request)!=user:
+            raise error(403,"Доступ изменился.")
+        return dict(synthetic=True,day=MAP_DAY,sheets=MAP_SHEETS,xlsx=base64.b64encode(data).decode("ascii"))
+
+    @app.post("/api/rules/finance-map")
+    def finance_map(request: Request,body: ReportMap):
+        from . import report_map as mapping
+        user=owner(request)
+        if (len({(p.id,p.table) for p in body.sources})!=len(body.sources)
+                or body.offset and (not body.snapshot or not body.include_rows)
+                or body.snapshot and not body.as_of):
+            raise error(400,"Проверьте выбранные листы и параметры страницы.")
+        try:
+            mapping._calendar(body.day)
+        except ValueError:
+            raise error(400,"Укажите корректную дату отчёта.") from None
+        point=mapping._instant(body.as_of) if body.as_of is not None else datetime.now(timezone.utc)
+        def versions():
+            saved={}
+            with state.transaction() as db:
+                db.execute("BEGIN")
+                for cid in sorted({p.id for p in body.sources}):
+                    row=db.execute("SELECT profile FROM connections WHERE user_id=? AND id=?",(user,cid)).fetchone()
+                    if not row:
+                        raise error(404,"Подключение не найдено.")
+                    saved[cid]=row[0]
+            return saved
+        stored=versions()
+        profiles={cid:dict(state.source_profile(user,json.loads(raw)),id=cid) for cid,raw in stored.items()}
+        if (any(p["engine"]!="duckdb" for p in profiles.values()) or
+                len({p.get("project") or "Личное" for p in profiles.values()})!=1):
+            raise error(400,"Выберите загруженные витрины одного проекта.")
+        query=body.model_dump(exclude={"snapshot","include_rows","offset","limit","as_of"})
+        revisions=[(cid,profile["_sandbox_key"]) for cid,profile in profiles.items()]
+        signature=json.dumps([user,query,point.isoformat(),revisions],sort_keys=True).encode()
+        snapshot=hmac.digest(server.schema_key,signature,"sha256").hex()
+        if body.snapshot and not hmac.compare_digest(snapshot,body.snapshot):
+            raise error(409,"Набор данных или настройки изменились. Соберите карту заново.")
+        with server.jobs.monitor_slots(user,*profiles.values()) as acquired,ExitStack() as stack:
+            if not acquired:
+                raise error(409,"Витрина занята. Повторите проверку позже.")
+            sheets=[]
+            for entry in body.sources:
+                profile=profiles[entry.id]
+                item=next((s for s in profile["sheets"] if entry.table==s["table"]),None)
+                if not item or not item.get("headers"):
+                    raise error(400,"Выберите существующий лист, для которого известны поля.")
+                columns=item["headers"]
+                rows=stack.enter_context(closing(mapping.workbook_rows(profile,entry.table,columns)))
+                sheets.append(mapping.Sheet(columns,rows,entry.aliases))
+            result=mapping.combine(sheets,standard=body.standard,organization=body.organization,
+                day=body.day,as_of=point.isoformat(),include_rows=body.include_rows,limit=body.limit,offset=body.offset)
+        if owner(request)!=user:
+            raise error(403,"Доступ изменился.")
+        if versions()!=stored:
+            raise error(409,"Один из источников изменился. Соберите карту заново.")
+        return dict(result,snapshot=snapshot)
 
     @app.post("/api/rules/finance-scope")
     def finance_scope(request: Request,body: Source):

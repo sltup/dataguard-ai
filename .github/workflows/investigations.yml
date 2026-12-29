@@ -45,8 +45,8 @@ jobs:
       - run: python -m unittest discover -s tests -p test_casebook.py
       - run: python -m unittest discover -s tests -p test_control_examples.py
       - run: python -m unittest discover -s tests -p test_rfsd_download.py
-      - run: python -m unittest discover -s tests -p test_report_benchmark.py
-      - run: python -m unittest discover -s tests -p test_report_links.py
+      - run: python -m unittest discover -s tests -p 'test_report_*.py'
+      - run: python -m unittest discover -s tests -p test_cash_backtest.py
       - run: python -m unittest discover -s tests -p 'test_statement_*.py'
       - run: python -m unittest discover -s tests -p 'test_reporting_*.py'
       - run: python -m unittest discover -s tests -p 'test_internal_*.py'
