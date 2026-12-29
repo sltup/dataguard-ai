@@ -957,6 +957,7 @@ FILES = {
     "/workspace.mjs": (STATIC / "workspace.mjs", "text/javascript; charset=utf-8"),
     "/finance.mjs": (STATIC / "finance.mjs", "text/javascript; charset=utf-8"),
     "/internal_reports.mjs": (STATIC / "internal_reports.mjs", "text/javascript; charset=utf-8"),
+    "/report_map.mjs": (STATIC / "report_map.mjs", "text/javascript; charset=utf-8"),
     "/one_c_files.mjs": (STATIC / "one_c_files.mjs", "text/javascript; charset=utf-8"),
     "/one_c_demo.mjs": (STATIC / "one_c_demo.mjs", "text/javascript; charset=utf-8"),
     "/custom_rules.mjs": (STATIC / "custom_rules.mjs", "text/javascript; charset=utf-8"),

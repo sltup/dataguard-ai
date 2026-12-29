@@ -5,6 +5,7 @@ import { setupOneC } from "./one_c_demo.mjs";
 import { openSchema, setupRules, setupCashXML } from "./custom_rules.mjs";
 import { setupFinance } from "./finance.mjs";
 import { setupInternalReports } from "./internal_reports.mjs";
+import { setupReportMap } from "./report_map.mjs";
 import { setupInvestigations } from "./investigations.mjs";
 import { incidentCategory, attemptLabel, condition, historyStrip, renderBudget, renderDebt, renderSales, renderOverview, overviewStats, tip } from "./monitor_dashboard.mjs";
 import { setupAgentPanel } from "./agent_panel.mjs";
@@ -20,12 +21,14 @@ const riskForm = el("portfolio-risk-form");
 const retryForm = el("job-retry");
 const monitorSettings = el("monitor-settings");
 const selection = el("pick-connection");
+async function afterWorkbook(id) {
+  await refreshConnections(id);
+  await refreshExcelLog();
+}
+const reportMap = setupReportMap({view:document,api,imported:afterWorkbook});
 const internalReports = setupInternalReports({
   view:document, api, refresh:refreshMonitorList,
-  imported:async id => {
-    await refreshConnections(id);
-    await refreshExcelLog();
-  },
+  imported:afterWorkbook,
   selectBook:id => {
     if (!signedIn || !connections.some(p=>p.id===id&&p.revision)) return;
     selection.value=String(id);
@@ -200,6 +203,7 @@ async function perform(task, pending = "Загружаю…") {
 function showAccount(username) {
   connectionRevision++;
   internalReports.clear();
+  reportMap.clear();
   signedIn = Boolean(username);
   highlightSection();
   el("signed-out").hidden = Boolean(username);
@@ -643,6 +647,7 @@ async function refreshConnections(preferred) {
   if (!signedIn || revision !== connectionRevision) return;
   connections = profiles;
   internalReports.sources(profiles,preferred);
+  reportMap.sources(profiles);
   el("stat-connections").textContent = String(connections.length);
   investigations.sources(connections);
   agentPanel.setSources(connections);

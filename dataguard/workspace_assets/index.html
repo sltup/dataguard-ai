@@ -355,6 +355,64 @@
               </div>
             </div>
           </section>
+          <details class="card map-panel" id="report-map">
+            <summary><svg class="ui-icon" aria-hidden="true"><use href="#i-layers"/></svg>
+              <span><strong>Карта показателей</strong><small>Связать витрины проекта и найти скрытые отклонения</small></span>
+            </summary>
+            <div class="map-body">
+              <div class="map-lead"><div><h2>Из чего сложился итог</h2>
+                <p>Выбери до восьми листов одного проекта. Мы сопоставим организации, периоды, валюты, единицы измерения и редакции.</p></div>
+                <button class="secondary" type="button" id="map-demo">Создать пример на 120 компаний</button>
+              </div>
+              <p class="hint">В примере три листа с вымышленными данными. Книга сохранится в твоей песочнице. Мониторинг не запускается.</p>
+              <div class="map-select">
+                <label>Проект<select id="map-project"></select></label>
+                <label>Стандарт<select id="map-standard">
+                  <option value="">Выбери стандарт</option>
+                  <option value="rsbu">РСБУ</option><option value="ifrs_ru">МСФО · РФ</option>
+                </select></label>
+                <label>Организация<select id="map-org">
+                  <option value="commercial">Коммерческая</option><option value="nonprofit">НКО</option>
+                </select></label>
+                <label>Дата отчёта<input id="map-day" type="date" required></label>
+              </div>
+              <div id="map-sheets" aria-label="Листы проекта"></div>
+              <details id="map-options">
+                <summary>Версии и названия полей</summary>
+                <div class="map-select">
+                  <label>Что было известно на момент<input id="map-moment" type="datetime-local" step="1"></label>
+                  <p class="hint">Укажи своё местное время. Если оставить поле пустым, используем время запроса. Для истории нужны обе границы периода.</p>
+                </div>
+                <p class="hint">Привязки действуют только для этого разбора. Например, поле «Продажи» можно сопоставить с r2110.</p>
+                <div class="map-select">
+                  <label>Колонка<select id="map-from"></select></label>
+                  <label>Назначение<input id="map-to" list="map-fields" maxlength="64" autocomplete="off" placeholder="Например, r2110"></label>
+                  <datalist id="map-fields"></datalist>
+                  <button class="secondary" type="button" id="map-add">Связать поле</button>
+                </div>
+                <div id="map-bindings" class="actions"></div>
+              </details>
+              <div class="actions">
+                <button class="primary" type="button" id="map-run">Собрать карту</button>
+                <span id="map-note" role="status"></span>
+              </div>
+              <div id="map-summary"></div>
+              <div id="map-insights"></div>
+              <div id="map-pagination" class="actions" hidden>
+                <button type="button" id="map-show" class="secondary">Показать суммы по объектам</button>
+                <button type="button" id="map-prev" class="secondary" hidden>Назад</button>
+                <span id="map-position"></span>
+                <button type="button" id="map-next" class="secondary" hidden>Вперёд</button>
+                <button type="button" id="map-hide" class="secondary" hidden>Скрыть данные</button>
+              </div>
+              <div id="map-row"></div>
+              <div id="map-catalog" hidden>
+                <label>Найти показатель<input id="map-find" type="search" placeholder="Код, название или входящее поле"></label>
+                <div id="map-metrics"></div>
+                <button class="secondary" type="button" id="map-more" hidden>Ещё показатели</button>
+              </div>
+            </div>
+          </details>
           <div class="connection-grid">
             <section class="card connection-panel">
               <div class="panel-header"><div><h2>Проверить витрину</h2><p id="connection-recap">Добавь подключение для начала.</p></div></div>
