@@ -331,6 +331,9 @@ def standards(profile,table):
 
 
 def run(profile,table,spec):
+    if spec["form"]=="internal":
+        from .internal_calculations import run as reconstruct
+        return reconstruct(profile,table,spec)
     standard=reporting_scope.resolve(spec["form"],spec.get("standard"))
     selection=None
     with _sandbox(profile,table) as (db,fields):

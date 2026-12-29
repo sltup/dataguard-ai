@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 import time
+from datetime import date,timedelta
 from typing import Literal
 from uuid import uuid4
 
@@ -70,6 +71,19 @@ class Document(Body):
 class Source(Body):
     id: int = Field(gt=0, lt=2**63)
     table: str = Field(min_length=1, max_length=256)
+
+
+Calculation=Literal["margin","treasury","credit"]
+
+
+class InternalReport(Source):
+    case: Calculation
+    day: str = Field(min_length=10,max_length=10)
+
+
+class InternalDemo(Body):
+    case: Calculation
+    version: Literal["normal","fault","partial"]
 
 
 class FinancialReport(Source):
@@ -426,6 +440,40 @@ def install_rule_routes(app, server, owner, error):
             if not db.execute("SELECT 1 FROM connections WHERE id=? AND user_id=? AND profile=?",
                               (body.id,user,stored)).fetchone():
                 raise error(409,"Источник изменился. Откройте предпросмотр заново.")
+
+    @app.post("/api/rules/internal-demo")
+    def internal_demo(request: Request,body: InternalDemo):
+        from . import internal_calculations as ic,internal_examples as examples
+        user=owner(request)
+        data=examples.tables(body.case,body.version)
+        result=ic.evaluate(body.case,data,examples.DAY,include_rows=True)
+        result.pop("baseline")
+        xlsx=examples.workbook(body.case,body.version)
+        if owner(request)!=user:
+            raise error(403,"Доступ изменился.")
+        return dict(case=body.case,version=body.version,day=examples.DAY,synthetic=True,policy=ic.policy(body.case),
+                    result=result,xlsx=base64.b64encode(xlsx).decode("ascii"),
+                    sources=[dict(table=name,columns=list(rows[0]),rows=rows) for name,rows in data.items()])
+
+    @app.post("/api/rules/internal")
+    def internal_preview(request: Request,body: InternalReport):
+        from . import internal_calculations as ic
+        user,stored,profile=finance_source(request,body)
+        spec=dict(engine="finance",form="internal",link=body.case,day_column="date",day=body.day,
+                  report_date=body.day,boundary_ok=True,summary=ic.TITLES[body.case],
+                  scope=f"Внутренняя методика · {body.day} · {ic.REVISION}")
+        with server.jobs.monitor_slot(user,profile,body.id) as acquired:
+            if not acquired:
+                raise error(409,"Подключение занято. Повторите проверку позже.")
+            result=ic.run(profile,body.table,spec,include_rows=True)
+        check_finance_source(request,user,body,stored)
+        spec.update(baseline=result.pop("baseline"),valid_from=body.day[:7]+"-01",
+                    valid_to=(date.fromisoformat(body.day)+timedelta(days=1)).isoformat())
+        draft={}
+        if result["checks"] and not result["incomplete"]:
+            draft=create_draft(user,body,stored,spec)
+        return dict(result=result,policy=ic.policy(body.case),summary=spec["summary"],
+                    scope=spec["scope"],token=draft.get("token"))
 
     @app.post("/api/rules/finance-scope")
     def finance_scope(request: Request,body: Source):

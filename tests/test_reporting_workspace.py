@@ -134,12 +134,39 @@ class ReportingWorkspace(unittest.TestCase):
         self.assertEqual(status,409)
         self.assertNotIn("counts",str(body))
 
+    def test_one_calculation_failure_does_not_invalidate_the_other_basis_or_expose_raw_details(self):
+        self.ready(self.mixed_inventory())
+        for standard in ("rsbu","ifrs_ru"):
+            query={**self.source,"form":"reporting","link":standard+".inventory",
+                   "organization":"commercial","day":DAY,"standard":standard}
+            draft=self.call("rules/finance",query,self.owner)[2]
+            body=dict(token=draft["token"],boundary_ok=True,interval_seconds=60,confirmed=True)
+            self.assertEqual(self.call("rules/confirm",body,self.owner)[0],200)
+        real=finance.run
+        def selective(profile,table,spec):
+            if spec["standard"]=="rsbu":
+                raise ValueError("private-message")
+            return real(profile,table,spec)
+        with patch.object(finance,"run",side_effect=selective):
+            self.server.rule_worker.check_due()
+        data=self.call("rules",cookie=self.owner)[2]
+        self.assertEqual({row["standard"]:row["status"] for row in data},{"rsbu":"error","ifrs_ru":"breach"})
+        self.assertNotIn("private-message",str(data))
+        events=self.call("monitor/incidents",cookie=self.owner)[2]
+        self.assertNotIn("private-message",str(events))
+        self.assertCountEqual([e["code"].split(":")[0] for e in events],["rule_unavailable","report_difference"])
+
+    @staticmethod
+    def mixed_inventory():
+        return ("entity_id;item_id;reporting_standard;date;period_start;unit;perimeter;measurement;cost;nrv;carrying_amount\n"
+                "demo-x;sku-001;РСБУ;2025-12-31;2025-01-01;thousands;separate;lower_cost_nrv;900;890;891\n"
+                "demo-x;sku-001;МСФО РФ;2025-12-31;2025-01-01;thousands;consolidated;lower_cost_nrv;920;895;900\n")
+
     def test_commercial_dual_ledger_requires_two_consents_and_two_histories(self):
         from dataguard.workspace import file_revision
         from dataguard.reporting_rules import RULES
-        head="entity_id;item_id;reporting_standard;date;period_start;unit;perimeter;measurement;cost;nrv;carrying_amount\n"
-        raw=("demo-x;sku-001;РСБУ;2025-12-31;2025-01-01;thousands;separate;lower_cost_nrv;900;890;891\n"
-             "demo-x;sku-001;МСФО РФ;2025-12-31;2025-01-01;thousands;consolidated;lower_cost_nrv;920;895;900\n")
+        head,_,raw=self.mixed_inventory().partition("\n")
+        head+="\n"
         self.ready(head+raw)
         cards_api="rules/reporting"
         self.assertEqual(self.call(cards_api)[0],401)

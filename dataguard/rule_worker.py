@@ -88,7 +88,14 @@ class RuleWorker:
             args = (source, password, first["table_name"])
             if specs[0]["engine"] == "finance":
                 from .finance_controls import run
-                results = [run(source, first["table_name"], spec) for spec in specs]
+                results = []
+                for spec in specs:
+                    try:
+                        results.append(run(source, first["table_name"], spec))
+                    except Exception:
+                        # Independent calculations can use different rows and dictionaries.
+                        # Neither raw parser errors nor cells may reach incident history.
+                        results.append({"status":"error","detail":"Не удалось выполнить расчёт. Проверьте состав регистров."})
             else:
                 results = ([custom_rules.evaluate(*args, specs[0])] if len(specs) == 1
                            else custom_rules.evaluate_batch(*args, specs))
@@ -115,7 +122,7 @@ class RuleWorker:
             delay = min(86400, delay * 2 ** min(failures, 5))
         unknown = result["status"] in ("unknown", "error")
         conditions = {"rule_unavailable:" + token: unknown or result.get("incomplete",False)}
-        if spec.get("engine")=="finance" and spec.get("form") in ("links","reporting"):
+        if spec.get("engine")=="finance" and spec.get("form") in ("links","reporting","internal"):
             # Missing inputs cannot close an earlier discrepancy, including a one-unit difference.
             for key,code in (("rounding","report_rounding:"),("differences","report_difference:")):
                 if result.get(key) or not conditions["rule_unavailable:" + token]:
