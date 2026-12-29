@@ -7,6 +7,7 @@
   <title>DataGuard AI · Мои подключения</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/workspace.css">
+  <link rel="stylesheet" href="/diagram.css">
   <script type="module" src="/workspace.mjs"></script>
 </head>
 <body>
@@ -22,7 +23,80 @@
     <symbol id="i-swap" viewBox="0 0 24 24"><path d="M3 8h17l-4-4M21 16H4l4 4"/></symbol>
     <symbol id="i-bars" viewBox="0 0 24 24"><path d="M4 20V10h3v10zM11 20V4h3v16zM18 20v-7h3v7z"/></symbol>
     <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5M4 14v6h16v-6"/></symbol>
+    <symbol id="dg-graph" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><path d="M10 6h5a3 3 0 0 1 3 3v5M6 10v5a3 3 0 0 0 3 3h5"/></symbol>
+    <symbol id="dg-table" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 10h18M3 15h18M10 10v10"/></symbol>
+    <symbol id="dg-key" viewBox="0 0 24 24"><circle cx="7" cy="12" r="4"/><path d="M11 12h10m-3 0v4m-3-4v3"/></symbol>
+    <symbol id="dg-link" viewBox="0 0 24 24"><path d="M9 15l6-6m-4-2 2-2a4.25 4.25 0 0 1 6 6l-2 2M7 11l-2 2a4.25 4.25 0 0 0 6 6l2-2"/></symbol>
+    <symbol id="dg-arrange" viewBox="0 0 24 24"><path d="M5 8v-4h5m5 0h5v5M5 16v4h5m5 0h5v-5M9 9h6v6H9z"/></symbol>
+    <symbol id="dg-close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
+    <symbol id="dg-check" viewBox="0 0 24 24"><path d="m5 12 4 4 10-10"/></symbol>
+    <symbol id="dg-caret" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="dg-down" viewBox="0 0 24 24"><path d="M12 3v16m-7-6 7 7 7-7"/></symbol>
+    <symbol id="dg-alert" viewBox="0 0 24 24"><path d="M10 5 3 18q-1 2 2 2h14q3 0 2-2L14 5q-2-4-4 0zM12 9v4m0 3h.01"/></symbol>
+    <symbol id="dg-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4m8-4v4M8 15h2m4 0h2"/></symbol>
+    <symbol id="dg-amount" viewBox="0 0 24 24"><path d="M10 4 6 20m12-16-4 16M5 9h16M3 15h16"/></symbol>
+    <symbol id="dg-text" viewBox="0 0 24 24"><path d="M5 8V5h14v3M12 5v14m-4 0h8"/></symbol>
+    <symbol id="dg-rows" viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M3 6h1m-1 6h1m-1 6h1"/></symbol>
+    <symbol id="dg-drag" viewBox="0 0 24 24"><path stroke-width="3.3" d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01"/></symbol>
   </svg>
+  <dialog id="mart-dialog" class="dg-dialog" aria-labelledby="mart-title">
+    <header class="dg-bar">
+      <div class="dg-logo"><svg class="dg-icon" aria-hidden="true"><use href="#dg-graph"/></svg></div>
+      <div class="dg-brand"><small>DataGuard AI</small><h2 id="mart-title">Конструктор витрин</h2></div>
+      <label class="dg-project">Проект<select id="mart-project"></select></label>
+      <button id="mart-demo" type="button" class="dg-alt">Открыть пример</button>
+      <button id="mart-close" type="button" class="dg-icon-btn" aria-label="Закрыть конструктор"><svg class="dg-icon"><use href="#dg-close"/></svg></button>
+    </header>
+    <div class="dg-studio">
+      <section class="dg-canvas" aria-label="Схема соединений">
+        <div class="dg-tools">
+          <div class="dg-group">
+            <button type="button" id="mart-add" aria-expanded="false" aria-controls="mart-picker" class="dg-action"><span>+</span> Таблица</button>
+            <span id="mart-count"></span>
+          </div>
+          <div class="dg-group">
+            <button type="button" id="mart-arrange" title="Упорядочить таблицы" aria-label="Упорядочить таблицы" class="dg-icon-btn"><svg class="dg-icon"><use href="#dg-arrange"/></svg></button>
+            <div class="dg-zoom" id="mart-zoom"></div>
+          </div>
+        </div>
+        <section id="mart-picker" class="dg-popup" hidden>
+          <input type="search" id="mart-find" aria-label="Найти таблицу" placeholder="Файл или лист…">
+          <div id="mart-choices"></div>
+          <button type="button" class="dg-alt" id="mart-upload">Загрузить файл</button>
+        </section>
+        <div id="mart-screen" class="dg-screen" tabindex="0" aria-label="Схема. Перемещай таблицы за заголовок. Для масштаба используй плюс и минус, для возврата — ноль.">
+          <div id="mart-world" class="dg-world"></div>
+          <div id="mart-empty" class="dg-empty">
+            <div class="mart-mini" aria-hidden="true"><i></i><b></b><i></i></div>
+            <h3>Соедини таблицы по ключам</h3>
+            <p>Подтяни карточки друг к другу или выбери по полю в двух таблицах.</p>
+            <button type="button" id="mart-example" class="dg-action">Попробовать на договорах</button>
+            <small>Три учебных листа сохранятся в песочнице</small>
+          </div>
+        </div>
+        <div id="mart-tip" class="dg-tip"></div>
+        <div id="mart-mobile-focus" aria-label="Приблизить таблицу"></div>
+      </section>
+      <aside class="dg-aside" id="mart-inspector" aria-label="Параметры связи"></aside>
+    </div>
+    <section class="mart-data">
+      <div class="dg-data-head"><div class="dg-tabs">
+        <button id="mart-rows" type="button">Результат</button>
+        <button id="mart-effects" type="button">Влияние на суммы</button>
+        <button id="mart-projection" type="button">Колонки</button>
+        <button id="mart-standard" type="button">Стандарт</button>
+      </div>
+      <div id="mart-paging" class="dg-group"></div>
+      </div>
+      <div id="mart-grid"></div>
+    </section>
+    <footer class="dg-bottom">
+      <label>Имя витрины<input id="mart-name" maxlength="70" autocomplete="off" placeholder="Новая витрина"></label>
+      <div id="mart-status" role="status"></div>
+      <button type="button" class="dg-alt" id="mart-run">Предпросмотр</button>
+      <button type="button" class="dg-action" id="mart-save" disabled>Создать и анализировать ↗</button>
+    </footer>
+  </dialog>
   <dialog id="file-preview" aria-labelledby="preview-title">
     <h2 id="preview-title">Что изменится в отчёте</h2>
     <section></section>
@@ -42,6 +116,7 @@
       </a>
       <nav aria-label="Навигация">
         <a class="nav-link" href="#connections"><svg class="ui-icon" aria-hidden="true"><use href="#i-db"/></svg>Мои подключения</a>
+        <button type="button" class="nav-link" id="mart-link" aria-haspopup="dialog" aria-controls="mart-dialog" hidden><svg class="ui-icon" aria-hidden="true"><use href="#dg-graph"/></svg>Конструктор витрин</button>
         <a class="nav-link" id="jobs-link" href="#analysis-jobs" hidden><svg class="ui-icon" aria-hidden="true"><use href="#i-layers"/></svg>Фоновые расчёты</a>
         <a class="nav-link" id="monitors-link" href="#monitoring" hidden><svg class="ui-icon" aria-hidden="true"><use href="#i-watch"/></svg>Мониторинг</a>
         <a class="nav-link" id="incidents-link" href="#live-incidents" hidden><svg class="ui-icon" aria-hidden="true"><use href="#i-alert"/></svg>Инциденты</a>
@@ -184,7 +259,10 @@
               <h2>Мои подключения</h2>
               <p class="subtitle">Выбери источник данных или начни с учебного примера.</p>
             </div>
-            <a class="primary upload-link" href="#excel-sandbox"><svg class="ui-icon" aria-hidden="true"><use href="#i-upload"/></svg>Загрузить файл</a>
+            <div class="actions">
+              <button type="button" id="mart-open" class="secondary" aria-haspopup="dialog" aria-controls="mart-dialog">Соединить таблицы</button>
+              <a class="primary upload-link" href="#excel-sandbox"><svg class="ui-icon" aria-hidden="true"><use href="#i-upload"/></svg>Загрузить файл</a>
+            </div>
           </div>
 
           <div class="launch-cards">
@@ -487,10 +565,28 @@
               </details>
               <section class="card table-panel" id="excel-sandbox" aria-labelledby="excel-title">
                 <div class="panel-header"><div><h2 id="excel-title">Песочница данных</h2><p>До 8 МБ. Excel, CSV, JSON, JSONL, NDJSON или XML. Для текстовых файлов нужна кодировка UTF-8 и один набор записей.</p></div></div>
+                <div class="sheet-guide">
+                  <strong>Для витрины нужны дата и ключ</strong>
+                  <p>Например, для платежей — дата операции и номер платежа. Если номер повторяется, добавь к ключу номер строки. Справочник без даты можно присоединить в конструкторе.</p>
+                  <details>
+                    <summary>Что загрузить не получится</summary>
+                    <ul>
+                      <li>Книги XLS и XLSM, книги с макросами или шифрованием. Сохрани данные в XLSX. Пересчитай формулы перед сохранением. Читаются сохранённые значения на видимых листах.</li>
+                      <li>Файлы без строк данных, архивы, PDF и сканы. В Excel и CSV первая строка должна содержать заголовки. В CSV проверь одинаковое число колонок и разделитель.</li>
+                      <li>Вложенные списки, несколько разных наборов записей, XML с DTD и внешними сущностями. Для строк JSONL и NDJSON используй по одному объекту на строку.</li>
+                      <li>В одном файле максимум 50 000 строк данных и 500 000 ячеек. На листе до 2 048 колонок. В книге до 12 видимых листов. Для большего объёма подключи хранилище.</li>
+                    </ul>
+                    <p>Для истории добавь к <code>date</code> поля <code>valid_from</code> и <code>valid_to</code> для периода действия, <code>recorded_at</code> и <code>superseded_at</code> для времени публикации версии. Конечные границы исключаются и могут быть пустыми.</p>
+                  </details>
+                </div>
                 <form id="excel-upload" class="workspace-form" method="post">
                   <label>Файл с данными<input name="workbook" type="file" accept=".xlsx,.csv,.json,.jsonl,.ndjson,.xml,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label>
                   <label>Проект для файла<input name="project" maxlength="128" list="agent-projects" placeholder="Личное"></label>
-                  <button type="submit" class="primary">Загрузить в песочницу</button>
+                  <div id="sheet-check" hidden role="status"></div>
+                  <div class="actions">
+                    <button type="button" class="secondary" id="sheet-inspect" disabled>Проверить структуру</button>
+                    <button type="submit" class="primary">Загрузить в песочницу</button>
+                  </div>
                 </form>
                 <details class="psk-details">
                   <summary>Сверить XML заявки на наличные или извещения ЦБ</summary>

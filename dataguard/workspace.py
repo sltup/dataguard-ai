@@ -958,6 +958,10 @@ FILES = {
     "/finance.mjs": (STATIC / "finance.mjs", "text/javascript; charset=utf-8"),
     "/internal_reports.mjs": (STATIC / "internal_reports.mjs", "text/javascript; charset=utf-8"),
     "/report_map.mjs": (STATIC / "report_map.mjs", "text/javascript; charset=utf-8"),
+    "/mart_studio.mjs": (STATIC / "mart_studio.mjs", "text/javascript; charset=utf-8"),
+    "/sheet_guide.mjs": (STATIC / "sheet_guide.mjs", "text/javascript; charset=utf-8"),
+    "/diagram.mjs": (STATIC / "diagram.mjs", "text/javascript; charset=utf-8"),
+    "/diagram.css": (STATIC / "diagram.css", "text/css; charset=utf-8"),
     "/one_c_files.mjs": (STATIC / "one_c_files.mjs", "text/javascript; charset=utf-8"),
     "/one_c_demo.mjs": (STATIC / "one_c_demo.mjs", "text/javascript; charset=utf-8"),
     "/custom_rules.mjs": (STATIC / "custom_rules.mjs", "text/javascript; charset=utf-8"),
@@ -1003,7 +1007,7 @@ class WorkspaceRequest:
         path = self.request.url.path
         if path == "/api/v1/lineage":
             return self.accept_lineage()
-        if path in ("/api/excel", "/api/excel/preview", "/api/excel/repair"):
+        if path in ("/api/excel", "/api/excel/inspect", "/api/excel/preview", "/api/excel/repair"):
             return self.excel_upload(preview=path.endswith("/preview"), repair=path.endswith("/repair"))
         if path == "/api/dbt/import":
             return self.dbt_upload()
@@ -1169,6 +1173,15 @@ class WorkspaceRequest:
                 or any(ord(character) < 32 for character in filename)):
             raise ValueError("Укажи имя файла с расширением, соответствующим формату.")
         content = self.content
+        if self.request.url.path == "/api/excel/inspect":
+            from .mart_standard import inspect_upload
+            if self.headers.get("X-DataGuard-Replace") is not None or self.headers.get("X-DataGuard-Repair") is not None:
+                raise ValueError("Для проверки структуры выбери файл без замены.")
+            root = state.sandbox_file(user[0], uuid4().hex).parent
+            result = inspect_upload(root, suffix[1:], content)
+            if state.user(self.token()) != user:
+                raise RequestError(401, "Сессия завершена. Войди снова.")
+            return self.json(200, result)
         project = unquote(self.headers.get("X-DataGuard-Project", ""), errors="strict").strip() or "Личное"
         if len(project) > 128 or any(ord(char) < 32 for char in project):
             raise ValueError("Укажи название проекта длиной до 128 символов.")

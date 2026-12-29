@@ -112,6 +112,12 @@ class Studio(unittest.TestCase):
         self.assertEqual(status,200)
         self.assertEqual(meta["rows"],[["C-001","120","C-001","21.35"],["C-002","500",None,None]])
         self.assertFalse(meta["repeats"])
+        self.assertEqual(meta["blocked"],"standard")
+        self.assertIsNone(meta["snapshot"])
+        q["sources"][0]["select"].append("date")
+        status,_,meta=self.preview(q)
+        self.assertEqual(status,200)
+        self.assertEqual(meta["standard"]["status"],"ready")
         token=meta["snapshot"]
         altered=deepcopy(q)
         altered["links"][0]["aggregate"][0]["op"]="max"
@@ -122,8 +128,9 @@ class Studio(unittest.TestCase):
         self.assertEqual(self.call(CREATE,dict(plan=q,name="Итог",snapshot=token),login)[0],409)
         status,_,p=self.publish(q,token)
         self.assertEqual(status,201)
-        self.assertEqual(p["sheets"][0]["headers"],["contract_id","amount","ref","Поступило"])
+        self.assertEqual(p["sheets"][0]["headers"],["contract_id","amount","date","ref","Поступило"])
         profile=self.server.state.connection(1,p["id"])
+        self.assertEqual(Path(profile["_sandbox_path"]).stat().st_mode & 0o077,0)
         db=open_sandbox(profile["_sandbox_path"],read_only=True)
         try:
             self.assertEqual(str(db.execute('SELECT max("Поступило") FROM "Остатки"').fetchone()[0]),"21.35")
@@ -188,6 +195,30 @@ class Studio(unittest.TestCase):
         self.assertEqual(files,set(root.iterdir()))
         with state.transaction() as db:
             self.assertEqual(db.execute("SELECT count(*) FROM connections").fetchone()[0],2)
+
+    def test_missing_date_or_key_keeps_draft_available_but_no_ready_mart_until_hand_mapped(self):
+        state=self.server.state
+        data=book([("События",["ref","stamp","amount"],[["C-001","31.12.2025",30]]),
+                   ("Каталог",["id","unit"],[["C-001","units"]])])
+        p=state.import_excel(1,"dataset.xlsx",data)
+        q=plan([ref(p),ref(p,1)])
+        q["links"][0]["keys"]=[dict(left="ref",right="id")]
+        status,_,meta=self.preview(q)
+        self.assertEqual(status,200)
+        self.assertEqual(meta["standard"]["status"],"missing")
+        self.assertEqual(meta["blocked"],"standard")
+        self.assertIsNone(meta["snapshot"])
+        self.assertTrue(self.preview(q,True)[2]["rows"])
+        q["grain"]={"date":"stamp","keys":["ref"]}
+        status,_,ready=self.preview(q)
+        self.assertEqual(status,200)
+        self.assertEqual(ready["standard"]["status"],"ready")
+        self.assertFalse(ready["standard"]["history"])
+        status,_,created=self.publish(q,ready["snapshot"])
+        self.assertEqual(status,201)
+        self.assertEqual(created.get("grain"),q["grain"])
+        q["grain"]["keys"]=["stamp"]
+        self.assertEqual(self.preview(q)[0],400)
 
     def test_aggregate_orphans_and_demo_are_synthetic_and_disabled_until_preview(self):
         self.assertEqual(self.call(DEMO)[0],401)

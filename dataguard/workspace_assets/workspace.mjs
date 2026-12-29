@@ -6,6 +6,8 @@ import { openSchema, setupRules, setupCashXML } from "./custom_rules.mjs";
 import { setupFinance } from "./finance.mjs";
 import { setupInternalReports } from "./internal_reports.mjs";
 import { setupReportMap } from "./report_map.mjs";
+import { setupMartStudio } from "./mart_studio.mjs";
+import { setupSheetGuide, problem as fileProblem } from "./sheet_guide.mjs";
 import { setupInvestigations } from "./investigations.mjs";
 import { incidentCategory, attemptLabel, condition, historyStrip, renderBudget, renderDebt, renderSales, renderOverview, overviewStats, tip } from "./monitor_dashboard.mjs";
 import { setupAgentPanel } from "./agent_panel.mjs";
@@ -21,11 +23,31 @@ const riskForm = el("portfolio-risk-form");
 const retryForm = el("job-retry");
 const monitorSettings = el("monitor-settings");
 const selection = el("pick-connection");
+const sheetGuide=setupSheetGuide({api,form:excelForm});
 async function afterWorkbook(id) {
   await refreshConnections(id);
   await refreshExcelLog();
 }
 const reportMap = setupReportMap({view:document,api,imported:afterWorkbook});
+const studio = setupMartStudio({api,imported:afterWorkbook,analyze:async result=>{
+  try {
+    await afterWorkbook(result.id);
+    if (!signedIn||selectedProfile()?.id!==result.id||selectedProfile()?.revision!==result.revision) return;
+    const revision=connectionRevision;
+    const selected={id:result.id,table:result.sheets[0].table};
+    tableName.value=selected.table;
+    message("Витрина создана. Анализирую данные…");
+    const report=await api("profile",{...selected,use_model:false});
+    if (revision!==connectionRevision||!signedIn||selectedProfile()?.revision!==result.revision) return;
+    activeMart=selected;
+    renderReport(report);
+    el("report-title").focus({preventScroll:true});
+    el("report").scrollIntoView({block:"start"});
+    message("Витрина создана. Исходные данные сохранены. Мониторинг можно включить отдельно.");
+  } catch {
+    if (signedIn) message("Витрина создана. Обнови подключения и повтори анализ.",true);
+  }
+}});
 const internalReports = setupInternalReports({
   view:document, api, refresh:refreshMonitorList,
   imported:afterWorkbook,
@@ -132,14 +154,14 @@ function message(text, error = false) {
 
 const recordTypes = {csv:"text/csv", json:"application/json", jsonl:"application/jsonl",
   ndjson:"application/x-ndjson", xml:"application/xml", xlsx:excelMime};
-async function api(path, body, signal, replace, repairToken) {
+async function api(path, body, signal, replace, repairToken, targetProject) {
   const options = body === undefined ? {} : {
     method: "POST",
     headers: body instanceof File ? {
       "Content-Type": recordTypes[body.name.split(".").pop().toLowerCase()], "X-DataGuard-Filename": encodeURIComponent(body.name),
       ...(repairToken ? { "X-DataGuard-Repair": repairToken } : {}),
       ...(replace ? { "X-DataGuard-Replace": replace } :
-        { "X-DataGuard-Project": encodeURIComponent(excelForm.elements.project.value.trim()) }),
+        { "X-DataGuard-Project": encodeURIComponent(targetProject??excelForm.elements.project.value.trim()) }),
     } : { "Content-Type": "application/json" },
     body: body instanceof File ? body : JSON.stringify(body),
   };
@@ -204,6 +226,9 @@ function showAccount(username) {
   connectionRevision++;
   internalReports.clear();
   reportMap.clear();
+  studio.clear();
+  sheetGuide.reset();
+  el("mart-link").hidden=!username;
   signedIn = Boolean(username);
   highlightSection();
   el("signed-out").hidden = Boolean(username);
@@ -616,7 +641,7 @@ function resetSelection() {
     : "Добавь подключение для начала.";
   const versions = profile?.versions ?? [];
   el("replace-file").reset();
-  el("file-versions").hidden = !profile?.revision;
+  el("file-versions").hidden = !profile?.revision || Boolean(profile?.derived);
   el("file-versions").open = false;
   el("version-summary").textContent = "Версия " + (versions.at(-1)?.number ?? 1) + " · Обновить файл";
   el("replace-file").elements.replacement.accept = "." + (profile?.label.split(".").pop().toLowerCase() || "xlsx");
@@ -648,6 +673,7 @@ async function refreshConnections(preferred) {
   connections = profiles;
   internalReports.sources(profiles,preferred);
   reportMap.sources(profiles);
+  studio.sources(profiles);
   el("stat-connections").textContent = String(connections.length);
   investigations.sources(connections);
   agentPanel.setSources(connections);
@@ -1584,8 +1610,8 @@ excelForm.addEventListener("submit", (event) => {
   event.preventDefault();
   if (busy) return;
   const file = excelForm.elements.workbook.files[0];
-  if (!file || !/\.(xlsx|csv|json|jsonl|ndjson|xml)$/i.test(file.name) || file.size > 8 * 1024 * 1024 || !file.size) {
-    message("Выбери Excel, CSV, JSON, JSONL, NDJSON или XML размером до 8 МБ.", true);
+  if (fileProblem(file)) {
+    message(fileProblem(file),true);
     return;
   }
   perform(async () => {

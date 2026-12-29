@@ -22,7 +22,7 @@ from .mart_api import install_marts
 from .one_c_api import install_one_c_demo
 from .one_c_file_api import MAX_PACKAGE, install_file_routes
 
-LIMITS = {"/api/marts/preview": 256_000, "/api/marts/create": 256_000, "/api/one-c/import": MAX_PACKAGE,
+LIMITS = {"/api/excel/inspect": MAX_UPLOAD_BYTES, "/api/marts/preview": 256_000, "/api/marts/create": 256_000, "/api/one-c/import": MAX_PACKAGE,
           "/api/rules/document": 1_400_000, "/api/excel": MAX_UPLOAD_BYTES, "/api/excel/preview": MAX_UPLOAD_BYTES, "/api/excel/repair": MAX_UPLOAD_BYTES, "/api/dbt/import": MAX_ARTIFACT_BYTES,
           "/api/v1/lineage": MAX_LINEAGE_BYTES, "/api/investigations/events": MAX_LINEAGE_BYTES}
 SECURITY = {"cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY",
@@ -64,7 +64,7 @@ class Boundary:
             size = headers.get("content-length", "")
             if not re.fullmatch(r"[0-9]{1,10}", size) or not 1 <= int(size) <= LIMITS.get(path, 16000):
                 return await reject(413, "Некорректный размер запроса.")
-            if path not in ("/api/excel", "/api/excel/preview", "/api/excel/repair") and headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            if path not in ("/api/excel", "/api/excel/inspect", "/api/excel/preview", "/api/excel/repair") and headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
                 return await reject(415, "Ожидается запрос JSON.")
         slots = self.server.stream_slots if path == "/api/monitor/events" else self.server.request_slots
         if not slots.acquire(blocking=False):
@@ -102,7 +102,7 @@ POST = ("monitor/schema/catalog", "monitor/schema/preview", "monitor/schema/appl
         "signup", "login", "logout", "connections", "connections/delete", "tables", "profile", "mart-history",
         "monthly-reporting", "monthly-cohort", "jobs/monthly-cohort", "jobs/portfolio-risk", "jobs/mart-history",
         "jobs/{job_id}/cancel", "jobs/{job_id}/retry", "monitor/settings", "monitor/pause", "monitor-demo",
-        "monitor-demo/stage", "excel", "excel/preview", "excel/repair", "dbt/import", "dbt/lineage", "v1/lineage", "investigations/events",
+        "monitor-demo/stage", "excel", "excel/inspect", "excel/preview", "excel/repair", "dbt/import", "dbt/lineage", "v1/lineage", "investigations/events",
         "investigations/ask", "investigations/passports", "investigations/passports/{key}/verify",
         "investigations/reconciliations", "investigations/reconciliations/jobs")
 

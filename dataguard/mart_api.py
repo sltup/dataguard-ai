@@ -8,12 +8,14 @@ from io import BytesIO
 import json
 from pathlib import Path
 import re
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from fastapi import Request
 from pydantic import Field
 
 from . import mart_join as join
+from .mart_standard import Grain, assess
 from .excel_source import insert_sheet, open_sandbox, quoted
 from .finance_controls import _sandbox
 
@@ -32,6 +34,7 @@ class Input(join.Model):
 class Plan(join.Model):
     sources: list[Input] = Field(min_length=2, max_length=8)
     links: list[join.Link] = Field(min_length=1, max_length=7)
+    grain: Grain | None = None
 
 
 class Preview(join.Model):
@@ -108,11 +111,15 @@ def digest(result):
 
 def write_result(path, name, result):
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(open_sandbox(path, read_only=False)) as db:
-            insert_sheet(db, name, result.columns, result.rows)
-            if db.execute(f"SELECT COUNT(*) FROM {quoted(name)}").fetchone()[0] != len(result.rows):
-                raise ValueError
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix="mart-",dir=path.parent) as stage:
+            target = Path(stage)/"result.duckdb"
+            with closing(open_sandbox(target, read_only=False)) as db:
+                insert_sheet(db, name, result.columns, result.rows)
+                if db.execute(f"SELECT COUNT(*) FROM {quoted(name)}").fetchone()[0] != len(result.rows):
+                    raise ValueError
+            target.chmod(0o600)
+            target.replace(path)
     except Exception:
         raise ValueError("Не удалось сохранить витрину. Проверь типы и точность чисел.") from None
 
@@ -182,8 +189,10 @@ def install_marts(app, server, owner, error, cookie):
                 selected={i: s.select for i, s in enumerate(plan.sources) if s.select is not None},
                 renamed={i: s.rename for i, s in enumerate(plan.sources) if s.rename})
             content = digest(result)
+            standard = assess(result.columns, result.rows, plan.grain) if not result.blocked else None
+            missing = standard and standard["status"] == "missing"
             payload = json.dumps([user, token, project, plan.model_dump(), content], sort_keys=True).encode()
-            stamp = hmac.digest(server.schema_key, payload, "sha256").hex() if not result.blocked else None
+            stamp = hmac.digest(server.schema_key, payload, "sha256").hex() if not result.blocked and not missing else None
             if body.snapshot and (not stamp or not hmac.compare_digest(stamp, body.snapshot)):
                 raise error(409, "Схема или результат изменились. Проверь предпросмотр заново.")
             if not create:
@@ -191,7 +200,9 @@ def install_marts(app, server, owner, error, cookie):
                 with state.transaction() as db:
                     db.execute("BEGIN")
                     recheck(db)
-                return dict(data, snapshot=stamp)
+                if missing:
+                    data["blocked"] = "standard"
+                return dict(data, snapshot=stamp, standard=standard)
             if result.repeats and not body.acknowledge_repeats:
                 raise error(409, "Сначала проверь повторяющиеся суммы или сгруппируй строки.")
             key = uuid4().hex
@@ -202,7 +213,7 @@ def install_marts(app, server, owner, error, cookie):
             profile = dict(engine="duckdb", auth="LOCAL", schema="main", database=name,
                            label=name, project=project, sheets=[sheet], derived=True,
                            _sandbox_key=key, _excel_sha256=content, _excel_import_version="mart-v1",
-                           _mart_plan=plan.model_dump())
+                           grain=dict(date=standard["date"], keys=standard["keys"]), _mart_plan=plan.model_dump())
             try:
                 write_result(path, body.name, result)
                 with state.transaction() as db:
