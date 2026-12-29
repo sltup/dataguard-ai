@@ -7,6 +7,7 @@ import { setupFinance } from "./finance.mjs";
 import { setupInternalReports } from "./internal_reports.mjs";
 import { setupReportMap } from "./report_map.mjs";
 import { setupMartStudio } from "./mart_studio.mjs";
+import { setupAtlas } from "./atlas.mjs";
 import { setupSheetGuide, problem as fileProblem } from "./sheet_guide.mjs";
 import { setupInvestigations } from "./investigations.mjs";
 import { incidentCategory, attemptLabel, condition, historyStrip, renderBudget, renderDebt, renderSales, renderOverview, overviewStats, tip } from "./monitor_dashboard.mjs";
@@ -60,7 +61,8 @@ const internalReports = setupInternalReports({
 });
 const oneC = setupOneC(api);
 const oneCFiles = setupOneCFiles(api);
-const rules = setupRules({ api, sourceLink, monitorTime, refreshMonitorList, message });
+const atlas=setupAtlas({api,message});
+const rules = setupRules({ api, sourceLink, monitorTime, refreshMonitorList, message,atlas });
 const cashXML = setupCashXML(el("cash-xml"), el("cash-xml-result"), api);
 const investigations = setupInvestigations({ api, perform, message, submitAnalysis });
 const agentPanel = setupAgentPanel({
@@ -224,6 +226,7 @@ async function perform(task, pending = "Загружаю…") {
 
 function showAccount(username) {
   connectionRevision++;
+  atlas.clear();
   internalReports.clear();
   reportMap.clear();
   studio.clear();

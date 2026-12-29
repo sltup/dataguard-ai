@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/workspace.css">
   <link rel="stylesheet" href="/diagram.css">
+  <link rel="stylesheet" href="/atlas.css">
   <script type="module" src="/workspace.mjs"></script>
 </head>
 <body>
@@ -39,6 +40,54 @@
     <symbol id="dg-rows" viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M3 6h1m-1 6h1m-1 6h1"/></symbol>
     <symbol id="dg-drag" viewBox="0 0 24 24"><path stroke-width="3.3" d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01"/></symbol>
   </svg>
+  <dialog id="atlas-dialog" class="dg-dialog" aria-labelledby="atlas-title">
+    <header class="dg-bar">
+      <div class="dg-logo"><svg class="dg-icon" aria-hidden="true"><use href="#dg-graph"/></svg></div>
+      <div class="dg-brand"><small>Кабинет поддержки</small><h2 id="atlas-title" tabindex="-1" autofocus>Граф нормативов</h2></div>
+      <div id="atlas-stats"></div>
+      <label id="atlas-slice">Дата отчёта<input id="atlas-day" type="date"></label>
+      <button id="atlas-reset" type="button" class="dg-alt">Сбросить</button>
+      <button id="atlas-close" type="button" class="dg-icon-btn" aria-label="Закрыть граф"><svg class="dg-icon"><use href="#dg-close"/></svg></button>
+    </header>
+    <div class="atlas-studio">
+      <section id="atlas-nav" aria-label="Поиск и выбор правил">
+        <input id="atlas-query" type="search" aria-label="Найти свойство, документ, показатель" placeholder="Например, Н1.0 или 2400" maxlength="120" autocomplete="off">
+        <div id="atlas-authorities" role="group" aria-label="Источник требования"></div>
+        <div id="atlas-filters">
+          <label>Стандарт<select id="atlas-standard" aria-label="Стандарт отчётности">
+            <option value="">Все стандарты</option><option value="rsbu">РСБУ</option><option value="ifrs_ru">МСФО в РФ</option>
+          </select></label>
+          <label>Периметр<select id="atlas-scope" aria-label="Периметр проверки"></select></label>
+        </div>
+        <div id="atlas-count"></div>
+        <div id="atlas-list"></div>
+      </section>
+      <section id="atlas-center">
+        <div class="dg-tabs">
+          <button type="button" id="atlas-overview">Обзор</button>
+          <button type="button" id="atlas-focus">Проверки</button>
+          <button type="button" id="atlas-deps">Зависимости</button>
+          <button type="button" id="atlas-tickets">Обращения</button>
+        </div>
+        <div class="dg-canvas">
+          <div class="dg-tools">
+            <div class="dg-group" id="atlas-pages"></div>
+            <div class="dg-group">
+              <button type="button" id="atlas-arrange" title="Восстановить расположение" aria-label="Восстановить расположение" class="dg-icon-btn"><svg class="dg-icon"><use href="#dg-arrange"/></svg></button>
+              <div id="atlas-zoom" class="dg-zoom"></div>
+            </div>
+          </div>
+          <div id="atlas-screen" class="dg-screen" tabindex="0" aria-label="Граф нормативов. Выбери узел или перетащи его. Масштаб меняют плюс, минус и ноль.">
+            <div id="atlas-world" class="dg-world"></div>
+            <div id="atlas-no-data" class="dg-empty" hidden></div>
+          </div>
+          <div id="atlas-hint" class="dg-tip"></div>
+        </div>
+      </section>
+      <aside class="dg-aside" id="atlas-info" aria-label="Подробности проверки"></aside>
+    </div>
+    <footer id="atlas-footer"><span id="atlas-note" role="status"></span><span>Только просмотр · мониторинг не меняется</span></footer>
+  </dialog>
   <dialog id="mart-dialog" class="dg-dialog" aria-labelledby="mart-title">
     <header class="dg-bar">
       <div class="dg-logo"><svg class="dg-icon" aria-hidden="true"><use href="#dg-graph"/></svg></div>
@@ -222,7 +271,10 @@
           <section id="rule-support" class="card table-panel" hidden>
             <div class="panel-header"><div><h2>Кабинет поддержки</h2>
               <p>Совместимость правил · решение увидит владелец, мониторинг продолжит работу.</p></div>
-              <button type="button" class="secondary" id="rule-reload">Обновить</button></div>
+              <div class="actions">
+                <button type="button" id="atlas-open" class="primary" aria-haspopup="dialog" aria-controls="atlas-dialog">Граф нормативов</button>
+                <button type="button" class="secondary" id="rule-reload">Обновить</button>
+              </div></div>
             <div id="rule-queue" class="ticket-grid"></div>
           </section>
           <section id="rule-personal" class="card table-panel" hidden>

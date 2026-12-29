@@ -30,7 +30,7 @@ export function ticketTitle(ticket) {
   return ticket.reason === "joint_conflict" ? "Условия невыполнимы вместе" : "Конфликт границ";
 }
 
-export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, message }) {
+export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, message, atlas }) {
   const el = id => document.getElementById("rule-" + id);
   const editor = el("editor"), form = el("form"), verify = el("confirm"), note = el("note");
   const home = editor.nextElementSibling;
@@ -54,6 +54,7 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
       const queue = staff ? await api("support/tickets") : {items:[]};
       if (version !== ticketVersion) return;
       el("support-link").hidden = el("support").hidden = !staff;
+      if (!staff) atlas?.clear();
       el("personal").hidden = !own.items.length;
       for (const [section,items] of [["queue",queue.items],["tickets",own.items]]) {
         const panel = el(section);
@@ -68,6 +69,12 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
           if (section !== "queue") {
             append(row,"small","Правила " + t.rules.join(", ") + " · мониторинг не приостановлен");
             continue;
+          }
+          if (atlas) {
+            row.dataset.ticketId=t.id;
+            const graph=append(row,"button","Схема конфликта");
+            graph.type="button";graph.className="secondary";
+            graph.onclick=()=>atlas.open(t.id);
           }
           const select=append(row,"select","");
           select.setAttribute("aria-label","Решение по заявке "+t.id.slice(0,8));
@@ -88,6 +95,7 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
     } catch {
       if (version!==ticketVersion) return;
       el("support").hidden=el("support-link").hidden=el("personal").hidden=true;
+      atlas?.clear();
       el("queue").replaceChildren();
       el("tickets").replaceChildren();
     }

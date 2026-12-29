@@ -17,9 +17,21 @@ with tempfile.TemporaryDirectory() as root:
     try:
         print(server.server_port,flush=True)
         for line in sys.stdin:
-            if line.strip() in ("grant","revoke"):
+            if line.strip() in ("grant","grant-case","revoke"):
+                if line.strip()=="grant-case":
+                    from dataguard.support import ticket
+                    p=server.state.import_excel(1,"private.csv",b"key,amount\\n1,2\\n")
+                    with server.state.transaction() as db:
+                        ticket(db,p["id"],["older"],dict(kind="rows",day="2025-11-30",
+                            conditions=[">= 50","<= 10"],
+                            valid_from="2025-01-01",valid_to="2026-01-01",reason="incompatible_bounds",
+                            rules=[4,5]))
+                        ticket(db,p["id"],["support-demo"],dict(kind="combined",day="2025-12-31",
+                            conditions=["X1 >= порог скрыт","X2 >= порог скрыт","X1 + X2 <= порог скрыт"],
+                            valid_from="2025-01-01",valid_to="2026-01-01",reason="joint_conflict",
+                            rules=[1,2,3],unknown="private-test"))
                 with server.state.transaction() as db:
-                    if line.strip()=="grant":
+                    if line.strip().startswith("grant"):
                         db.execute("INSERT OR IGNORE INTO support_staff SELECT id FROM users WHERE username='internal_demo'")
                     else:
                         db.execute("DELETE FROM support_staff")

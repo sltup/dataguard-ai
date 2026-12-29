@@ -1,6 +1,7 @@
 """Owner-visible conflict tickets. Operators grant the staff role locally, never via HTTP."""
 import argparse
 import json
+import re
 import sqlite3
 from datetime import datetime, timezone
 from typing import Literal
@@ -80,7 +81,47 @@ def staff(db,user):
     return bool(db.execute("SELECT 1 FROM support_staff WHERE user_id=?",(user,)).fetchone())
 
 
+def _operator_view(data):
+    """Allow only the redacted expressions created by the conflict detector."""
+    if not isinstance(data,dict):
+        data={}
+    def day(key):
+        value = data.get(key)
+        if isinstance(value,str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}",value):
+            try:
+                return datetime.fromisoformat(value).date().isoformat()
+            except ValueError:
+                return None
+        if key == "valid_to" and value == "∞":
+            return value
+        return None
+    valid = ("rows","value","null_share","sum","combined")
+    kind = data.get("kind") if data.get("kind") in valid else "unknown"
+    reason = data.get("reason")
+    if kind=="unknown" or reason not in ("joint_conflict","incompatible_bounds","review"):
+        reason = "review"
+    def safe(line):
+        if not isinstance(line,str) or len(line)>96:
+            return False
+        op = r"(?:<=|>=|==|=|<|>|≤|≥|!=) "
+        rows = r"[0-9]{1,18}"
+        share = r"(?:[0-9]{1,2}(?:\.[0-9]{1,9})?|100(?:\.0{1,9})?)"
+        if kind=="combined":
+            return (re.fullmatch(r"X[0-9]{1,3}(?: \+ X[0-9]{1,3})? "+op+"порог скрыт",line)
+                    or re.fullmatch("Строки "+op+rows,line)
+                    or re.fullmatch(r"NULL % · X[0-9]{1,3} "+op+share,line))
+        rhs = {"rows":rows,"null_share":share}.get(kind,"порог скрыт")
+        return kind!="unknown" and re.fullmatch(op+rhs,line)
+    lines = data.get("conditions")
+    if not isinstance(lines,list):
+        lines = []
+    return dict(kind=kind,day=day("day"),valid_from=day("valid_from"),valid_to=day("valid_to"),
+                reason=reason,conditions=[x if safe(x) else "Условие скрыто" for x in lines])
+
+
 def install(app,state,owner,error):
+    from . import support_atlas
+    support_atlas.install(app,state,owner,error,staff)
     @app.get("/api/support/access")
     def access(request:Request):
         user=owner(request)
@@ -97,9 +138,14 @@ def install(app,state,owner,error):
                 ORDER BY t.status='open' DESC,t.updated DESC LIMIT 200""",(backoffice,user)).fetchall()
         items=[]
         for key,status,version,updated,raw in rows:
-            payload=json.loads(raw)
+            try:
+                payload=json.loads(raw)
+            except (ValueError,TypeError,RecursionError):
+                payload=None
             if backoffice:
-                payload.pop("rules",None)
+                payload=_operator_view(payload)
+            elif not isinstance(payload,dict) or not all(isinstance(payload.get(k),list) for k in ("conditions","rules")):
+                payload=dict(_operator_view({}),rules=[])
             items.append(dict(id=key,status=status,version=version,updated=updated,**payload))
         if owner(request)!=user:
             raise error(403,"Доступ изменился.")
