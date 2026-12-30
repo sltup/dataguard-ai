@@ -1,0 +1,495 @@
+SCO10-001	diagram	Уровни консолидации группы и границы применения стандарта	Group consolidation and scope of application	-
+SCO60-001	formula	Чистая позиция с частичной компенсацией направлений	Net cryptoasset position allowing partial offset	Net[k] = max(Long[k],abs(Short[k]))-0.65*min(Long[k],abs(Short[k]))
+SCO60-002	formula	Чувствительность к изменению фактора группы 2a	Group 2a cryptoasset sensitivity	s[k] = (V(i,1.01*CRYPTO_G2a[k])-V(i,CRYPTO_G2a[k]))/0.01
+SCO60-003	definition	Корреляция факторов внутри корзины	Within-bucket correlation	rho[k,l] = pct(94)
+SCO60-004	formula	Суммирование взвешенных чувствительностей внутри корзины	Weighted sensitivities by bucket	K[b] = sqrt(max(0,sum_all(k,WS[k]^2)+sum_all(k,sum_if(l,l!=k,rho[k,l]*WS[k]*WS[l]))))
+SCO60-005	fragment	Сумма по корзинам	Bucket sum	sum_all(b,K[b])
+SCO60-006	formula	Кривизна с выбором более затратного направления шока	Curvature capital for the larger move	K[b] = max(K_up[b],K_down[b]) | K_up[b] = sum_all(k,max(CVR_up[k],0)) | K_down[b] = sum_all(k,max(CVR_down[k],0))
+SCO60-007	fragment	Сумма кривизны по корзинам	Total bucket curvature	sum_all(b,K[b])
+SCO60-008	formula	Взвешенная позиция по большей стороне	Risk-weighted maximum of long and short exposure	RWA = RW*max(abs(LongExposure),abs(ShortExposure))
+SCO60-009	formula	Интерполяция для экспозиции группы 2 между порогами капитала первого уровня	Group 2 exposure limit interpolation by Tier 1 capital	RWA = A+(B-A)*(Group2Exposure-pct(1)*Tier1)/(pct(2)*Tier1-pct(1)*Tier1)
+CAP99-001	diagram	Переходный порядок признания инструмента с учётом даты выпуска и права выкупа	Transition by issue date and call event under CAP90.1–3 and CAP90.5	-
+CAP99-002	diagram	Переходный порядок с тремя условиями из CAP90.4	Three-condition transition under CAP90.4	-
+CRE22-001	formula	Поправка на несовпадение сроков защиты и требования	Maturity mismatch protection adjustment	P_a = P*(t-0.25)/(T-0.25)
+CRE22-002	formula	Остаточная экспозиция после дисконтов обеспечения	Exposure adjusted for collateral and FX haircuts	E_star = max(0,E*(1+H_e)-C*(1-H_c-H_fx))
+CRE22-003	formula	Совокупный дисконт корзины	Weighted basket haircut	H = sum_all(i,a[i]*H[i])
+CRE22-004	formula	Масштабирование дисконта при редкой переоценке	Haircut scaling for remargining interval	H = H_10*sqrt((N_R+(T_M-1))/10)
+CRE22-005	formula	Чистая позиция для сделок финансирования ценными бумагами	Net exposure under SFT netting	NetExposure = abs(sum_all(s,E[s]*H[s]))
+CRE22-006	formula	Валовая позиция для сделок финансирования ценными бумагами	Gross exposure under SFT netting	GrossExposure = sum_all(s,E[s]*abs(H[s]))
+CRE22-007	formula	Экспозиция после взаимозачёта, дисконтов и валютной поправки	Master netting exposure with FX adjustments	E_star = max(0,sum_all(i,E[i])-sum_all(j,C[j])+0.4*NetExposure+0.6*GrossExposure/sqrt(N)+sum_all(fx,E[fx]*H[fx]))
+CRE22-008	formula	Размер требования по SA-CCR	SA-CCR exposure amount	Exposure = alpha*(RC+PFE)
+CRE22-009	formula	Корректировка гарантии при валютном несовпадении	Currency mismatch guarantee adjustment	G_A = G*(1-H_FX)
+CRE31-001	formula	Корреляция по корпоративным, суверенным и банковским требованиям без дефолта	IRB corporate sovereign bank correlation	R = 0.12*(1-exp(-50*PD))/(1-exp(-50))+0.24*(1-(1-exp(-50*PD))/(1-exp(-50)))
+CRE31-002	formula	Коэффициент поправки на срок	IRB maturity parameter	b = (0.11852-0.05478*ln(PD))^2
+CRE31-003	formula	Требование к капиталу с поправкой на срок	IRB non-defaulted capital requirement	K = (LGD*N(G(PD)/sqrt(1-R)+sqrt(R/(1-R))*G(0.999))-PD*LGD)*(1+(M-2.5)*b)/(1-1.5*b)
+CRE31-004	formula	Взвешенные по риску активы для требований без дефолта	IRB corporate risk-weighted assets	RWA = K*12.5*EAD
+CRE31-005	formula	Полная поправка на срок	Full maturity adjustment	MA = (1+(M-2.5)*b)/(1-1.5*b)
+CRE31-006	formula	Поправка для определённых финансовых организаций	Financial institution correlation	R_FI = 1.25*(0.12*(1-exp(-50*PD))/(1-exp(-50))+0.24*(1-(1-exp(-50*PD))/(1-exp(-50))))
+CRE31-007	formula	Поправка на размер заёмщика для малого и среднего бизнеса	Corporate SME firm-size adjustment	R = 0.12*(1-exp(-50*PD))/(1-exp(-50))+0.24*(1-(1-exp(-50*PD))/(1-exp(-50)))-0.04*(1-(S-5)/45)
+CRE31-008	formula	Корреляция для коммерческой недвижимости с высокой волатильностью	HVCRE correlation	R = 0.12*(1-exp(-50*PD))/(1-exp(-50))+0.30*(1-(1-exp(-50*PD))/(1-exp(-50)))
+CRE31-009	definition	Корреляция для розничных требований под залог жилья	Retail residential mortgage correlation	R = 0.15
+CRE31-010	formula	Капитал по жилищным требованиям без дефолта	Retail residential mortgage capital	K = LGD*N(G(PD)/sqrt(1-R)+sqrt(R/(1-R))*G(0.999))-PD*LGD
+CRE31-011	formula	Взвешенные по риску активы по жилищным требованиям	Retail residential mortgage RWA	RWA = K*12.5*EAD
+CRE31-012	definition	Корреляция для квалифицированных возобновляемых розничных требований	Qualifying revolving retail exposure correlation	R = 0.04
+CRE31-013	formula	Капитал по возобновляемым розничным требованиям	Qualifying revolving retail exposure capital	K = LGD*N(G(PD)/sqrt(1-R)+sqrt(R/(1-R))*G(0.999))-PD*LGD
+CRE31-014	formula	Взвешенные по риску активы по возобновляемым требованиям	Qualifying revolving retail RWA	RWA = K*12.5*EAD
+CRE31-015	formula	Корреляция для прочей розницы	Other retail correlation	R = 0.03*(1-exp(-35*PD))/(1-exp(-35))+0.16*(1-(1-exp(-35*PD))/(1-exp(-35)))
+CRE31-016	formula	Капитал по прочей рознице без дефолта	Other non-defaulted retail capital	K = LGD*N(G(PD)/sqrt(1-R)+sqrt(R/(1-R))*G(0.999))-PD*LGD
+CRE31-017	formula	Взвешенные по риску активы по прочей рознице	Other retail RWA	RWA = K*12.5*EAD
+CRE32-001	formula	LGD с учётом обеспеченной и необеспеченной частей	Effective LGD for a single type of collateral	LGD_star = LGD_U*E_U/(E*(1+H_E))+LGD_S*E_S/(E*(1+H_E))
+CRE32-002	formula	LGD при нескольких видах обеспечения	Effective LGD for multiple collateral types	LGD_star = LGD_U*E_U/(E*(1+H_E))+sum_all(i,LGD_S[i]*E_S[i]/(E*(1+H_E)))
+CRE32-003	formula	Нижняя граница LGD при частичном обеспечении	Weighted LGD floor	Floor = LGD_U_floor*E_U/(E*(1+H_E))+LGD_S_floor*E_S/(E*(1+H_E))
+CRE32-004	formula	Остаточная экспозиция с учётом внутренней оценки VaR	Exposure after internal VaR model	E_star = max(0,(sum_all(i,E[i])-sum_all(j,C[j]))+VaR_internal)
+CRE32-005	formula	Эффективный срок по денежным потокам	Cash flow weighted effective maturity	M = sum_all(t,t*CF[t])/sum_all(t,CF[t])
+CRE40-001	formula	Срок транша по договорным выплатам	Cash flow weighted tranche maturity	M_T = sum_all(t,t*CF[t])/sum_all(t,CF[t])
+CRE40-002	formula	Срок транша по юридической дате погашения	Tranche maturity based on final legal maturity	M_T = 1+pct(80)*(M_L-1)
+CRE40-003	formula	Требование к капиталу смешанного пула	Mixed pool capital requirement	K_mixed = d*K_IRB+(1-d)*K_SA
+CRE41-001	formula	Корректировка на долю просрочки	Delinquency-adjusted securitisation input	K_A = (1-W)*K_SA+0.5*W
+CRE41-002	formula	Объединение частей пула с известной и неизвестной просрочкой	Known and unknown delinquency subpools	K_A = EAD_known/EAD_total*K_A_known+EAD_unknown/EAD_total
+CRE41-003	formula	Удельный капитал по стандартизированному подходу секьюритизации	SEC-SA unit capital formula	K_SSFA[K_A] = (exp(a*u)-exp(a*l))/(a*(u-l))
+CRE41-004	symbol	Удельный капитал SEC-SA	SEC-SA unit capital term	K_SSFA[K_A]
+CRE41-005	symbol	Удельный капитал SEC-SA	SEC-SA unit capital term	K_SSFA[K_A]
+CRE41-006	formula	Вес риска транша, пересекающего уровень капитала SEC-SA	SEC-SA risk weight for a straddling tranche	RW = 12.5*(K_A-A)/(D-A)+12.5*K_SSFA[K_A]*(D-K_A)/(D-A)
+CRE42-001	formula	Поправка на толщину транша после поправки на срок	SEC-ERBA tranche thickness adjustment	RW = RW_table_maturity*(1-min(T,pct(50)))
+CRE44-001	formula	Надзорный параметр в подходе SEC-IRBA	SEC-IRBA supervisory parameter	p = max(0.3,A+B/N+C*K_IRB+D*LGD+E*M_T)
+CRE44-002	formula	Эффективное число требований в пуле	Effective number of exposures in the pool	N = sum_all(i,EAD[i])^2/sum_all(i,EAD[i]^2)
+CRE44-003	formula	Средневзвешенная доля потерь по пулу	Exposure weighted average loss given default	LGD = sum_all(i,LGD[i]*EAD[i])/sum_all(i,EAD[i])
+CRE44-004	formula	Упрощённое определение эффективного числа требований	Simplified effective number of exposures	N = (C_1*C_m+(C_m-C_1)*max(1-m*C_1,0)/(m-1))^(-1)
+CRE44-005	symbol	Удельный капитал SEC-IRBA	SEC-IRBA unit capital term	K_SSFA[K_IRB]
+CRE44-006	formula	Удельный капитал на основе внутренних рейтингов	SEC-IRBA unit capital formula	K_SSFA[K_IRB] = (exp(a*u)-exp(a*l))/(a*(u-l))
+CRE44-007	symbol	Удельный капитал SEC-IRBA	SEC-IRBA unit capital term	K_SSFA[K_IRB]
+CRE44-008	symbol	Удельный капитал SEC-IRBA	SEC-IRBA unit capital term	K_SSFA[K_IRB]
+CRE44-009	formula	Вес риска транша, пересекающего уровень капитала SEC-IRBA	SEC-IRBA risk weight for a straddling tranche	RW = 12.5*(K_IRB-A)/(D-A)+12.5*K_SSFA[K_IRB]*(D-K_IRB)/(D-A)
+CRE44-010	formula	Надзорный параметр для секьюритизации STC	STC supervisory parameter in SEC-IRBA	p = max(0.3,0.5*(A+B/N+C*K_IRB+D*LGD+E*M_T))
+CRE52-001	formula	Экспозиция при дефолте SA-CCR	SA-CCR exposure at default	EAD = alpha*(RC+PFE)
+CRE52-002	formula	Замещение без маржирования	Unmargined replacement cost	RC = max(V-C,0)
+CRE52-003	formula	Замещение с маржированием и независимым обеспечением	Margined replacement cost	RC = max(V-C,TH+MTA-NICA,0)
+CRE52-004	formula	Потенциальная будущая экспозиция SA-CCR	Potential future exposure	PFE = multiplier*AddOn_aggregate
+CRE52-005	formula	Ограниченный сверху множитель потенциальной экспозиции	Capped PFE multiplier	multiplier = min(1,Floor+(1-Floor)*exp((V-C)/(2*(1-Floor)*AddOn_aggregate)))
+CRE52-006	formula	Совокупная надбавка по классам активов	Aggregate add-on across asset classes	AddOn_aggregate = sum_all(assetclass,AddOn[assetclass])
+CRE52-007	formula	Надзорная дюрация сделки	Supervisory duration	SD[i] = (exp(-0.05*S[i])-exp(-0.05*E[i]))/0.05
+CRE52-008	symbol	Знак позиции по основному фактору риска	Primary risk factor supervisory delta	delta[i]
+CRE52-009	symbol	Надзорная дельта опциона	Option supervisory delta	delta[i]
+CRE52-010	formula	Дельта купленного колл-опциона	Bought call delta	delta[i] = Phi((ln(P[i]/K[i])+0.5*sigma[i]^2*T[i])/(sigma[i]*sqrt(T[i])))
+CRE52-011	formula	Дельта проданного колл-опциона	Sold call delta	delta[i] = -Phi((ln(P[i]/K[i])+0.5*sigma[i]^2*T[i])/(sigma[i]*sqrt(T[i])))
+CRE52-012	formula	Дельта купленного пут-опциона	Bought put delta	delta[i] = -Phi(-((ln(P[i]/K[i])+0.5*sigma[i]^2*T[i])/(sigma[i]*sqrt(T[i]))))
+CRE52-013	formula	Дельта проданного пут-опциона	Sold put delta	delta[i] = Phi(-((ln(P[i]/K[i])+0.5*sigma[i]^2*T[i])/(sigma[i]*sqrt(T[i]))))
+CRE52-014	symbol	Дельта транша обеспеченных долговых обязательств	CDO tranche delta	delta[i]
+CRE52-015	formula	Дельта при покупке защиты на транш	Purchased tranche protection delta	delta[i] = 15/((1+14*A[i])*(1+14*D[i]))
+CRE52-016	formula	Дельта при продаже защиты на транш	Sold tranche protection delta	delta[i] = -15/((1+14*A[i])*(1+14*D[i]))
+CRE52-017	formula	Коэффициент срока без маржирования в единицах года	Unmargined maturity factor in years	MF_unmargined[i] = sqrt(min(M[i],OneYear)/OneYear)
+CRE52-018	formula	Коэффициент срока с маржированием	Margined maturity factor	MF_margined[i] = 3/2*sqrt(MPOR[i]/OneYear)
+CRE52-019	formula	Эффективный номинал с компенсацией между временными корзинами	Interest rate offset across maturity buckets	EN_HS = sqrt(D_B1^2+D_B2^2+D_B3^2+1.4*D_B1*D_B2+1.4*D_B2*D_B3+0.6*D_B1*D_B3)
+CRE52-020	formula	Эффективный номинал без компенсации	Interest rate no-offset alternative	EN_HS = abs(D_B1)+abs(D_B2)+abs(D_B3)
+CRE52-021	formula	Процентная надбавка по группам хеджирования	Interest rate add-on by hedging set	AddOn_IR = sum_all(HS,AddOn[HS])
+CRE52-022	formula	Валютная надбавка по группам хеджирования	FX add-on by hedging set	AddOn_FX = sum_all(HS,AddOn[HS])
+CRE52-023	formula	Совокупная кредитная надбавка	Credit add-on with systematic and idiosyncratic components	AddOn_Credit = sqrt(sum_all(entity,rho[entity]*AddOn[entity])^2+sum_all(entity,(1-rho[entity]^2)*AddOn[entity]^2))
+CRE52-024	formula	Совокупная надбавка по долевым инструментам	Equity add-on with issuer correlations	AddOn_Equity = sqrt(sum_all(entity,rho[entity]*AddOn[entity])^2+sum_all(entity,(1-rho[entity]^2)*AddOn[entity]^2))
+CRE52-025	formula	Надбавка по видам товаров в группе хеджирования	Commodity type aggregation within a hedging set	AddOn_HS = sqrt(sum_all(ComType,rho[ComType]*AddOn[ComType])^2+sum_all(ComType,(1-rho[ComType]^2)*AddOn[ComType]^2))
+CRE52-026	formula	Совокупная товарная надбавка	Commodity add-on by hedging set	AddOn_Commodity = sum_all(HS,AddOn[HS])
+CRE52-027	formula	Замещение при нескольких наборах неттинга под единым маржинальным соглашением	Replacement cost across netting sets under one margin agreement	RC_MA = max(sum_over(NS,MA,max(V[NS],0))-max(C_MA,0),0)+max(sum_over(NS,MA,min(V[NS],0))-min(C_MA,0),0)
+CRE52-028	symbol	Потенциальная экспозиция набора без маржирования	Unmargined PFE for one netting set	PFE_unmargined[NS]
+CRE52-029	formula	Потенциальная экспозиция по маржинальному соглашению	PFE across netting sets	PFE_MA = sum_over(NS,MA,PFE_unmargined[NS])
+CRE53-001	formula	Экспозиция при дефолте методом внутренних моделей	IMM exposure at default	EAD = alpha*EffectiveEPE
+CRE53-002	formula	Последовательная эффективная ожидаемая экспозиция	Recursive effective expected exposure	EffectiveEE[t[k]] = max(EffectiveEE[t[k-1]],EE[t[k]])
+CRE53-003	formula	Эффективная ожидаемая положительная экспозиция	Effective expected positive exposure	EffectiveEPE = sum_for(k,1,min(OneYear,maturity),EffectiveEE[t[k]]*dt[k])
+CRE53-004	formula	Эффективный срок по дисконтированной экспозиции по сетке до погашения	IMM effective maturity until expiry	M = (sum_if(k,t[k]<=OneYear,EffectiveEE[k]*dt[k]*df[k])+sum_if(k,OneYear<t[k]<=maturity,EE[k]*dt[k]*df[k]))/sum_if(k,t[k]<=OneYear,EffectiveEE[k]*dt[k]*df[k])
+CRE53-005	formula	Период маржинального риска при непостоянном обмене обеспечением	Margin period of risk	MPOR = F+N-1
+CRE54-001	formula	Гипотетический капитал центрального контрагента по членам клиринга	Hypothetical CCP capital requirement	K_CCP = sum_over(i,CM,EAD[i]*RW*CapitalRatio)
+CRE54-002	formula	Взнос участника клиринга в фонд покрытия дефолтов и минимум капитала	Clearing member prefunded default fund capital	K_CM[i] = max(K_CCP*DF_pref[i]/(DF_CCP+DF_CM_pref),pct(8)*pct(2)*DF_pref[i])
+CRE56-001	formula	Минимальный дисконт при обмене двумя бумагами	Haircut floor for collateral upgrade transaction	f = (1/(1+f_A))/(1/(1+f_B))-1 | f = (1+f_B)/(1+f_A)-1
+CRE56-002	formula	Минимальный дисконт портфеля обеспеченных сделок	Portfolio haircut floor	f_Portfolio = (sum_all(s,E[s]/(1+f[s]))/sum_all(s,E[s]))/(sum_all(t,C[t]/(1+f[t]))/sum_all(t,C[t]))-1
+CRE56-003	condition	Сопоставление фактического дисконта с нижней границей	Compare effective haircut to portfolio floor	(sum_all(t,C[t])-sum_all(s,E[s]))/sum_all(s,E[s]) >= f_Portfolio
+CRE56-004	symbol	Минимальный дисконт портфеля	Portfolio floor symbol	f_Portfolio
+CRE56-005	fragment	Фактический портфельный дисконт	Effective portfolio haircut expression	(sum_all(t,C[t])-sum_all(s,E[s]))/sum_all(s,E[s])
+CRE60-001	formula	Риск инвестиций в фонд с учётом рычага	Risk weighted fund investment using leverage	RWA_investment = AvgRW_fund*Lvg*EquityInvestment
+CRE60-002	formula	Взвешенные по риску активы пропорционально доле фонда	RWA investment based on share of fund	RWA_investment = RWA_fund*ShareFraction
+CRE99-001	illustration	Экспозиция по набору взаимозачёта	SA-CCR netting set exposure	EAD = alpha*(RC+multiplier*AddOn_aggregate)
+CRE99-002	illustration	Замещение без маржи	Unmargined replacement cost	RC = max(V-C,0)
+CRE99-003	illustration	Замещение процентных сделок	Interest rate replacement cost	RC = max(30-20+50-0,0) = 60
+CRE99-004	illustration	Поправка на дюрацию	Supervisory duration example	SD[i] = (exp(-0.05*S[i])-exp(-0.05*E[i]))/0.05
+CRE99-005	illustration	Дельта опциона с указанными ставками	Option delta example	delta[i] = -Phi(-(ln(0.06/0.05)+0.5*0.5^2*1)/(0.5*sqrt(1))) = -0.2694
+CRE99-006	illustration	Эффективный номинал с компенсацией	Offset method	EN_HS = sqrt(D_B1^2+D_B2^2+D_B3^2+1.4*D_B1*D_B2+1.4*D_B2*D_B3+0.6*D_B1*D_B3)
+CRE99-007	illustration	Эффективный номинал по сумме модулей	No-offset method	EN_HS = abs(D_B1)+abs(D_B2)+abs(D_B3)
+CRE99-008	illustration	Долларовый номинал	Effective notional USD	EN_USD = sqrt((-36254)^2+78694^2+1.4*(-36254)*78694) = 59270
+CRE99-009	illustration	Номинал в евро	Effective notional EUR	EN_EUR = sqrt((-10083)^2) = 10083
+CRE99-010	illustration	Долларовая надбавка	USD add-on	AddOn_USD = 59270*0.005 = 296.35
+CRE99-011	illustration	Надбавка по евро	EUR add-on	AddOn_EUR = 10083*0.005 = 50.415
+CRE99-012	illustration	Общая процентная надбавка	Interest rate add-on	AddOn_IR = 296.35+50.415 = 347
+CRE99-013	illustration	Экспозиция по процентным сделкам с показанным итогом	Interest rate set EAD with printed result	EAD = alpha*(RC+multiplier*AddOn_aggregate) = 1.4*(60+1*347) = 569
+CRE99-014	illustration	Стоимость замещения кредитных деривативов	Credit replacement cost	RC = max(V-C,0)
+CRE99-015	illustration	Замещение при отрицательной чистой стоимости	Negative net market value	RC = max(20-40+0-0,0) = 0
+CRE99-016	illustration	Систематическая и специфическая составляющие кредитной надбавки	Credit systematic and idiosyncratic components	AddOn_Credit = sqrt(sum_all(entity,rho[entity]*AddOn[entity])^2+sum_all(entity,(1-rho[entity]^2)*AddOn[entity]^2))
+CRE99-017	illustration	Агрегация кредитной надбавки	Credit add-on aggregation	AddOn_Credit = sqrt(2253+77344) = 282
+CRE99-018	illustration	Кредитный множитель	Credit multiplier	multiplier = min(1,0.05+0.95*exp(-20/(2*0.95*282))) = 0.965
+CRE99-019	illustration	Экспозиция кредитного набора	Credit set EAD	EAD = 1.4*(0+0.965*282) = 381
+CRE99-020	illustration	Замещение по товарным сделкам	Commodity replacement cost	RC = max(V-C,0) = max(100-30-50-0,0) = 20
+CRE99-021	illustration	Поправка на девятимесячный срок	Nine-month maturity factor	MF = sqrt(min(M[i],OneYear)/OneYear) = sqrt(min(9/12,1)/1) = sqrt(9/12)
+CRE99-022	illustration	Агрегация надбавки внутри товарной группы	Commodity hedging set add-on	AddOn_HS = sqrt(sum_all(ComType,rho[ComType]*AddOn[ComType])^2+sum_all(ComType,(1-rho[ComType]^2)*AddOn[ComType]^2))
+CRE99-023	illustration	Нефть как единственный вид энергоносителя	Crude oil as sole energy commodity	AddOn_Energy = sqrt((rho_CrudeOil*AddOn_CrudeOil)^2+(1-rho_CrudeOil^2)*AddOn_CrudeOil^2) | AddOn_Energy = sqrt((0.4*(-2041))^2+(1-0.4^2)*(-2041)^2) = 2041
+CRE99-024	illustration	Серебро как единственный металл	Silver as sole metal	AddOn_Metals = abs(AddOn_Silver) = 1800
+CRE99-025	illustration	Товарная надбавка	Commodity aggregation	AddOn_Commodity = sum_all(HS,AddOn[HS]) = AddOn_Energy+AddOn_Metals = 2041+1800 = 3841
+CRE99-026	illustration	Экспозиция товарного набора	Commodity set EAD	EAD = 1.4*(20+1*3841) = 5406
+CRE99-027	illustration	Замещение для объединённого набора	Combined replacement cost	RC = max(V-C,0) = max(30-20+50+20-40+0,0) = 40
+CRE99-028	illustration	Процентная и кредитная надбавки вместе	Interest and credit aggregation	AddOn_aggregate = AddOn_IR+AddOn_Credit = 347+282 = 629
+CRE99-029	illustration	Экспозиция объединённого набора	Combined set EAD	EAD = 1.4*(40+1*629) = 936
+CRE99-030	illustration	Замещение с маржированием	Margined replacement cost	RC = max(V-C,TH+MTA-NICA,0) = max(80-200,0+5-150,0) = 0
+CRE99-031	illustration	Масштабирование по маржинальному периоду риска	Rescaled maturity factor	MF_margined[i] = 3/2*sqrt(MPOR[i]/OneYear) = 1.5*sqrt(14/250)
+CRE99-032	illustration	Поправка для 14 дней	Fourteen-day margin period scaling	1.5*sqrt(14/250)
+CRE99-033	illustration	Поправка для 14 дней	Fourteen-day margin period scaling	1.5*sqrt(14/250)
+CRE99-034	illustration	Поправка для 14 дней	Fourteen-day margin period scaling	1.5*sqrt(14/250)
+CRE99-035	illustration	Долларовый номинал при маржировании	Margined effective USD notional	EN_USD = sqrt((-12869)^2+27934^2+1.4*(-12869)*27934) = 21039
+CRE99-036	illustration	Номинал в евро при маржировании	Margined effective EUR notional	EN_EUR = sqrt((-3579)^2) = 3579
+CRE99-037	illustration	Надбавка по доллару при маржировании	Margined USD add-on	AddOn_USD = 21039*0.005 = 105
+CRE99-038	illustration	Надбавка по евро при маржировании	Margined EUR add-on	AddOn_EUR = 3579*0.005 = 18
+CRE99-039	illustration	Итог по процентному риску	Margined interest rate add-on	AddOn_IR = 105+18 = 123
+CRE99-040	illustration	Поправка для 14 дней	Fourteen-day margin period scaling	1.5*sqrt(14/250)
+CRE99-041	illustration	Поправка для 14 дней	Fourteen-day margin period scaling	1.5*sqrt(14/250)
+CRE99-042	illustration	Поправка для 14 дней	Fourteen-day margin period scaling	1.5*sqrt(14/250)
+CRE99-043	illustration	Надбавка по энергоносителям	Energy add-on	AddOn_Energy = abs(AddOn_CrudeOil) = 639
+CRE99-044	illustration	Надбавка по металлам	Metals add-on	AddOn_Metals = abs(AddOn_Silver) = 639
+CRE99-045	illustration	Агрегация товарного риска	Commodity add-on	AddOn_Commodity = sum_all(HS,AddOn[HS]) = 639+639 = 1278
+CRE99-046	illustration	Общая надбавка по маржируемым позициям	Aggregate add-on under margining	AddOn_aggregate = sum_all(assetclass,AddOn[assetclass]) = AddOn_IR+AddOn_Commodity = 123+1278 = 1401
+CRE99-047	illustration	Множитель при избытке обеспечения	Excess collateral multiplier	multiplier = min(1,0.05+0.95*exp((80-200)/(2*0.95*1401))) = 0.958
+CRE99-048	illustration	Итоговая экспозиция с учётом маржи	Final margined EAD	EAD = 1.4*(0+0.958*1401) = 1879
+CRE99-049	illustration	Замещение для примеров с обеспечением	Replacement cost examples	RC = max(V-C,TH+MTA-NICA,0)
+CRE99-050	illustration	Расчёт взвешенной по риску инвестиции в фонд в долларах США	Fund investment RWA in USD	RWA = RWA_fund/TotalAssets_fund*Leverage*EquityInvestment = 251.12/100*(100/95)*(95*pct(20)) = 50.2
+MAR21-001	formula	Взвешенная чувствительность к фактору	Weighted factor sensitivity	WS[k] = RW[k]*s[k]
+MAR21-002	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-003	formula	Агрегация дельты или веги в корзине	Delta or vega within-bucket aggregation	K[b] = sqrt(max(0,sum_all(k,WS[k]^2)+sum_all(k,sum_if(l,l!=k,rho[k,l]*WS[k]*WS[l]))))
+MAR21-004	symbol	Корреляция двух корзин	Cross-bucket correlation	gamma[b,c]
+MAR21-005	formula	Сумма взвешенных чувствительностей в корзине b	Sum of weighted sensitivities in bucket b	S[b] = sum_all(k,WS[k])
+MAR21-006	formula	Сумма взвешенных чувствительностей в корзине c	Sum of weighted sensitivities in bucket c	S[c] = sum_all(k,WS[k])
+MAR21-007	symbol	Сумма по корзине b	Bucket sum b	S[b]
+MAR21-008	symbol	Сумма по корзине c	Bucket sum c	S[c]
+MAR21-009	fragment	Подкоренное выражение для межкорзинной агрегации	Cross-bucket radicand	sum_all(b,K[b]^2)+sum_all(b,sum_if(c,c!=b,gamma[b,c]*S[b]*S[c]))
+MAR21-010	formula	Альтернативная ограниченная сумма в корзине b	Capped alternative for bucket b	S[b] = max(min(sum_all(k,WS[k]),K[b]),-K[b])
+MAR21-011	formula	Альтернативная ограниченная сумма в корзине c	Capped alternative for bucket c	S[c] = max(min(sum_all(k,WS[k]),K[c]),-K[c])
+MAR21-012	formula	Агрегация дельты либо веги между корзинами	Across-bucket delta or vega capital	DeltaOrVega = sqrt(sum_all(b,K[b]^2)+sum_all(b,sum_if(c,c!=b,gamma[b,c]*S[b]*S[c])))
+MAR21-013	symbol	Кривизна при шоке вверх	Upward curvature risk	CVR_up[k]
+MAR21-014	symbol	Кривизна при шоке вниз	Downward curvature risk	CVR_down[k]
+MAR21-015	symbol	Фактор риска	Risk factor	x[k]
+MAR21-016	fragment	Стоимость инструмента до шока	Base instrument valuation	V(i,x[k])
+MAR21-017	fragment	Стоимость после повышения фактора на вес кривизны	Instrument value under upward curvature shock	V(i,x_RW_up[k])
+MAR21-018	fragment	Стоимость после снижения фактора на вес кривизны	Instrument value under downward curvature shock	V(i,x_RW_down[k])
+MAR21-019	symbol	Исходный фактор риска	Base risk factor	x[k]
+MAR21-020	symbol	Вес риска кривизны	Curvature risk weight	RW_curvature[k]
+MAR21-021	symbol	Чувствительность инструмента к фактору риска	Instrument factor sensitivity	s[i,k]
+MAR21-022	symbol	Чувствительность инструмента к фактору риска	Instrument factor sensitivity	s[i,k]
+MAR21-023	symbol	Чувствительность инструмента к фактору риска	Instrument factor sensitivity	s[i,k]
+MAR21-024	formula	Кривизна при повышении фактора с исключением линейной части	Curvature after upward risk factor shock	CVR_up[k] = -sum_all(i,V(i,x_RW_up[k])-V(i,x[k])-RW_curvature[k]*s[i,k])
+MAR21-025	formula	Кривизна при снижении фактора с исключением линейной части	Curvature after downward risk factor shock	CVR_down[k] = -sum_all(i,V(i,x_RW_down[k])-V(i,x[k])+RW_curvature[k]*s[i,k])
+MAR21-026	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-027	symbol	Кривизна корзины	Bucket curvature	K[b]
+MAR21-028	symbol	Капитал для шока вверх	Upward curvature capital	K_up[b]
+MAR21-029	symbol	Капитал для шока вниз	Downward curvature capital	K_down[b]
+MAR21-030	condition	Выбор восходящего сценария	Upward scenario selection	K[b] = K_up[b]
+MAR21-031	condition	Выбор нисходящего сценария	Downward scenario selection	K[b] = K_down[b]
+MAR21-032	condition	Выбор восходящего сценария при равенстве	Upward tie-break	K[b] = K_up[b]
+MAR21-033	condition	Сравнение сумм кривизны в случае равенства капитала	Tie-break by comparing sums of curvature exposures	sum_all(k,CVR_up[k]) > sum_all(k,CVR_down[k])
+MAR21-034	fragment	Функция знаков для двух факторов	Curvature sign function across factors	psi(CVR[k],CVR[l])
+MAR21-035	symbol	Кривизна первого фактора	First factor curvature	CVR[k]
+MAR21-036	symbol	Кривизна второго фактора	Second factor curvature	CVR[l]
+MAR21-037	formula	Выбор большей из двух оценок кривизны	Maximum of two curvature directions	K[b] = max(K_up[b],K_down[b])
+MAR21-038	formula	Расчёт кривизны в обоих направлениях	Two within-bucket curvature charges	K_up[b] = sqrt(max(0,sum_all(k,max(CVR_up[k],0)^2)+sum_all(k,sum_if(l,l!=k,rho[k,l]*CVR_up[k]*CVR_up[l]*psi(CVR_up[k],CVR_up[l]))))) | K_down[b] = sqrt(max(0,sum_all(k,max(CVR_down[k],0)^2)+sum_all(k,sum_if(l,l!=k,rho[k,l]*CVR_down[k]*CVR_down[l]*psi(CVR_down[k],CVR_down[l])))))
+MAR21-039	symbol	Корреляция двух корзин	Cross-bucket correlation	gamma[b,c]
+MAR21-040	formula	Сумма кривизны при выборе повышения	Upward curvature sum for selected bucket	S[b] = sum_all(k,CVR_up[k])
+MAR21-041	formula	Сумма кривизны при выборе снижения	Downward curvature sum for selected bucket	S[b] = sum_all(k,CVR_down[k])
+MAR21-042	fragment	Функция знаков для двух корзин	Curvature sign function across buckets	psi(S[b],S[c])
+MAR21-043	symbol	Сумма по корзине b	Bucket sum b	S[b]
+MAR21-044	symbol	Сумма по корзине c	Bucket sum c	S[c]
+MAR21-045	formula	Итоговый риск кривизны между корзинами	Across-bucket curvature charge	Curvature = sqrt(max(0,sum_all(b,K[b]^2)+sum_all(b,sum_if(c,c!=b,gamma[b,c]*S[b]*S[c]*psi(S[b],S[c])))))
+MAR21-046	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-047	symbol	Корреляция двух корзин	Cross-bucket correlation	gamma[b,c]
+MAR21-048	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-049	symbol	Корреляция двух корзин	Cross-bucket correlation	gamma[b,c]
+MAR21-050	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-051	symbol	Корреляция двух корзин	Cross-bucket correlation	gamma[b,c]
+MAR21-052	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-053	symbol	Корреляция двух корзин	Cross-bucket correlation	gamma[b,c]
+MAR21-054	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-055	symbol	Корреляция двух корзин	Cross-bucket correlation	gamma[b,c]
+MAR21-056	formula	Сценарий низкой корреляции внутри корзины	Low within-bucket correlation scenario	rho_low[k,l] = max(2*rho[k,l]-pct(100),pct(75)*rho[k,l])
+MAR21-057	formula	Сценарий низкой корреляции между корзинами	Low cross-bucket correlation scenario	gamma_low[b,c] = max(2*gamma[b,c]-pct(100),pct(75)*gamma[b,c])
+MAR21-058	formula	Процентная чувствительность на один базисный пункт	Interest rate sensitivity per basis point	s[k,r[t]] = (V(i,r[t]+0.0001,cs[t])-V(i,r[t],cs[t]))/0.0001
+MAR21-059	formula	Чувствительность к кредитному спреду	Credit spread sensitivity	s[k,cs[t]] = (V(i,r[t],cs[t]+0.0001)-V(i,r[t],cs[t]))/0.0001
+MAR21-060	formula	Чувствительность к цене акции	Equity spot sensitivity	s[k] = (V(i,1.01*EQ[k])-V(i,EQ[k]))/0.01
+MAR21-061	symbol	Ставка репо по акции	Equity repo term structure	RTS[k]
+MAR21-062	formula	Чувствительность к ставке репо по акции	Equity repo sensitivity	s[k] = (V(i,RTS[k]+0.0001)-V(i,RTS[k]))/0.0001
+MAR21-063	formula	Чувствительность к цене товара	Commodity price sensitivity	s[k] = (V(i,1.01*CTY[k])-V(i,CTY[k]))/0.01
+MAR21-064	formula	Чувствительность к обменному курсу	Foreign exchange sensitivity	s[k] = (V(i,1.01*FX[k])-V(i,FX[k]))/0.01
+MAR21-065	fragment	Частная производная стоимости по волатильности	Vega as a partial derivative	diff(V[i],sigma[i])
+MAR21-066	symbol	Стоимость инструмента	Instrument value	V[i]
+MAR21-067	symbol	Подразумеваемая волатильность	Implied volatility	sigma[i]
+MAR21-068	formula	Риск веги с учётом подразумеваемой волатильности	Vega sensitivity scaled by implied volatility	s[k] = vega*ImpliedVolatility
+MAR21-069	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-070	symbol	Взвешенная чувствительность первого фактора	Weighted sensitivity to factor k	WS[k]
+MAR21-071	symbol	Взвешенная чувствительность второго фактора	Weighted sensitivity to factor l	WS[l]
+MAR21-072	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-073	symbol	Взвешенная чувствительность первого фактора	Weighted sensitivity to factor k	WS[k]
+MAR21-074	symbol	Взвешенная чувствительность второго фактора	Weighted sensitivity to factor l	WS[l]
+MAR21-075	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-076	symbol	Взвешенная чувствительность первого фактора	Weighted sensitivity to factor k	WS[k]
+MAR21-077	symbol	Взвешенная чувствительность второго фактора	Weighted sensitivity to factor l	WS[l]
+MAR21-078	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-079	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-080	symbol	Взвешенная чувствительность первого фактора	Weighted sensitivity to factor k	WS[k]
+MAR21-081	symbol	Взвешенная чувствительность второго фактора	Weighted sensitivity to factor l	WS[l]
+MAR21-082	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-083	symbol	Взвешенная чувствительность первого фактора	Weighted sensitivity to factor k	WS[k]
+MAR21-084	symbol	Взвешенная чувствительность второго фактора	Weighted sensitivity to factor l	WS[l]
+MAR21-085	symbol	Корреляция двух корзин	Cross-bucket correlation	gamma[b,c]
+MAR21-086	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-087	symbol	Взвешенная чувствительность первого фактора	Weighted sensitivity to factor k	WS[k]
+MAR21-088	symbol	Взвешенная чувствительность второго фактора	Weighted sensitivity to factor l	WS[l]
+MAR21-089	symbol	Компонента корреляции по эмитенту	Name correlation component	rho_name[k,l]
+MAR21-090	symbol	Компонента корреляции по сроку	Tenor correlation component	rho_tenor[k,l]
+MAR21-091	symbol	Компонента корреляции по базису	Basis correlation component	rho_basis[k,l]
+MAR21-092	formula	Совместная корреляция по эмитенту, сроку и базису	Correlation by name tenor and basis	rho[k,l] = rho_name[k,l]*rho_tenor[k,l]*rho_basis[k,l]
+MAR21-093	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-094	symbol	Взвешенная чувствительность первого фактора	Weighted sensitivity to factor k	WS[k]
+MAR21-095	symbol	Взвешенная чувствительность второго фактора	Weighted sensitivity to factor l	WS[l]
+MAR21-096	symbol	Компонента корреляции по эмитенту	Name correlation component	rho_name[k,l]
+MAR21-097	symbol	Компонента корреляции по сроку	Tenor correlation component	rho_tenor[k,l]
+MAR21-098	symbol	Компонента корреляции по базису	Basis correlation component	rho_basis[k,l]
+MAR21-099	formula	Совместная корреляция по эмитенту, сроку и базису	Correlation by name tenor and basis	rho[k,l] = rho_name[k,l]*rho_tenor[k,l]*rho_basis[k,l]
+MAR21-100	formula	Прочая корзина без компенсации чувствительностей	Other bucket absolute weighted sensitivities	K_other = sum_all(k,abs(WS[k]))
+MAR21-101	formula	Прочая корзина по большей сумме положительных составляющих	Other bucket curvature aggregation	K_other = max(sum_all(k,max(CVR_up[k],0)),sum_all(k,max(CVR_down[k],0)))
+MAR21-102	symbol	Корреляция двух корзин	Cross-bucket correlation	gamma[b,c]
+MAR21-103	symbol	Компонента корреляции по рейтингу	Rating correlation component	gamma_rating[b,c]
+MAR21-104	symbol	Компонента корреляции по рейтингу	Rating correlation component	gamma_rating[b,c]
+MAR21-105	symbol	Отраслевая компонента корреляции	Sector correlation component	gamma_sector[b,c]
+MAR21-106	formula	Корреляция с учётом рейтинга и отрасли	Rating and sector correlation	gamma[b,c] = gamma_rating[b,c]*gamma_sector[b,c]
+MAR21-107	symbol	Отраслевая компонента корреляции	Sector correlation component	gamma_sector[b,c]
+MAR21-108	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-109	symbol	Компонента корреляции по базису	Basis correlation component	rho_basis[k,l]
+MAR21-110	symbol	Компонента корреляции по базису	Basis correlation component	rho_basis[k,l]
+MAR21-111	symbol	Компонента корреляции по эмитенту	Name correlation component	rho_name[k,l]
+MAR21-112	symbol	Компонента корреляции по сроку	Tenor correlation component	rho_tenor[k,l]
+MAR21-113	symbol	Корреляция двух корзин	Cross-bucket correlation	gamma[b,c]
+MAR21-114	illustration	Пример масштабирования веса риска для нестаршего транша инвестиционного рейтинга	Non-senior investment grade scaling example	1.25*pct(0.9) = pct(1.125)
+MAR21-115	illustration	Пример повышения веса для высокодоходного сегмента	High-yield scaling example	1.75*pct(0.9) = pct(1.575)
+MAR21-116	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-117	symbol	Взвешенная чувствительность первого фактора	Weighted sensitivity to factor k	WS[k]
+MAR21-118	symbol	Взвешенная чувствительность второго фактора	Weighted sensitivity to factor l	WS[l]
+MAR21-119	symbol	Компонента корреляции по траншу	Tranche correlation component	rho_tranche[k,l]
+MAR21-120	symbol	Компонента корреляции по сроку	Tenor correlation component	rho_tenor[k,l]
+MAR21-121	symbol	Компонента корреляции по базису	Basis correlation component	rho_basis[k,l]
+MAR21-122	formula	Корреляция по траншу, сроку и базису	Tranche tenor and basis correlation	rho[k,l] = rho_tranche[k,l]*rho_tenor[k,l]*rho_basis[k,l]
+MAR21-123	formula	Прочая корзина без компенсации чувствительностей	Other bucket absolute weighted sensitivities	K_other = sum_all(k,abs(WS[k]))
+MAR21-124	formula	Прочая корзина по большей сумме положительных составляющих	Other bucket curvature aggregation	K_other = max(sum_all(k,max(CVR_up[k],0)),sum_all(k,max(CVR_down[k],0)))
+MAR21-125	symbol	Корреляция двух корзин	Cross-bucket correlation	gamma[b,c]
+MAR21-126	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-127	symbol	Взвешенная чувствительность первого фактора	Weighted sensitivity to factor k	WS[k]
+MAR21-128	symbol	Взвешенная чувствительность второго фактора	Weighted sensitivity to factor l	WS[l]
+MAR21-129	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-130	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-131	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-132	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-133	formula	Прочая корзина без компенсации чувствительностей	Other bucket absolute weighted sensitivities	K_other = sum_all(k,abs(WS[k]))
+MAR21-134	formula	Прочая корзина по большей сумме положительных составляющих	Other bucket curvature aggregation	K_other = max(sum_all(k,max(CVR_up[k],0)),sum_all(k,max(CVR_down[k],0)))
+MAR21-135	symbol	Корреляция двух корзин	Cross-bucket correlation	gamma[b,c]
+MAR21-136	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-137	symbol	Взвешенная чувствительность первого фактора	Weighted sensitivity to factor k	WS[k]
+MAR21-138	symbol	Взвешенная чувствительность второго фактора	Weighted sensitivity to factor l	WS[l]
+MAR21-139	symbol	Компонента корреляции по товару	Commodity correlation component	rho_cty[k,l]
+MAR21-140	symbol	Компонента корреляции по сроку	Tenor correlation component	rho_tenor[k,l]
+MAR21-141	symbol	Компонента корреляции по базису	Basis correlation component	rho_basis[k,l]
+MAR21-142	formula	Корреляция по товару, сроку и базису	Commodity tenor and basis correlation	rho[k,l] = rho_cty[k,l]*rho_tenor[k,l]*rho_basis[k,l]
+MAR21-143	symbol	Компонента корреляции по товару	Commodity correlation component	rho_cty[k,l]
+MAR21-144	symbol	Компонента корреляции по товару	Commodity correlation component	rho_cty[k,l]
+MAR21-145	symbol	Корреляция товарных факторов	Commodity factor correlation	rho_cty[k,l]
+MAR21-146	symbol	Корреляция двух корзин	Cross-bucket correlation	gamma[b,c]
+MAR21-147	symbol	Горизонт ликвидности класса риска	Risk class liquidity horizon	LH_riskclass
+MAR21-148	symbol	Горизонт ликвидности класса риска	Risk class liquidity horizon	LH_riskclass
+MAR21-149	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-150	symbol	Корреляция по срокам опционов	Option maturity correlation	rho_option[k,l]
+MAR21-151	formula	Затухание корреляции по срокам опционов	Option maturity decay	rho_option[k,l] = exp(-alpha*abs(T[k]-T[l])/min(T[k],T[l]))
+MAR21-152	symbol	Скорость затухания корреляции	Correlation decay parameter	alpha
+MAR21-153	symbol	Срок первого опциона	First option maturity	T[k]
+MAR21-154	symbol	Срок второго опциона	Second option maturity	T[l]
+MAR21-155	symbol	Первый фактор риска веги	First vega risk factor	VR[k]
+MAR21-156	symbol	Второй фактор риска веги	Second vega risk factor	VR[l]
+MAR21-157	symbol	Корреляция по срокам базовых инструментов	Underlying maturity correlation	rho_underlying[k,l]
+MAR21-158	formula	Затухание корреляции по срокам базовых инструментов	Underlying maturity decay	rho_underlying[k,l] = exp(-alpha*abs(T_U[k]-T_U[l])/min(T_U[k],T_U[l]))
+MAR21-159	symbol	Скорость затухания корреляции	Correlation decay parameter	alpha
+MAR21-160	symbol	Срок первого базового инструмента	First underlying maturity	T_U[k]
+MAR21-161	symbol	Срок второго базового инструмента	Second underlying maturity	T_U[l]
+MAR21-162	symbol	Первый фактор риска веги	First vega risk factor	VR[k]
+MAR21-163	symbol	Второй фактор риска веги	Second vega risk factor	VR[l]
+MAR21-164	formula	Итоговая корреляция веги процентного риска	GIRR vega correlation	rho[k,l] = min(rho_option[k,l]*rho_underlying[k,l],1)
+MAR21-165	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-166	symbol	Корреляция дельта-риска	Delta correlation	rho_delta[k,l]
+MAR21-167	symbol	Корреляция дельта-риска	Delta correlation	rho_delta[k,l]
+MAR21-168	symbol	Корреляция по срокам опционов	Option maturity correlation	rho_option[k,l]
+MAR21-169	formula	Корреляция веги для остальных классов	Other risk classes vega correlation	rho[k,l] = min(rho_delta[k,l]*rho_option[k,l],1)
+MAR21-170	symbol	Корреляция двух корзин	Cross-bucket correlation	gamma[b,c]
+MAR21-171	symbol	Корреляция двух корзин	Cross-bucket correlation	gamma[b,c]
+MAR21-172	symbol	Кривизна первого фактора	First factor curvature	CVR[k]
+MAR21-173	symbol	Кривизна при шоке вверх	Upward curvature risk	CVR_up[k]
+MAR21-174	symbol	Кривизна при шоке вниз	Downward curvature risk	CVR_down[k]
+MAR21-175	symbol	Кривизна первого фактора	First factor curvature	CVR[k]
+MAR21-176	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-177	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-178	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-179	symbol	Компонента корреляции по базису	Basis correlation component	rho_basis[k,l]
+MAR21-180	symbol	Компонента корреляции по сроку	Tenor correlation component	rho_tenor[k,l]
+MAR21-181	symbol	Компонента корреляции по эмитенту	Name correlation component	rho_name[k,l]
+MAR21-182	symbol	Корреляция двух факторов риска	Within-bucket risk factor correlation	rho[k,l]
+MAR21-183	symbol	Корреляция двух корзин	Cross-bucket correlation	gamma[b,c]
+MAR21-184	symbol	Корреляция двух корзин	Cross-bucket correlation	gamma[b,c]
+MAR21-185	symbol	Кривизна валютного фактора евро	Euro curvature	CVR_EUR
+MAR21-186	symbol	Кривизна валютного фактора доллара	US dollar curvature	CVR_USD
+MAR21-187	illustration	Пример возведения межкорзинной корреляции в квадрат	Squared delta correlation example	pct(50)^2 = pct(25)
+MAR21-188	symbol	Корреляция двух корзин	Cross-bucket correlation	gamma[b,c]
+MAR22-001	formula	Потеря при мгновенном дефолте для длинной позиции	Long jump-to-default	JTD_long = max(LGD*Notional+PL,0)
+MAR22-002	formula	Потеря при мгновенном дефолте для короткой позиции	Short jump-to-default	JTD_short = min(LGD*Notional+PL,0)
+MAR22-003	formula	Коэффициент признания хеджирования	Hedge benefit ratio	HBR = sum_all(i,netJTD_long[i])/(sum_all(i,netJTD_long[i])+sum_all(i,abs(netJTD_short[i])))
+MAR22-004	formula	Требование по дефолтному риску внутри корзины	Default risk charge per bucket	DRC[b] = max(sum_over(i,Long,RW[i]*netJTD[i])-HBR*sum_over(i,Short,RW[i]*abs(netJTD[i])),0)
+MAR22-005	symbol	Требование для корзины корреляционного портфеля	Correlation trading bucket charge	DRC[b]
+MAR22-006	formula	Дефолтный риск в корзине корреляционного портфеля	Correlation trading portfolio bucket default charge	DRC[b] = sum_over(i,Long,RW[i]*netJTD[i])-HBR_ctp*sum_over(i,Short,RW[i]*abs(netJTD[i]))
+MAR22-007	illustration	Пример частичной компенсации отрицательного вклада	Partial negative offset example	100-0.5*100 = 50
+MAR22-008	formula	Агрегация дефолтного риска корреляционного портфеля	Correlation trading portfolio default risk	DRC_CTP = max(sum_all(b,max(DRC[b],0)+0.5*min(DRC[b],0)),0)
+MAR32-001	symbol	Ранг гипотетического финансового результата	Ranked hypothetical P and L	R_HPL
+MAR32-002	symbol	Ранг теоретического финансового результата по модели риска	Ranked risk theoretical P and L	R_RTPL
+MAR32-003	symbol	Ряды рангов финансовых результатов	Paired rank series	R_RTPL | R_HPL
+MAR32-004	symbol	Стандартное отклонение рангов гипотетического результата	Standard deviation of hypothetical ranks	sigma_R_HPL
+MAR32-005	symbol	Стандартное отклонение рангов теоретического результата	Standard deviation of theoretical ranks	sigma_R_RTPL
+MAR32-006	symbol	Сравниваемые ряды рангов	Paired rank series	R_RTPL | R_HPL
+MAR32-007	formula	Ранговая корреляция Спирмена для атрибуции финансового результата	Spearman rank correlation for profit and loss attribution	r_S = cov(R_HPL,R_RTPL)/(sigma_R_HPL*sigma_R_RTPL)
+MAR33-001	formula	Ожидаемые потери в хвосте распределения с горизонтами ликвидности	Liquidity horizon adjusted expected shortfall	ES = sqrt(ES_T[P]^2+sum_if(j,j>=2,(ES_T[P,j]*sqrt((LH[j]-LH[j-1])/T))^2))
+MAR33-002	formula	Масштабирование ожидаемых потерь на стрессовый период	Stressed expected shortfall scaling	ES = ES_RS*ES_FC/ES_RC
+MAR33-003	formula	Капитал для моделируемых факторов по полному и раздельным расчётам	Internal models capital charge and risk classes	IMCC = rho*IMCC[C]+(1-rho)*sum_for(i,1,B,IMCC[C[i]]) | IMCC[C] = ES_RS*ES_FC/ES_RC | IMCC[C[i]] = ES_RS[i]*ES_FC[i]/ES_RC[i]
+MAR33-004	symbol	Корреляция стрессовых оценок	Stress scenario correlation	rho
+MAR33-005	formula	Агрегация стрессовых потерь по немоделируемым факторам	Non-modellable risk factor stress aggregation	SES = sqrt(sum_for(i,1,I,ISES_NM[i]^2))+sqrt(sum_for(j,1,J,ISES_NM[j]^2))+sqrt((rho*sum_for(k,1,K,SES_NM[k]))^2+(1-rho^2)*sum_for(k,1,K,SES_NM[k]^2))
+MAR33-006	formula	Капитал для одобренных торговых подразделений	Approved desks capital	C_A = max(IMCC[t-1]+SES[t-1],m_c*IMCC_avg+SES_avg)
+MAR33-007	formula	Итоговое требование по рыночному риску	Aggregate capital requirement	ACR_total = min(IMA_GA+Surcharge+C_U,SA_all_desks)+max(0,IMA_GA-SA_GA)
+MAR33-008	formula	Сумма капитала одобренных подразделений и дефолтного риска	Internal model capital plus default risk	IMA_GA = C_A+DRC
+MAR33-009	formula	Коэффициент надбавки за атрибуцию результата	Capital surcharge coefficient	k = 0.5*sum_over(i,A,SA[i])/sum_over(i,GA,SA[i])
+MAR33-010	symbol	Стандартизированный расчёт торгового подразделения	Trading desk standardised capital	SA[i]
+MAR33-011	condition	Подразделение из янтарной зоны	Amber desk membership	i in A
+MAR33-012	condition	Подразделение из зелёной или янтарной зоны	Green or amber desk membership	i in GA
+MAR33-013	formula	Дополнительный капитал за результат теста атрибуции	Profit and loss attribution surcharge	Surcharge = k*max(0,SA_GA-IMA_GA)
+MAR40-001	symbol	Требование по процентному риску	Interest rate risk charge	CR_IRR
+MAR40-002	symbol	Требование по фондовому риску	Equity risk charge	CR_EQ
+MAR40-003	symbol	Требование по валютному риску	Foreign exchange risk charge	CR_FX
+MAR40-004	symbol	Требование по товарному риску	Commodity risk charge	CR_COMM
+MAR40-005	symbol	Множитель для процентного риска	Interest rate scalar	SF_IRR
+MAR40-006	symbol	Множитель для фондового риска	Equity scalar	SF_EQ
+MAR40-007	symbol	Множитель для товарного риска	Commodity scalar	SF_COMM
+MAR40-008	symbol	Множитель для валютного риска	Foreign exchange scalar	SF_FX
+MAR40-009	formula	Общий капитал по упрощённому стандартизированному подходу	Simplified standardised market capital	K = CR_IRR*SF_IRR+CR_EQ*SF_EQ+CR_FX*SF_FX+CR_COMM*SF_COMM
+MAR40-010	formula	Влияние гаммы опциона на риск	Option gamma impact	GammaImpact = 0.5*Gamma*VU^2
+MAR50-001	formula	BA-CVA без хеджей до применения дисконта	Reduced BA-CVA before discount scalar	K_reduced = sqrt((rho*sum_all(c,SCVA[c]))^2+(1-rho^2)*sum_all(c,SCVA[c]^2))
+MAR50-002	fragment	Дисконтирование набора взаимозачёта вне внутренней модели	Non-IMM netting set discount factor	(1-exp(-0.05*M[NS]))/(0.05*M[NS])
+MAR50-003	formula	Отдельное требование CVA по контрагенту	Stand-alone counterparty CVA charge	SCVA[c] = 1/alpha*RW[c]*sum_all(NS,M[NS]*EAD[NS]*DF[NS])
+MAR50-004	formula	Полный BA-CVA до применения дисконта	Full BA-CVA before discount scalar	K_full = beta*K_reduced+(1-beta)*K_hedged
+MAR50-005	formula	Капитал CVA с учётом допустимых хеджей	Hedge-recognising capital component	K_hedged = sqrt((rho*sum_all(c,SCVA[c]-SNH[c])-IH)^2+(1-rho^2)*sum_all(c,(SCVA[c]-SNH[c])^2)+sum_all(c,HMA[c]))
+MAR50-006	fragment	Систематический риск после вычета индексной защиты	Systematic risk after index hedges	(rho*sum_all(c,SCVA[c]-SNH[c])-IH)^2
+MAR50-007	fragment	Специфический риск контрагента с защитой	Idiosyncratic hedged risk	(1-rho^2)*sum_all(c,(SCVA[c]-SNH[c])^2)
+MAR50-008	fragment	Расхождение спредов при косвенном хедже	Indirect hedge misalignment	sum_all(c,HMA[c])
+MAR50-009	symbol	Остаточный срок индивидуального хеджа	Single-name hedge maturity	M_SN[h]
+MAR50-010	symbol	Условная сумма индивидуального хеджа	Single-name hedge notional	B_SN[h]
+MAR50-011	symbol	Дисконт индивидуального хеджа	Single-name hedge discount	DF_SN[h]
+MAR50-012	fragment	Расчёт дисконта индивидуального хеджа	Single-name discount factor expression	(1-exp(-0.05*M_SN[h]))/(0.05*M_SN[h])
+MAR50-013	formula	Вклад индивидуальных хеджей контрагента	Single-name hedge component	SNH[c] = sum_over(h,c,r[h,c]*RW[h]*M_SN[h]*B_SN[h]*DF_SN[h])
+MAR50-014	symbol	Остаточный срок индексной защиты	Index hedge maturity	M_ind[i]
+MAR50-015	symbol	Условная сумма индексной защиты	Index hedge notional	B_ind[i]
+MAR50-016	symbol	Дисконт индексной защиты	Index hedge discount	DF_ind[i]
+MAR50-017	fragment	Расчёт дисконта индексной защиты	Index discount factor expression	(1-exp(-0.05*M_ind[i]))/(0.05*M_ind[i])
+MAR50-018	formula	Вклад индексных хеджей	Index hedge component	IH = sum_all(i,RW[i]*M_ind[i]*B_ind[i]*DF_ind[i])
+MAR50-019	symbol	Входы корректировки несовпадения хеджей	Hedge misalignment inputs	r[h,c] | M_SN[h] | B_SN[h] | DF_SN[h]
+MAR50-020	formula	Надбавка за несовпадение хеджа и контрагента	Hedge misalignment adjustment	HMA[c] = sum_over(h,c,(1-r[h,c]^2)*(RW[h]*M_SN[h]*B_SN[h]*DF_SN[h])^2)
+MAR50-021	symbol	Взвешенная чувствительность защиты	Weighted hedge sensitivity	WS_Hdg[k]
+MAR50-022	symbol	Взвешенная чувствительность кредитной поправки к оценке	Weighted CVA sensitivity	WS_CVA[k]
+MAR50-023	symbol	Чувствительность совокупной CVA	Aggregate CVA sensitivity	S_CVA[k]
+MAR50-024	symbol	Чувствительность рыночной стоимости защиты	Hedge market value sensitivity	S_Hdg[k]
+MAR50-025	symbol	Взвешенная чувствительность CVA по классу риска	Risk-class weighted CVA sensitivity	WS_CVA[k]
+MAR50-026	symbol	Взвешенная чувствительность защиты по классу риска	Risk-class weighted hedge sensitivity	WS_Hdg[k]
+MAR50-027	symbol	Чистая чувствительность CVA к фактору	Net CVA sensitivity	s_CVA[k]
+MAR50-028	symbol	Чистая чувствительность защиты к фактору	Net hedge sensitivity	s_Hdg[k]
+MAR50-029	formula	Взвешивание чувствительности CVA	Risk weighting of CVA sensitivities	WS_CVA[k] = RW[k]*s_CVA[k]
+MAR50-030	formula	Взвешивание чувствительности защиты	Risk weighting of hedge sensitivities	WS_Hdg[k] = RW[k]*s_Hdg[k]
+MAR50-031	formula	Чистая взвешенная чувствительность портфеля CVA	Net weighted CVA portfolio sensitivity	WS[k] = WS_CVA[k]-WS_Hdg[k]
+MAR50-032	formula	Капитал внутри группы с неполным признанием защиты	Within-bucket aggregation with hedge disallowance	K[b] = sqrt(sum_over(k,b,WS[k]^2)+sum_over(k,b,sum_over(l,b,indicator(l!=k)*rho[k,l]*WS[k]*WS[l]))+R*sum_over(k,b,WS_Hdg[k]^2))
+MAR50-033	formula	Капитал класса по группам чувствительности CVA	Across-bucket CVA capital	K = m_CVA*sqrt(sum_all(b,K[b]^2)+sum_all(b,sum_if(c,b!=c,gamma[b,c]*S[b]*S[c])))
+MAR50-034	formula	Ограничение суммы чувствительностей группы b	Capped bucket b sensitivity	S[b] = max(-K[b],min(sum_over(k,b,WS[k]),K[b]))
+MAR50-035	formula	Ограничение суммы чувствительностей группы c	Capped bucket c sensitivity	S[c] = max(-K[c],min(sum_over(k,c,WS[k]),K[c]))
+MAR50-036	formula	Корреляция спредов контрагентов в группах 1–7	Single-name spread correlation for buckets 1–7	rho[k,l] = rho_tenor*rho_name*rho_quality
+MAR50-037	formula	Корреляция спредов индексов в группе 8	Index spread correlation for bucket 8	rho[k,l] = rho_tenor*rho_name*rho_quality
+OPE25-001	formula	Требование к капиталу под операционный риск	Operational risk capital requirement	ORC = BIC*ILM
+OPE25-002	formula	Бизнес-индикатор из трёх составляющих	Business indicator	BI = ILDC+SC+FC
+OPE25-003	formula	Проценты, аренда и дивиденды с усреднением за три года после модуля чистых процентов	Interest leases and dividends with three-year averages	ILDC = min(mean(abs(InterestIncome-InterestExpense)),pct(2.25)*mean(InterestEarningAssets))+mean(DividendIncome)
+OPE25-004	formula	Сервисная составляющая с раздельным усреднением за три года	Services component with three-year averages	SC = max(mean(OtherOperatingIncome),mean(OtherOperatingExpense))+max(mean(FeeIncome),mean(FeeExpense))
+OPE25-005	formula	Финансовая составляющая из средних модулей годовых результатов	Financial component with three-year mean absolute results	FC = mean(abs(NetPL_trading))+mean(abs(NetPL_banking))
+OPE25-006	formula	Множитель внутренних потерь	Internal loss multiplier	ILM = ln(exp(1)-1+(LC/BIC)^0.8)
+LEV20-001	formula	Отношение капитала к совокупной экспозиции	Leverage ratio	LR = CapitalMeasure/ExposureMeasure
+LEV30-001	formula	Экспозиция по деривативам для расчёта рычага	Leverage derivative exposure measure	Exposure = alpha*(RC+PFE)
+LEV30-002	formula	Стоимость замещения с учётом вариационной маржи	Replacement cost with cash variation margin	RC = max(V-CVM_r+CVM_p,0)
+LEV30-003	formula	Потенциальная будущая экспозиция	Potential future exposure	PFE = multiplier*AddOn_aggregate
+LEV30-004	formula	Экспозиция с учётом взаимозачёта по сделкам финансирования ценными бумагами	SFT exposure under netting	E_star = max(0,sum_all(i,E[i])-sum_all(i,C[i]))
+LEV30-005	formula	Экспозиция по отдельной сделке финансирования ценными бумагами	Individual SFT exposure	E_star[i] = max(0,E[i]-C[i])
+LCR20-001	condition	Норматив покрытия ликвидности LCR на горизонте 30 календарных дней	Liquidity coverage ratio 30-day horizon	HQLA/NetOutflows_30d >= pct(100)
+LCR30-001	formula	Запас высоколиквидных активов с двумя ограничениями	High quality liquid asset stock after caps	HQLA = Level1+Level2A+Level2B-Cap15-Cap40
+LCR30-002	formula	Поправка для ограничения в 15 процентов на уровень 2B	Level 2B fifteen percent cap adjustment	Cap15 = max(AdjLevel2B-15/85*(AdjLevel1+AdjLevel2A),AdjLevel2B-15/60*AdjLevel1,0)
+LCR30-003	formula	Поправка для ограничения в 40 процентов после предыдущей корректировки	Level 2 forty percent cap adjustment	Cap40 = max(AdjLevel2A+AdjLevel2B-Cap15-2/3*AdjLevel1,0)
+LCR40-001	formula	Чистый отток за 30 дней с ограничением учитываемого притока	Net cash outflows with inflow cap	NetOutflows_30d = Outflows_30d-min(Inflows_30d,pct(75)*Outflows_30d)
+NSF20-001	condition	Норматив чистого стабильного фондирования NSFR	Net stable funding ratio available to required funding	ASF/RSF >= pct(100)
+MGN20-001	formula	Чистая начальная маржа по стандартизированной методике	Net standardised initial margin	IM_net = 0.4*IM_gross+0.6*NGR*IM_gross
+SRP31-001	symbol	Величина процентного шока по виду и валюте	Currency shock size by shape	S_bar[shocktype,c]
+SRP31-002	formula	Параллельное повышение и снижение ставок	Parallel upward and downward shifts	dS_parallel[c,t[k]] = pm(S_bar_parallel[c])
+SRP31-003	formula	Затухание шока коротких ставок	Short rate shock decay	alpha_short[t[k]] = exp(-t[k]/x)
+SRP31-004	formula	Два направления шока коротких ставок	Short rate shock up and down	dS_short[c,t[k]] = pm(S_bar_short[c]*alpha_short[t[k]]) = pm(S_bar_short[c]*exp(-t[k]/x))
+SRP31-005	formula	Вес длинного конца кривой	Long rate shaping scalar	alpha_long[t[k]] = 1-alpha_short[t[k]]
+SRP31-006	formula	Длинная компонента при повороте кривой	Long rate component of rotational scenarios	dS_long[c,t[k]] = pm(S_bar_long[c]*alpha_long[t[k]]) = pm(S_bar_long[c]*(1-exp(-t[k]/x)))
+SRP31-007	formula	Рост наклона кривой процентных ставок	Steepener scenario	dS_steepener[c,t[k]] = -0.65*abs(dS_short[c,t[k]])+0.9*abs(dS_long[c,t[k]])
+SRP31-008	formula	Уменьшение наклона кривой процентных ставок	Flattener scenario	dS_flattener[c,t[k]] = 0.8*abs(dS_short[c,t[k]])-0.6*abs(dS_long[c,t[k]])
+SRP31-009	illustration	Короткая компонента на горизонте 3,5 года	Short rate scalar at three and a half years	alpha_short[t[k]] = exp(-3.5/4)
+SRP31-010	symbol	Базовый темп досрочного погашения займов	Baseline conditional prepayment rate	CPR[p,0,c]
+SRP31-011	symbol	Однородный кредитный портфель	Homogeneous loan portfolio	p
+SRP31-012	symbol	Начальная доля досрочного погашения по валюте	Initial prepayment rate by currency	CPR[p,0,c]
+SRP31-013	formula	Сценарная доля досрочно погашаемых займов	Scenario conditional prepayment rate	CPR[p,i,c] = min(1,gamma[i]*CPR[p,0,c])
+SRP31-014	symbol	Поток выплат по графику	Scheduled cash flow	CF_s[i,c,k]
+SRP31-015	symbol	Остаток долга на конец предыдущего интервала	Outstanding notional in previous bucket	N[p,i,c,k-1]
+SRP31-016	formula	Поток кредита с учётом досрочного погашения	Loan cash flow including prepayments	CF[p,i,c,k] = CF_s[i,c,k]+CPR[p,i,c]*N[p,i,c,k-1]
+SRP31-017	symbol	Базовая доля досрочного изъятия вкладов	Baseline term deposit redemption ratio	TDRR[p,0,c]
+SRP31-018	symbol	Базовая доля изъятия для расчёта сценария	Base deposit redemption ratio for scenario	TDRR[p,0,c]
+SRP31-019	formula	Сценарная доля раннего изъятия срочных вкладов	Scenario term deposit redemption ratio	TDRR[p,i,c] = min(1,u[i]*TDRR[p,0,c])
+SRP31-020	symbol	Объём портфеля срочных вкладов	Term deposit portfolio balance	TD[p,0,c]
+SRP31-021	formula	Вклад в первый временной интервал из-за раннего изъятия	First bucket cash flow from early redemption	CF[p,i,c,1] = TD[p,0,c]*TDRR[p,i,c]
+SRP31-022	symbol	Изменение стоимости проданного автоматического опциона	Sold automatic option fair value change	dFVAO[o,i,c]
+SRP31-023	symbol	Номер сценария процентного шока	Interest rate shock scenario index	i
+SRP31-024	symbol	Изменение стоимости купленного автоматического опциона	Bought automatic option fair value change	dFVAO[q,i,c]
+SRP31-025	formula	Чистый риск проданных и купленных автоматических опционов	Automatic interest rate option add-on	KAO[i,c] = sum_for(o,1,n[c],dFVAO[o,i,c])-sum_for(q,1,m[c],dFVAO[q,i,c])
+SRP31-026	formula	Непрерывное дисконтирование по сценарию и валюте	Continuously compounded scenario discount	DF[i,c,t[k]] = exp(-R[i,c,t[k]]*t[k])
+SRP31-027	formula	Экономическая стоимость капитала по интервалам без автоматических опционов	Bucket EVE before automatic options	EVE_nao[i,c] = sum_for(k,1,K,CF[i,c,k]*DF[i,c,t[k]])
+SRP31-028	formula	Экономическая стоимость капитала по серединам интервалов	Midpoint EVE before automatic options	EVE_nao[i,c] = sum_for(k,1,K,CF[i,c,t[k]]*DF[i,c,t[k]])
+SRP31-029	symbol	Сценарная стоимость капитала до опционов	Shocked EVE before automatic options	EVE_nao[i,c]
+SRP31-030	symbol	Базовая стоимость капитала до опционов	Base EVE before automatic options	EVE_nao[0,c]
+SRP31-031	formula	Потеря стоимости капитала по интервалам с надбавкой за опционы	Bucket EVE loss including option add-on	dEVE[i,c] = sum_for(k,1,K,CF[0,c,k]*DF[0,c,t[k]])-sum_for(k,1,K,CF[i,c,k]*DF[i,c,t[k]])+KAO[i,c]
+SRP31-032	formula	Потеря стоимости капитала по серединам интервалов с надбавкой	Midpoint EVE loss including option add-on	dEVE[i,c] = sum_for(k,1,K,CF[0,c,t[k]]*DF[0,c,t[k]])-sum_for(k,1,K,CF[i,c,t[k]]*DF[i,c,t[k]])+KAO[i,c]
+SRP31-033	formula	Худший из шести сценариев по сумме потерь без зачёта валютных выигрышей	Standardised EVE maximum of positive currency losses	EVE_risk = max_for(i,1,6,max(0,sum_if(c,dEVE[i,c]>0,dEVE[i,c])))
+SRP50-001	formula	Мониторинг LCR по каждой значимой иностранной валюте	Foreign currency liquidity coverage ratio	LCR_FX[c] = HQLA[c]/NetOutflows_30d[c]
+SRP98-001	diagram	Состав процентного риска банковской книги и риска спреда	IRRBB and banking book credit spread components	-
+SRP98-002	symbol	Историческая ставка по сроку и валюте	Historical rate by tenor and currency	R[k,c]
+SRP98-003	symbol	Изменение ставки за скользящее окно	Rate movement in rolling window	dR[k,c]
+SRP98-004	formula	Изменение ставки между двумя датами	Rate movement over lag h	dR[k,c,t] = R[k,c,t]-R[k,c,t-h]
+SRP98-005	symbol	Число сроков по типу шока	Tenor count by shock type	N[i]
+SRP98-006	formula	Среднее изменение по выбранным срокам	Average rate movement across selected tenors	dR[i,c,t] = 1/N[i]*sum_all(k,dR[k,c,t])
+SRP98-007	symbol	Ряд изменений для параллельного сдвига	Parallel rate movement series	dR_parallel[c,t]
+SRP98-008	symbol	Ряд изменений для коротких ставок	Short rate movement series	dR_short[c,t]
+SRP98-009	symbol	Ряд изменений для длинных ставок	Long rate movement series	dR_long[c,t]
+SRP98-010	symbol	Сценарное изменение по валюте	Scenario rate movement by currency	dR[i,c]
+SRP98-011	fragment	Модуль изменения ставки	Absolute rate movement	abs(dR[i,c,t])
+SRP98-012	formula	Калибровка шока по квантилю абсолютных изменений	Interest rate shock from absolute movement percentile	S[i,c] = quantile(abs(dR[i,c,t]),pct(99.9))
+SRP98-013	symbol	Верхняя граница величины шока	Shock size cap	C_bar[i]
+SRP98-014	formula	Ограничение шока в базисных пунктах перед округлением	Shock in basis points before rounding	S_bar[i,c] = max(100,min(S[i,c],C_bar[i]))
+SRP98-015	symbol	Ограничитель по типу кривой	Curve-specific upper bound	C_bar[i]
+SRP98-016	symbol	Ставка после шока	Post-shock yield	R_bar[j,c]
+SRP98-017	formula	Ставка с нижней границей по решению надзора	Post-shock rate with discretionary lower bound	R_bar[j,c,t[k]] = max(R_bar[0,c,t[k]]+dS[j,c,t[k]],lower_bound)
+DIS85-001	formula	Средний невзвешенный объём стабильных вкладов за квартал	Quarterly average unweighted stable deposits	StableUnweighted[Q_i] = 1/T*sum_for(t,1,T,StableUnweighted[t])
+DIS85-002	formula	Средний взвешенный объём стабильных вкладов за квартал	Quarterly average weighted stable deposits	StableWeighted[Q_i] = 1/T*sum_for(t,1,T,StableWeighted[t])
+DIS85-003	formula	Квартальное среднее значений LCR по наблюдениям	Quarterly average of individual LCR observations	LCR[Q_i] = 1/T*sum_for(t,1,T,LCR[t])
+DIS99-001	formula	Капитал для одобренных торговых подразделений	Capital for approved trading desks	C_A = max(IMCC[t-1]+SES[t-1],m_c*IMCC_avg+SES_avg)
+DIS99-002	formula	Дополнительный капитал по результатам атрибуции прибыли и убытков	Profit and loss attribution capital surcharge	Surcharge = k*max(0,SA_GA-IMA_GA)
+DIS99-003	formula	Коэффициент надбавки для торговых подразделений	Trading desk surcharge coefficient	k = 0.5*sum_over(i,A,SA[i])/sum_over(i,GA,SA[i])

@@ -2,13 +2,19 @@
 
 import ast
 from decimal import Decimal, localcontext, ROUND_HALF_UP
+from hashlib import sha256
 import re
 from statistics import NormalDist
 
+from . import basel_evidence
+
+GRAPHICS = basel_evidence.MAP.with_name("expressions.tsv")
+GRAPHICS_PIN = "30640a43a7a858903a9dd9415e45fe3db2f5a84d55b39de9ae1c20fa3012b425"
+
 OPERATORS = {ast.Add:"+", ast.Sub:"-", ast.Div:"/", ast.Mult:"*", ast.Pow:"^",
-             ast.Eq:"=", ast.Lt:"<", ast.LtE:"<=", ast.Gt:">", ast.GtE:">=", ast.NotEq:"!="}
+             ast.Eq:"=", ast.Lt:"<", ast.LtE:"<=", ast.Gt:">", ast.GtE:">=", ast.NotEq:"!=",ast.In:"in"}
 FUNCTIONS = {
-    "V":2, "psi":2,
+    "V":2, "psi":2, "pm":1, "max_for":4,
     "sqrt":1, "exp":1, "ln":1, "log":1, "abs":1, "floor":1, "ceil":1, "N":1, "G":1,
     "phi":1, "Phi":1, "sign":1, "negpart":1, "pos":1, "transpose":1, "mean":1,
     "sum_for":4, "sum_over":3, "sum_if":3, "sum_all":2, "prod_for":4,
@@ -16,7 +22,7 @@ FUNCTIONS = {
     "case":3, "pct":1, "E":1, "P":1, "f":None, "norm":1, "delta":1, "diff":2,
     "avg":None, "median":None, "quantile":2, "approx":2, "integral":4, "vec":None,
 }
-LABELS = {"<=":r"\le ", ">=":r"\ge ", "!=":r"\ne ", "*":r"\cdot "}
+LABELS = {"<=":r"\le ", ">=":r"\ge ", "!=":r"\ne ", "*":r"\cdot ","in":r"\in "}
 GREEK = {"alpha","beta","gamma","delta","epsilon","theta","lambda","mu","nu","pi","rho","sigma","tau",
          "phi","chi","omega","Gamma","Delta","Theta","Sigma","Phi","Omega","kappa","psi","eta","xi","zeta"}
 KINDS = {"formula", "symbol", "condition", "illustration", "diagram", "definition", "fragment", "review"}
@@ -54,7 +60,8 @@ def _parse(s):
                 return ["index",read(n.value),*map(read,indices)]
         if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and not n.keywords:
             name = n.func.id
-            if (name in FUNCTIONS and n.args and (FUNCTIONS[name] or len(n.args))==len(n.args)):
+            if (name=="V" and len(n.args)==3 or
+                    name in FUNCTIONS and n.args and (FUNCTIONS[name] or len(n.args))==len(n.args)):
                 return [name,*map(read,n.args)]
         raise ValueError("Unsupported mathematical element")
     return read(tree.body)
@@ -64,7 +71,7 @@ def _vars(t):
     if isinstance(t,str):
         return {t} if NAME.fullmatch(t) else set()
     symbols=set().union(*(_vars(v) for v in t[1:]))
-    if t[0] in ("sum_over","sum_for","sum_if","sum_all","prod_for","integral"):
+    if t[0] in ("sum_over","sum_for","sum_if","sum_all","prod_for","integral","max_for"):
         if not isinstance(t[1],str) or not NAME.fullmatch(t[1]):
             raise ValueError("Expected index")
         symbols.discard(t[1])
@@ -108,7 +115,9 @@ def _tex(t, order=0):
     elif op=="mean":
         result=r"\overline{"+render(0)+"}"
     elif op=="V":
-        result="V_{"+render(0)+r"}\left("+render(1)+r"\right)"
+        result="V_{"+render(0)+r"}\left("+", ".join(map(_tex,args[1:]))+r"\right)"
+    elif op=="diff":
+        result=r"\frac{\partial "+render(0)+r"}{\partial "+render(1)+"}"
     elif op=="pct":
         result=render(0,4)+r"\%"
     elif op=="abs":
@@ -117,8 +126,10 @@ def _tex(t, order=0):
         result="e^{"+render(0)+"}"
     elif op=="approx":
         result=render(0)+r"\approx "+render(1)
-    elif op in {"sum_for","prod_for","integral"}:
-        symbol={"prod_for":r"\prod","sum_for":r"\sum","integral":r"\int"}[op]
+    elif op=="pm":
+        result=r"\pm "+render(0,2)
+    elif op in {"sum_for","prod_for","integral","max_for"}:
+        symbol={"prod_for":r"\prod","sum_for":r"\sum","integral":r"\int","max_for":r"\max"}[op]
         low=(render(0)+"=" if op!="integral" else "")+render(1)
         result=symbol+"_{"+low+"}^{"+render(2)+"} "+render(3,2)
         if op=="integral":
@@ -185,10 +196,21 @@ def _literal(tree):
 def arithmetic(term):
     """Check only the last substitution against its displayed result, never infer a policy or a repair."""
     tree=term["tree"]
-    if not isinstance(tree,list) or tree[0]!="chain" or any(c[0]!="=" for c in tree[1:]):
+    if not isinstance(tree,list):
         return None
-    _,subst,shown=tree[-1]
-    if isinstance(shown,list) and shown[0] not in ("neg","plus"):
+    if tree[0]=="chain" and all(c[0]=="=" for c in tree[1:]):
+        _,subst,shown=tree[-1]
+    elif tree[0]=="=" and isinstance(tree[1],list):
+        _,subst,shown=tree
+    else:
+        return None
+    digit=shown
+    while isinstance(digit,list) and digit[0] in ("neg","plus"):
+        digit=digit[1]
+    percent=isinstance(digit,list) and digit[0]=="pct"
+    if percent:
+        digit=digit[1]
+    if not isinstance(digit,str) or not NUMBER.fullmatch(digit):
         return None
     try:
         with localcontext() as ctx:
@@ -196,7 +218,9 @@ def arithmetic(term):
             calc,printed=_literal(subst),_literal(shown)
             if not (calc.is_finite() and printed.is_finite()):
                 return None
-            rounded=calc.quantize(printed,rounding=ROUND_HALF_UP)
+            # Decimal division can drop a printed trailing zero, e.g. 33.30%.
+            unit=Decimal(digit).scaleb(-2 if percent else 0)
+            rounded=calc.quantize(unit,rounding=ROUND_HALF_UP)
             status="exact" if calc==printed else "rounded" if rounded==printed else "review"
             return dict(status=status,calculated=format(calc.normalize(),"f"),printed=format(printed,"f"),
                         difference=format((calc-printed).normalize(),"f"))
@@ -230,3 +254,31 @@ def annotated(inventory, text):
     if set(result)!=set(by_id):
         raise ValueError("Unannotated illustrations")
     return [result[key] for key in by_id]
+
+
+# Recomputations from earlier displayed inputs, kept separate from the printed
+# substitutions. These are possible explanations, not BIS rounding policy.
+RECONSTRUCTIONS = {
+    "CRE99-013": (("CRE99.38","CRE99.39"), "1.4*(60+296.35+50.415)"),
+    "CRE99-026": (("CRE99.65","CRE99.66","CRE99.68","CRE99.69","CRE99.73"),
+                  "1.4*(20+abs(10000*sqrt(9/12)-20000)*0.18+1800)"),
+    "CRE99-029": (("CRE99.38","CRE99.39","CRE99.55","CRE99.78"),
+                  "1.4*(40+296.35+50.415+sqrt(2253+77344))"),
+}
+
+
+def checked_graphics(raw):
+    if sha256(raw).hexdigest()!=GRAPHICS_PIN:
+        raise ValueError("Unrecognised interpretation of BIS graphics")
+    rows=annotated(basel_evidence.shipped(),raw.decode("utf-8"))
+    for row in rows:
+        if row["id"] in RECONSTRUCTIONS:
+            refs,formula=RECONSTRUCTIONS[row["id"]]
+            printed=row["expressions"][0]["arithmetic"]["printed"]
+            alt=expression(formula+" = "+printed)
+            row["reconstruction"]=dict(alt,arithmetic=arithmetic(alt),references=list(refs))
+    return rows
+
+
+def graphics():
+    return checked_graphics(GRAPHICS.read_bytes())
