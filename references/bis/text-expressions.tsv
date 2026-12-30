@@ -300,8 +300,54 @@ NSF30-B00019	formula	Обязательства по деривативам по
 NSF30-B00045	formula	Доступное стабильное фондирование по превышению обязательств	Available funding on net derivative liabilities	ASF = pct(0)*max(NSFR_DerivLiab-NSFR_DerivAssets,0)
 NSF30-B00063	formula	Активы по деривативам за вычетом допустимой денежной маржи	Derivative assets net of eligible cash variation margin	NSFR_DerivAssets = DerivAssets-EligibleCashVM_received
 NSF30-B00107	formula	Требуемое стабильное фондирование по превышению активов над обязательствами	Required funding on net derivative assets	RSF = pct(100)*max(NSFR_DerivAssets-NSFR_DerivLiab,0) | NSFR_DerivLiab = DerivLiab-VM_posted
+OPE25-B00006	formula	Взвешенные по риску активы из требования к капиталу под операционный риск	Operational risk RWA from operational risk capital requirement	RWA_op = 12.5*ORC
+OPE25-B00010	definition	Черта над показателем задаёт среднее трёх последних лет	Overbar denotes three-year arithmetic mean	Mean_X = (X[t]+X[t-1]+X[t-2])/3
+OPE25-B00011	formula	Модуль чистого результата за каждый год до усреднения	Annual absolute net amount before three-year averaging	MeanAbs = sum_for(i,0,2,abs(Net[t-i]))/3
+OPE25-B00013	formula	Прогрессивный расчёт BIC по диапазонам бизнес-индикатора, суммы в млрд евро	Business indicator component with marginal rates on BI in EUR billions	BIC = pct(12)*min(BI,1)+pct(15)*min(max(BI-1,0),29)+pct(18)*max(BI-30,0)
+OPE25-B00016	condition	Первый диапазон бизнес-индикатора в млрд евро	First marginal rate in EUR billions	BI <= 1 | alpha[1] = pct(12)
+OPE25-B00017	condition	Второй диапазон бизнес-индикатора в млрд евро	Second marginal rate in EUR billions	1 < BI <= 30 | alpha[2] = pct(15)
+OPE25-B00018	condition	Третий диапазон бизнес-индикатора в млрд евро	Third marginal rate in EUR billions	BI > 30 | alpha[3] = pct(18)
 OPE25-B00019	illustration	Применение трёх предельных коэффициентов к BI в млрд евро	Marginal BIC rates on a EUR 35 billion example	BI = 35 | BIC = 1*pct(12)+(30-1)*pct(15)+(35-30)*pct(18) = 5.37
+OPE25-B00020	formula	Компонент потерь при десяти полных годах данных по операционному риску	Loss component over ten years of annual operational losses	LC = 15*sum_for(i,1,10,Loss[i])/10
+OPE25-B00021	condition	Направление изменения ILM при положительном BIC и использовании формулы потерь	Loss multiplier direction with positive BIC when the loss formula applies	sign(ILM-1) = sign(LC-BIC)
+OPE25-B00022	condition	Допустимый укороченный переходный ряд из качественных годовых потерь	Shortened history under transition with eligible annual losses	5 <= years < 10 | LC = 15*sum_for(i,1,years,Loss[i])/years
+OPE25-B00022.2	condition	До пяти лет обычно только BIC, особое решение надзора требует отдельной проверки	Less than five years default subject to supervisory exceptions	years < 5 | ORC_default = BIC
 OPE25-B00024	formula	Базовый расчёт для первой группы с оговоркой о решении надзора	First bucket default subject to national discretion	BIC = pct(12)*BI | ORC = BIC
+OPE25-B00024.2	condition	По национальному решению фиксированный множитель для всех банков с сохранением раскрытий	National discretion for a fixed multiplier across banks while disclosure remains	ILM_fixed = 1
+OPE25-B00027	condition	Минимум капитала при несоблюдении требований к данным о потерях, возможна дополнительная надбавка	Minimum capital for non-compliant loss data with possible supervisory add-on	ORC >= BIC
+RBC20-B00003	condition	Базовый минимум обыкновенного капитала первого уровня до надбавок	Minimum common equity tier one ratio before buffers	CET1/RWA >= pct(4.5)
+RBC20-B00004	condition	Базовый минимум капитала первого уровня до надбавок	Minimum tier one capital ratio before buffers	Tier1/RWA >= pct(6)
+RBC20-B00005	condition	Базовый минимум совокупного капитала до надбавок	Minimum total capital ratio before buffers	Capital_total/RWA >= pct(8.0)
+RBC20-B00006	formula	Базовый буфер консервации капитала отдельно от других надбавок	Capital conservation buffer separate from additional buffers	CCB = pct(2.5)*RWA
+RBC20-B00010	formula	Совокупные RWA до возможного ограничения прироста	Total risk weighted assets subject to the output floor before any transitional cap	RWA = max(RWA_pre,Floor)
+RBC20-B00011	formula	Сумма по трём видам риска для выбранных банком подходов	Pre-floor credit market and operational risk sum under nominated approaches	RWA_pre = RWA_credit+RWA_market+RWA_op
+RBC20-B00015	formula	Полная нижняя граница по стандартизированным подходам из RBC20.11 после перехода	Fully phased output floor on standardised RWA under RBC20.11	Floor_full = pct(72.5)*RWA_standard
+RBC20-B00019	formula	Кредитный риск как сумма шести непересекающихся групп до сравнения калибровок IMM	Six disjoint credit RWA buckets before IMM calibration comparison	RWA_credit = RWA_bank_other+RWA_CCR+RWA_funds+RWA_sec+RWA_CCP+RWA_failed
+RBC20-B00033	condition	Секьюритизация без доступного подхода из четырёх вариантов по RBC20.6	Securitisation fallback where none of the four specified approaches applies	RW_sec_fallback = pct(1250)
+RBC20-B00041	formula	При одобрении IMM сравниваются две полные суммы кредитного риска, максимум по суммам	Approved IMM maximum across total credit RWA under current and stressed calibrations	RWA_credit = max(RWA_current,RWA_stressed)
+RBC20-B00045	formula	Рыночный риск с добавлением кредитной переоценки CVA	Total market RWA including credit valuation adjustment	RWA_market = RWA_instruments_FX_commodities+RWA_CVA
+RBC20-B00053	formula	Альтернатива расчёта CVA для допустимого периметра MAR50.9	CVA alternative for eligible banks under the materiality test in MAR50.9	RWA_CVA = RWA_CCR
+RBC20-B00087	illustration	Учебная база нижней границы, номинированные и стандартные подходы	Illustrative nominated and standardised RWA and the final floor	RWA_pre = 62+2+12 = 76 | RWA_standard = 124+4+12 = 140 | Floor_full = pct(72.5)*140 = 101.5
+RBC20-B00088	illustration	Учебный итог при полном коэффициенте	Illustrative binding fully phased output floor	RWA = max(76,101.5) = 101.5
+RBC30-B00009	condition	Базовая шкала минимального сохранения прибыли по доступному CET1, уровень 1	Minimum earnings conservation by eligible CET1 ratio, band 1	pct(4.5) <= CET1_eligible_ratio <= pct(5.125) | Conservation_min = pct(100)
+RBC30-B00010	condition	Базовая шкала минимального сохранения прибыли по доступному CET1, уровень 2	Minimum earnings conservation by eligible CET1 ratio, band 2	pct(5.125) < CET1_eligible_ratio <= pct(5.75) | Conservation_min = pct(80)
+RBC30-B00011	condition	Базовая шкала минимального сохранения прибыли по доступному CET1, уровень 3	Minimum earnings conservation by eligible CET1 ratio, band 3	pct(5.75) < CET1_eligible_ratio <= pct(6.375) | Conservation_min = pct(60)
+RBC30-B00012	condition	Базовая шкала минимального сохранения прибыли по доступному CET1, уровень 4	Minimum earnings conservation by eligible CET1 ratio, band 4	pct(6.375) < CET1_eligible_ratio <= pct(7.0) | Conservation_min = pct(40)
+RBC30-B00013	condition	Базовая шкала минимального сохранения прибыли по доступному CET1, уровень 5	Minimum earnings conservation by eligible CET1 ratio, band 5	pct(7.0) < CET1_eligible_ratio | Conservation_min = pct(0)
+RBC30-B00059	illustration	Иллюстрация с контрциклической надбавкой 2,5%, уровень 1	Illustrative 2.5% countercyclical buffer, band 1	pct(4.5) <= CET1_eligible_ratio <= pct(5.75) | Conservation_min = pct(100)
+RBC30-B00060	illustration	Иллюстрация с контрциклической надбавкой 2,5%, уровень 2	Illustrative 2.5% countercyclical buffer, band 2	pct(5.75) < CET1_eligible_ratio <= pct(7.0) | Conservation_min = pct(80)
+RBC30-B00061	illustration	Иллюстрация с контрциклической надбавкой 2,5%, уровень 3	Illustrative 2.5% countercyclical buffer, band 3	pct(7.0) < CET1_eligible_ratio <= pct(8.25) | Conservation_min = pct(60)
+RBC30-B00062	illustration	Иллюстрация с контрциклической надбавкой 2,5%, уровень 4	Illustrative 2.5% countercyclical buffer, band 4	pct(8.25) < CET1_eligible_ratio <= pct(9.5) | Conservation_min = pct(40)
+RBC30-B00063	illustration	Иллюстрация с контрциклической надбавкой 2,5%, уровень 5	Illustrative 2.5% countercyclical buffer, band 5	pct(9.5) < CET1_eligible_ratio | Conservation_min = pct(0)
+RBC90-B00001	formula	Переходный коэффициент нижней границы по дате отчёта, начиная с 2023 года	Risk weighted assets output floor phase-in rate for the reporting date from 2023	Floor = Alpha[year]*RWA_standard
+RBC90-B00004	definition	Доля стандартной базы для нижней границы RWA в 2023 году	Output floor calibration for 2023	Alpha[2023] = pct(50)
+RBC90-B00005	definition	Доля стандартной базы для нижней границы RWA в 2024 году	Output floor calibration for 2024	Alpha[2024] = pct(55)
+RBC90-B00006	definition	Доля стандартной базы для нижней границы RWA в 2025 году	Output floor calibration for 2025	Alpha[2025] = pct(60)
+RBC90-B00007	definition	Доля стандартной базы для нижней границы RWA в 2026 году	Output floor calibration for 2026	Alpha[2026] = pct(65)
+RBC90-B00008	definition	Доля стандартной базы для нижней границы RWA в 2027 году	Output floor calibration for 2027	Alpha[2027] = pct(70)
+RBC90-B00009	definition	Доля стандартной базы для нижней границы RWA с 2028 года	Output floor calibration from 2028	Alpha[2028] = pct(72.5)
+RBC90-B00010	formula	Только при решении надзора в период перехода рост RWA ограничен четвертью исходной суммы	Optional national cap on the incremental increase during transition only	RWA_capped = min(RWA,1.25*RWA_pre)
+RBC90-B00010.2	illustration	Учебная верхняя граница прироста при исходной сумме 76	Illustrative transitional cap on pre-floor RWA of 76	Cap = 1.25*76 = 95
 SCO60-B00315	illustration	Криптоактивы группы 2 на участке между порогами в примере	Group 2 cryptoasset interpolation example	Limit = pct(1)*8500 = 85 | A = 1200 | B = 20*pct(1250)+1000 = 1250 | RWA = 1200+(1250-1200)*(100-85)/(170-85) = 1209
 SRP31-B00223	definition	Срок затухания короткого шока в годах	Short rate decay in years	x = 4
 SRP31-B00228	illustration	Шок коротких ставок в десятой корзине, базисные пункты	Short shock at bucket ten in basis points	K = 19 | t[K] = 25 | k = 10 | t[k] = 3.5 | alpha_short = exp(-3.5/4) = 0.417 | dS_short = 100*0.417 = 41.7

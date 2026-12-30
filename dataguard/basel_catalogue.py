@@ -15,6 +15,12 @@ GROUPS={"calculation":{"formula","condition","fragment"},"notation":{"definition
         "example":{"illustration"},"diagram":{"diagram"}}
 # Never infer a dependency from matching letters across unrelated formulas.
 EDGES=(
+    ("RBC20-B00010","RBC90-B00001","RBC90-B00010"),
+    ("RBC20-B00011","RBC20-B00019","RBC20-B00045","OPE25-B00006"),
+    ("RBC20-B00019","RBC20-B00041"),
+    ("OPE25-B00006","OPE25-001","OPE25-B00013","OPE25-006"),
+    ("OPE25-B00020","OPE25-006","OPE25-B00021","OPE25-B00022","OPE25-B00024.2"),
+    ("OPE25-002","OPE25-B00013"),("OPE25-005","OPE25-B00011"),
     ("OPE25-003","DIS60-B00074"),("OPE25-004","DIS60-B00080"),
     ("OPE25-005","DIS60-B00085"),("OPE25-002","DIS60-B00088"),
     ("DIS60-B00089","DIS60-B00095"),("MAR33-007","DIS50-B00107"),

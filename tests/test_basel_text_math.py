@@ -13,6 +13,26 @@ def chapter(*items):
 
 
 class TextInventory(unittest.TestCase):
+    def test_fragment_outside_its_markdown_paragraph_is_never_used_for_location(self):
+        from dataguard.basel_text_math import blocks,align
+        x=blocks("RBC30",chapter(("30.4","<p>First capital table</p><p>&gt;7.0% | 0%</p>"),
+                                 ("30.18","<p>Repeated capital table</p><p>&gt;7.0% | 0%</p>"
+                                          "<p>&gt;7.0% | 40%</p><p>First capital table</p>")))
+        align(x,[(158,"First capital table >7.0% 0%"),
+                 (167,"Repeated capital table >7.0% 0% <7.0% 40%")],
+              {"RBC30.4":(158,158),"RBC30.18":(167,167)})
+        self.assertEqual([r["page"] for r in x],[158,158,167,167,167,167])
+        self.assertEqual(x[1]["match"],"literal")
+        self.assertEqual(x[3]["match"],"literal")
+        self.assertEqual(x[4]["match"],"paragraph")
+        self.assertEqual(x[5]["match"],"paragraph")
+
+    def test_equalities_must_agree_with_numbered_paragraph_even_when_the_wording_matches(self):
+        from dataguard.basel_text_math import align,blocks
+        x=blocks("RBC20",chapter(("20.3","<p>RWA = market plus credit</p>")))
+        with self.assertRaises(ValueError):
+            align(x,[(144,"20.3 different text"),(145,"RWA = market plus credit")],{"RBC20.3":(144,144)})
+
     def test_repeated_values_are_disambiguated_with_same_page_context(self):
         from dataguard.basel_text_math import blocks, align
         x=blocks("CAP99",chapter(("99.1","<p>First senior row</p><p>Junior 100</p><p>First table ends</p>"),
@@ -126,6 +146,12 @@ class TextInventory(unittest.TestCase):
         rows=inventory()
         self.assertEqual(len({x["key"] for x in rows}),len(rows))
         self.assertEqual(len({x["chapter"] for x in rows}),124)
+        from dataguard.basel_markdown import passages
+        mapping={ref:(s,t) for ref,s,t,_,_ in passages(evidence.read_markdown()[0])}
+        for r in rows:
+            if span:=mapping.get(r["reference"].split("(")[0]):
+                self.assertTrue(span[0]<=r["page"]<=r["last"]<=span[1],r["key"])
+        self.assertTrue(all(r["page"]==167 for r in rows if r["reference"]=="RBC30.18"))
         self.assertEqual(len({x["reference"] for x in rows if x["location"]=="disclosure"}),81)
         self.assertEqual(Counter(page for x in rows for page in x["equals"]),
                          Counter(page for page,text in evidence.read_markdown()[0] for _ in range(text.count("="))))

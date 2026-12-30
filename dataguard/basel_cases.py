@@ -1,6 +1,7 @@
 """Synthetic examples of interpretation risks. Pure local arithmetic, no customer inputs."""
 
-from decimal import Decimal
+from datetime import date
+from decimal import Decimal, localcontext
 import re
 
 
@@ -41,10 +42,65 @@ def _print(number):
     return format(number.normalize(),"f").replace(".",",") if number else "0"
 
 
+PHASE = ("0.50","0.55","0.60","0.65","0.70","0.725")
+
+
+def output_floor(day, nominated, standard, cap=None):
+    """Compare RBC20.4 and both RBC90 branches on one already aligned regulatory perimeter."""
+    if not isinstance(day,str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}",day):
+        raise ValueError("An ISO reporting date is required")
+    year = date.fromisoformat(day).year
+    before, base = _amount(nominated), _amount(standard)
+    if (year<2023 or min(before,base)<0 or cap is not None and type(cap) is not bool
+            or cap and year>=2028):
+        raise ValueError("Check date, aligned input amounts and national discretion")
+    rate = Decimal(PHASE[min(year,2028)-2023])
+    floor = rate*base
+    uncapped = max(before,floor)
+    capped = min(uncapped,Decimal("1.25")*before) if year<2028 else None
+    unknown = cap is None and capped is not None and capped!=uncapped
+    return dict(rate=rate, floor=floor, uncapped=uncapped, capped=capped,
+                amount=None if unknown else capped if cap else uncapped,
+                review=unknown,automatic=False)
+
+
+def operational(bi,losses,policy="standard"):
+    """OPE25 teaching case. All amounts are EUR billions, years are complete, losses eligible."""
+    if (not isinstance(losses,(list,tuple)) or len(losses)>10
+            or policy not in ("standard","transition","fixed")):
+        raise ValueError("Check the loss series and policy")
+    bi = _amount(bi)
+    annual = [_amount(v) for v in losses]
+    if bi<=0 or any(v<0 for v in annual):
+        raise ValueError("Positive BI and nonnegative annual losses required")
+    first = min(bi,1)*Decimal("0.12")
+    second = min(max(bi-1,0),29)*Decimal("0.15")
+    third = max(bi-30,0)*Decimal("0.18")
+    bic = first+second+third
+    lc = None
+    if policy=="fixed" or bi<=1:
+        ilm = Decimal(1)
+    elif len(annual)==10 or policy=="transition" and len(annual)>=5:
+        with localcontext() as ctx:
+            ctx.prec = 42
+            lc = 15*sum(annual)/len(annual)
+            ilm = (Decimal(1).exp()-1+(lc/bic)**Decimal("0.8")).ln() if lc!=bic else Decimal(1)
+    else:
+        # A missing year is not a zero loss. This demonstration cannot infer
+        # eligibility, supervisory treatment or whether there is an exception.
+        ilm = None
+    orc = bic*ilm if ilm is not None else None
+    return dict(bands=(first,second,third),BIC=bic,LC=lc,ILM=ilm,ORC=orc,
+                RWA_op=orc*Decimal("12.5") if orc is not None else None,
+                review=ilm is None,automatic=False)
+
+
 def cases():
     paths=[market(v) for v in ("120","105","92")]
     a,b=[90,-90,0],[0,0,0]
     correct,incorrect=books(a,b)
+    floors=[output_floor(f"{year}-12-31",76,140) for year in range(2025,2029)]
+    slabs=[(v,operational(v,[],policy="fixed")) for v in ("1","1.01","30","35")]
     return [
         dict(id="mr2-cap",kind="illustration",automatic=False,
              title="Одна ячейка OV1, два пути через MR2",
@@ -82,4 +138,26 @@ def cases():
              conclusion=f"Среднее годовых модулей даёт {_print(correct)}. "
                         f"Если сначала усреднить прибыли и убытки, получится {_print(incorrect)}. "
                         "Проверить знак, год, книгу и порядок группировки. Пропущенный год не заменять нулём."),
+        dict(id="rwa-floor",kind="illustration",automatic=False,
+             title="Когда дата и решение надзора меняют RWA",
+             sources=["RBC20-B00010","RBC20-B00011","RBC20-B00015","RBC90-B00001",
+                      "RBC90-B00006","RBC90-B00007","RBC90-B00008","RBC90-B00009","RBC90-B00010"],
+             description="Расчёт на конец каждого года. Как в учебном примере RBC20.13, сумма выбранных "
+                         "подходов равна 76, стандартная база равна 140. Сравним с переходным ограничением "
+                         "прироста на 25% и без него. Национальное решение нужно подтвердить отдельно.",
+             columns=["Год","Доля базы","Нижняя граница","Без ограничения","С ограничением"],highlight=2,
+             rows=[[str(2025+i),_print(r["rate"]*100)+"%",_print(r["floor"]),_print(r["uncapped"]),
+                    _print(r["capped"]) if r["capped"] is not None else "Не применяется"]
+                   for i,r in enumerate(floors)],
+             conclusion="В 2027 году получаются 98 и 95. Дата отчёта известна, решение надзора неизвестно. "
+                        "Для выбора суммы нужно проверить юрисдикцию и применимые переходные положения."),
+        dict(id="bic-slabs",kind="illustration",automatic=False,
+             title="Почему один коэффициент на весь BI завышает BIC",
+             sources=["OPE25-B00013","OPE25-B00016","OPE25-B00017","OPE25-B00018","OPE25-B00019"],
+             description="Суммы в млрд евро. Каждый коэффициент применяется только к своей части "
+                         "бизнес-индикатора. Сравним витрины по обе стороны от границ.",
+             columns=["BI","До 1 · 12%","Свыше 1 до 30 · 15%","Свыше 30 · 18%","BIC"],
+             rows=[[v.replace(".",","),*map(_print,r["bands"]),_print(r["BIC"])] for v,r in slabs],
+             conclusion="При BI 35 получаем 5,37. Применение 18% ко всей сумме даёт 6,30. "
+                        "Разность 0,93 требует сверки единиц и границ диапазонов."),
     ]

@@ -4,7 +4,8 @@
 #basel-dialog[open] { display:grid; grid-template-rows:auto minmax(0,1fr); overflow:hidden; }
 .bf-edition { font-variant-numeric:tabular-nums; color:var(--slate); font-size:13px; white-space:pre; }
 .bf-layout { display:grid; grid-template-columns:clamp(310px,27vw,400px) minmax(0,1fr); min-height:0; }
-.bf-catalog { display:flex; flex-direction:column; padding:20px 17px 0; min-height:0; border-right:1px solid var(--hair); }
+.bf-catalog { display:flex; flex-direction:column; padding:20px 17px 0; min-height:0; overflow:auto;
+  border-right:1px solid var(--hair); }
 #basel-form { display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1.35fr); gap:9px; }
 .bf-input { display:flex; position:relative; grid-column:1/-1; align-items:center; }
 .bf-input .dg-icon { position:absolute; left:12px; color:#52716c; pointer-events:none; }
@@ -46,6 +47,7 @@
 .bf-math-scroll .bf-mean {border-top:1.5px solid currentColor;}
 .bf-math-scroll .bf-mean>mo:last-child {font-size:0;visibility:hidden;}
 .bf-math-scroll code {font-size:15px;}
+.bf-scroll-hint:not([hidden]) {display:block;text-align:right;font-size:12px;color:#326459;padding-bottom:10px;}
 .bf-checks { border-top:1px solid var(--hair); margin:0 -3px;
   padding:14px 0; align-items:flex-start; flex-wrap:wrap; justify-content:space-between; }
 .bf-tile { flex:1; min-width:112px; }
@@ -67,7 +69,8 @@
 #basel-dialog .bf-case table {min-width:100%;width:100%;font-size:14px;border:0;border-collapse:collapse; font-variant-numeric:tabular-nums;}
 #basel-dialog .bf-case :is(td,th) {text-align:right;padding:8px 13px;white-space:nowrap; background:none;border:0;border-bottom:1px solid #e6eeed;}
 #basel-dialog .bf-case th {white-space:normal;min-width:84px;font-size:12px;background:#f5f8f7;color:#41605b;font-weight:600;}
-#basel-dialog .bf-case tr:last-child td {color:#04563f;font-weight:700;background:#e8f7f1;border-bottom:0;}
+#basel-dialog .bf-case tr:last-child td {border-bottom:0;}
+#basel-dialog .bf-case .bf-highlight td {color:#04563f;font-weight:700;background:#e8f7f1;}
 #basel-dialog .bf-case .bf-verdict {color:#144c42; font-weight:500;}
 .bf-near {margin-top:30px;}
 .bf-near>div {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); gap:10px; margin-top:13px;}

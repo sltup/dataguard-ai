@@ -108,7 +108,9 @@ function equationCard(x){
   const viewport=box("div","bf-math-scroll");
   viewport.tabIndex=0;
   try {viewport.append(equation(x));} catch {viewport.append(box("code","",x.text));}
-  wrap.append(viewport);
+  const hint=box("small","bf-scroll-hint","Прокрутите формулу вправо");
+  hint.hidden=true;
+  wrap.append(viewport,hint);
   const a=x.arithmetic;
   if(a){
     const summary=box("div","bf-checks");
@@ -124,8 +126,9 @@ function story(demo){
   panel.append(box("small","dg-eyebrow","Синтетический пример"),box("h3","",demo.title),box("p","",demo.description));
   const table=box("table"),head=table.createTHead().insertRow(),body=table.createTBody();
   for(const s of demo.columns) head.append(box("th","",s));
-  for(const values of demo.rows){
+  for(const [i,values] of demo.rows.entries()){
     const tr=body.insertRow();
+    if(i===(demo.highlight??demo.rows.length-1))tr.classList.add("bf-highlight");
     for(const s of values)tr.append(box("td","",s));
   }
   const clip=box("div","bf-clip");clip.append(table);clip.tabIndex=0;
@@ -194,6 +197,22 @@ export function setupBasel(api){
   const limit=20;
   let timer,active,version=0,sectionsLoaded=false,suggested=false;
   const endpoint="rules/basel-formulas";
+  function fitMath(){
+    if(!root.open||!reading.clientWidth)return;
+    for(const viewport of reading.querySelectorAll(".bf-math-scroll")){
+      const math=viewport.querySelector("math");
+      if(math){
+        math.style.fontSize="";
+        const width=math.getBoundingClientRect().width;
+        if(width>viewport.clientWidth){
+          const ratio=(viewport.clientWidth-4)/width;
+          math.style.fontSize=Math.max(18,Math.floor(parseFloat(getComputedStyle(math).fontSize)*ratio))+"px";
+        }
+      }
+      viewport.nextElementSibling.hidden=viewport.scrollWidth<=viewport.clientWidth+1;
+    }
+  }
+  new ResizeObserver(fitMath).observe(reading);
   function cancel(){
     clearTimeout(timer);
     version++;
@@ -231,10 +250,12 @@ export function setupBasel(api){
         root.classList.add("bf-focused");
         reading.focus({preventScroll:true});
       }
+      fitMath();
     }catch{failure(id);}
   }
   function caseButtons(items){
-    const labels={"mr2-cap":"Два пути к OV1","cms1-basis":"Стандартная база CMS1","book-sign":"Знак и среднее в OR2"};
+    const labels={"mr2-cap":"Два пути к OV1","cms1-basis":"Стандартная база CMS1","book-sign":"Знак и среднее в OR2",
+      "rwa-floor":"Нижняя граница RWA","bic-slabs":"Диапазоны бизнес-индикатора"};
     const titles=items.map((d,i)=>{
       const b=btn("",()=>{suggested=true;query.value=d.key;section.value="";group.value="";load(0,d.key,true);});
       b.append(box("small","",String(i+1).padStart(2,"0")),box("span","",labels[d.id]||d.title),box("span","","↗"));

@@ -15,7 +15,7 @@ from . import basel_evidence as evidence
 
 MAP = evidence.MAP.with_name("text-map.json")
 NOTES = MAP.with_name("text-expressions.tsv")
-PIN = "8348e7e253bddfb8f8a7e51791cfc927c046013c67ed853f9c8465963776a6cb"
+PIN = "1cdb5a05522dba7908bc8f2801d41858e1db346509081280341254bf915a08e2"
 
 TAGS = {
     "equation": r"=",
@@ -180,9 +180,16 @@ def _interleaved(row,text,page):
     return pair[0] in text and pair[1] in page
 
 
-def align(rows,pages):
+def _literal_row(text):
+    """Keep mathematical punctuation. Never conflate 5.0% with 50% or < with >."""
+    return re.sub(r"[\s|]", "", unicodedata.normalize("NFKC", text)).replace("−","-").casefold()
+
+
+def align(rows,pages,spans=None):
     """Match physical sign locations and find unique literal snippets, chapter by chapter."""
     pdf={n:_compact(text) for n,text in pages}
+    literals={n:_literal_row(text) for n,text in pages}
+    scopes=[(spans or {}).get(row["reference"].split("(")[0]) for row in rows]
     normalized=[_compact(item["text"]) for item in rows]
     source=[pair for i,t in enumerate(normalized) for pair in _windows(i,t)]
     target=[pair for n,t in pdf.items() for pair in _windows(n,t)]
@@ -201,29 +208,50 @@ def align(rows,pages):
     for i,(row,text) in enumerate(zip(rows,normalized,strict=True)):
         row["equals"]=marks[i]
         hits=set(marks[i])
-        if not hits and len(text)>=8:
-            for token in {text[:36],text[-36:],text[len(text)//2:len(text)//2+36]}:
+        scope=scopes[i]
+        start,end=scope or (pages[0][0],pages[-1][0])
+        if (start not in pdf or end not in pdf or start>end
+                or any(not start<=n<=end for n in hits)):
+            raise ValueError("Check paragraph and page in "+row["key"])
+        literal=_literal_row(row["text"])
+        numeric=not re.search("[a-z]",literal) and any(ch in literal for ch in "%<>≤≥±+")
+        # A short row of percentages is meaningful only with its mathematical punctuation.
+        if not hits and len(text)>=8 and not numeric:
+            tokens={text[:36],text[-36:]}
+            if len(text)>=72:
+                middle=len(text)//2
+                tokens.add(text[middle-18:middle+18])
+            for token in tokens:
                 if len(token)<8:
                     continue
-                here=[n for n,t in pdf.items() if token in t]
+                here=[n for n,t in pdf.items() if start<=n<=end and token in t]
                 if len(here)==1:
                     hits.add(here[0])
-        row["match"]="sign" if marks[i] else "snippet" if hits else "chapter"
-        row["page"]=min(hits) if hits else pages[0][0]
-        row["last"]=max(hits) if hits else pages[-1][0]
+        row["match"]="sign" if marks[i] else "snippet" if hits else "paragraph" if scope else "chapter"
+        if not hits and scope and len(literal)>=6:
+            found=[n for n,t in literals.items() if start<=n<=end and literal in t]
+            if len(found)==1:
+                row["match"]="literal"
+                hits.add(found[0])
+        row["page"]=min(hits) if hits else start
+        row["last"]=max(hits) if hits else end
     # Identical tranche rows may occur several pages apart. Require a literal
     # match inside independently located neighbours. Never substitute proximity.
     for i in range(1,len(rows)-1):
-        if rows[i]["match"]!="chapter" or len(normalized[i])<4:
+        if rows[i]["match"] not in ("chapter","paragraph") or len(normalized[i])<4:
             continue
         before,after=rows[i-1],rows[i+1]
+        page=before["last"]
         if (before["match"] in ("sign","snippet") and after["match"] in ("sign","snippet")
-                and before["last"]==after["page"] and normalized[i] in pdf[before["last"]]):
+                and page==after["page"] and rows[i]["page"]<=page<=rows[i]["last"]
+                and _literal_row(rows[i]["text"]) in literals[page]):
             rows[i].update(page=before["last"],last=before["last"],match="context")
 
 
 def inventory():
+    from .basel_markdown import passages
     pages,digest=evidence.read_markdown()
+    spans={ref:(s,t) for ref,s,t,_,_ in passages(pages)}
     data=evidence.shipped()
     _,docs=evidence.chapter_docs()
     chapters=evidence.headings(pages)
@@ -235,7 +263,7 @@ def inventory():
     for i,(start,c) in enumerate(ordered):
         after=ordered[i+1][0] if i+1<len(ordered) else len(pages)+1
         chapter=blocks(c,docs[c])
-        align(chapter,pages[start-1:after-1])
+        align(chapter,pages[start-1:after-1],spans)
         result.extend(chapter)
     return result
 
@@ -273,7 +301,7 @@ def manifest(items,notes):
             "table","row","digest","equals")
     records=[{k:r[k] for k in fields} for r in items if r["key"] in keys]
     if (sum(len(r["equals"]) for r in records)!=315 or len(items)!=13446
-            or any(r["match"]=="chapter" for r in records)):
+            or any(r["match"] in ("chapter","paragraph") for r in records)):
         raise ValueError("Check text coverage and every ambiguous physical page")
     meta=dict(pdf=evidence.basel.PINNED,markdown=evidence.shipped()["markdown"],
               chapters=evidence.CHAPTER_PIN,notes=sha256(notes).hexdigest(),blocks=len(items))
