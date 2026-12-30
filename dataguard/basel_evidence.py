@@ -72,7 +72,10 @@ def read_markdown(folder=MARKDOWN):
     path = folder / (basel.PINNED+".md")
     if not path.is_file() or path.stat().st_size > 16*1024**2:
         raise ValueError("Missing or oversized Markdown")
-    content = path.read_text("utf-8")
+    return checked_markdown(path.read_text("utf-8"))
+
+
+def checked_markdown(content):
     if (not content.startswith("# SHA-256 "+basel.PINNED+"\n") or
             sha256(content.encode()).hexdigest()!=shipped()["markdown"]):
         raise ValueError("No matching Markdown provenance")

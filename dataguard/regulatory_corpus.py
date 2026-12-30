@@ -233,6 +233,10 @@ def sources(base, folder):
                 raise ValueError("Unexpected reference edition")
             path=snapshot/(key+".pdf")
             if key=="basel":
+                from . import basel, basel_markdown
+                if digest==basel.PINNED:
+                    yield ("basel",doc.title,digest,basel_markdown.verified_document(folder),doc.url,"page")
+                    continue
                 if hashlib.sha256(path.read_bytes()).hexdigest()!=digest:
                     raise ValueError("Unexpected Basel snapshot")
                 pages=db.execute("SELECT page,body FROM pages WHERE source='basel' ORDER BY page").fetchall()

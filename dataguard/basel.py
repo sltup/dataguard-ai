@@ -4,8 +4,6 @@ import hashlib
 import re
 import sqlite3
 import subprocess
-import tempfile
-import threading
 import unicodedata
 from contextlib import closing
 from datetime import date, datetime, timezone
@@ -19,8 +17,7 @@ PDF = ROOT + "/basel-framework.pdf"
 INDEX = Path("var/regulations/index.sqlite3")
 PINNED = "2f6e93fbcdcdb7eb119a839b9bf0c3b884c724ab5acecfab4a8d579f546fab2b"
 SNAPSHOT = Path(__file__).resolve().parents[1] / "references/bis/basel-framework-2026-12-19.pdf"
-OFFLINE_INDEX = INDEX.with_name(f"basel-{PINNED[:16]}.sqlite3")
-_build_lock = threading.Lock()
+OFFLINE_INDEX = INDEX.with_name(f"basel-md-v1-{PINNED[:16]}.sqlite3")
 REFERENCE = re.compile(r"\b([A-Z]{3}\d{2}(?:\.\d+)?)\b", re.I)
 MONTHS = "January February March April May June July August September October November December".split()
 SCHEMA = """CREATE VIRTUAL TABLE basel USING fts5(
@@ -150,26 +147,9 @@ def snapshot_bytes():
 
 
 def offline_index():
-    """Keep the bundled edition separate from the operator's multi-source library."""
-    from .regulatory_index import DOCUMENTS, extract
-
-    with _build_lock:
-        if OFFLINE_INDEX.is_file():
-            return OFFLINE_INDEX
-        pages = extract(DOCUMENTS["basel"], snapshot_bytes())
-        now = datetime.now(timezone.utc).isoformat()
-        OFFLINE_INDEX.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=OFFLINE_INDEX.parent) as temp:
-            target = Path(temp) / "basel.sqlite3"
-            with closing(sqlite3.connect(target)) as db, db:
-                db.execute(SCHEMA)
-                db.executemany("INSERT INTO basel VALUES(?,?,?,?,?,?,?,?,?)", (
-                    (body, ref, page, last, stamp, "pdf", PDF + f"#page={page}", PINNED, now)
-                    for ref, page, last, stamp, body in passages(pages)))
-                if db.execute("SELECT count(DISTINCT ref) FROM basel WHERE instr(ref,'.')>0").fetchone()[0] != 3460:
-                    raise ValueError("Неполный индекс Basel.")
-            target.replace(OFFLINE_INDEX)
-        return OFFLINE_INDEX
+    """Compatibility entry point for callers that need the verified local FTS path."""
+    from . import basel_markdown
+    return basel_markdown.index()[0]
 
 
 def search_basel(question, path=None, *, examples=None):
@@ -177,23 +157,19 @@ def search_basel(question, path=None, *, examples=None):
     tokens = re.findall(r"[a-z0-9]{3,}", question.lower())[:8]
     if not (refs or tokens):
         return []
+    markdown_sha = None
     if path is None:
-        if INDEX.is_file():
-            try:
-                with closing(sqlite3.connect(INDEX.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
-                    if db.execute("SELECT 1 FROM basel LIMIT 1").fetchone():
-                        path = INDEX
-            except sqlite3.Error:
-                pass
-        if path is None:
-            try:
-                path = offline_index()
-            except (OSError, sqlite3.Error, ValueError, subprocess.SubprocessError):
-                return []
+        from . import basel_markdown
+        try:
+            path, markdown_sha = basel_markdown.index()
+        except (OSError, sqlite3.Error, ValueError, subprocess.SubprocessError):
+            return []
     if not path.is_file():
         return []
     if refs:
-        where = "ref IN (" + ",".join("?" for _ in refs) + ") ORDER BY source DESC, ref"
+        keys = "(" + ",".join("?" for _ in refs) + ")"
+        where = (("rowid IN (SELECT id FROM refs WHERE code IN "+keys+")" if markdown_sha else
+                  "ref IN "+keys) + " ORDER BY source DESC, ref")
         args = refs
     else:
         where = "basel MATCH ? AND instr(ref,'.')>0 ORDER BY rank"
@@ -209,7 +185,15 @@ def search_basel(question, path=None, *, examples=None):
         fact = dict(kind="publication", project="Архив публикаций", title="Basel Framework",
                           clause=f"{ref} · {at}", reference=ref, source=source, effective=effective,
                           url=url, sha256=digest, indexed=indexed, page=page, end_page=last,
-                          local_pdf=source == "pdf" and digest == PINNED)
+                          local_pdf=source in ("pdf","markdown") and digest==PINNED and SNAPSHOT.is_file())
+        if markdown_sha:
+            if source!="markdown" or digest!=PINNED:
+                return []
+            # An explicit request for the original edition keeps its provenance.
+            # The retrieval format is always Markdown, even for that request.
+            origin = "pdf" if re.search(r"\bpdf\b",question,re.I) else "markdown"
+            fact.update(clause=f"{ref} · Markdown · с. {page}", source=origin,
+                        retrieval_format="markdown", markdown_sha256=markdown_sha)
         preview = excerpt(text, [] if refs else tokens, fact, examples, limit=400)
         if preview:
             facts.append(dict(fact, summary=f"Редакция главы с {effective}. {preview}"))
