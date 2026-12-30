@@ -14,7 +14,7 @@ GRAPHICS_PIN = "30640a43a7a858903a9dd9415e45fe3db2f5a84d55b39de9ae1c20fa3012b425
 OPERATORS = {ast.Add:"+", ast.Sub:"-", ast.Div:"/", ast.Mult:"*", ast.Pow:"^",
              ast.Eq:"=", ast.Lt:"<", ast.LtE:"<=", ast.Gt:">", ast.GtE:">=", ast.NotEq:"!=",ast.In:"in"}
 FUNCTIONS = {
-    "V":2, "psi":2, "pm":1, "max_for":4,
+    "V":2, "psi":2, "pm":1, "max_for":4, "round_to":2,
     "sqrt":1, "exp":1, "ln":1, "log":1, "abs":1, "floor":1, "ceil":1, "N":1, "G":1,
     "phi":1, "Phi":1, "sign":1, "negpart":1, "pos":1, "transpose":1, "mean":1,
     "sum_for":4, "sum_over":3, "sum_if":3, "sum_all":2, "prod_for":4,
@@ -61,6 +61,7 @@ def _parse(s):
         if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and not n.keywords:
             name = n.func.id
             if (name=="V" and len(n.args)==3 or
+                    name in ("any_of","all_of") and 2<=len(n.args)<=8 or
                     name in FUNCTIONS and n.args and (FUNCTIONS[name] or len(n.args))==len(n.args)):
                 return [name,*map(read,n.args)]
         raise ValueError("Unsupported mathematical element")
@@ -128,6 +129,11 @@ def _tex(t, order=0):
         result=render(0)+r"\approx "+render(1)
     elif op=="pm":
         result=r"\pm "+render(0,2)
+    elif op in ("any_of","all_of"):
+        connector=r" \lor " if op=="any_of" else r" \land "
+        result=r"\left("+connector.join(map(_tex,args))+r"\right)"
+    elif op=="round_to":
+        result=r"\operatorname{round}_{"+render(1)+r"}\left("+render(0)+r"\right)"
     elif op in {"sum_for","prod_for","integral","max_for"}:
         symbol={"prod_for":r"\prod","sum_for":r"\sum","integral":r"\int","max_for":r"\max"}[op]
         low=(render(0)+"=" if op!="integral" else "")+render(1)

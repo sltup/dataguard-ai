@@ -6,6 +6,19 @@ import unittest
 
 
 class Expressions(unittest.TestCase):
+    def test_logical_zones_keep_strict_boundaries_and_conditions_together(self):
+        from dataguard.basel_math import expression
+        x=expression("Red = any_of(rho<0.7,KS>0.12)")
+        y=expression("Green = all_of(rho>0.80,KS<0.09)")
+        self.assertEqual(x["inputs"],["KS","rho"])
+        self.assertEqual(x["outputs"],["Red"])
+        self.assertIn(r"\lor",x["tex"])
+        self.assertIn(r"\land",y["tex"])
+        self.assertIn("25",expression("S = round_to(S_raw,25)")["tex"])
+        for bad in ["all_of(x)","any_of(a,b,c,d,e,f,g,h,i)","round_to(a)"]:
+            with self.assertRaises(ValueError):
+                expression(bad)
+
     def test_numeric_display_precision_includes_percentages_and_single_equalities(self):
         from dataguard.basel_math import expression, arithmetic
         for formula,status in [("1.25*pct(0.9) = pct(1.125)","exact"),

@@ -1,0 +1,325 @@
+CAP10-B00175	illustration	Часть избыточного капитала второго уровня сторонних инвесторов	Tier 2 surplus attributable to third parties	Excluded = 5*pct(25) = 1.25
+CAP30-B00014	illustration	Доля инструмента в TLAC при частичном признании	Partially eligible TLAC holdings example	share = 3.5/5 = pct(70)
+CAP30-B00092	illustration	Совокупный порог вычетов из базового капитала в примере	Combined deduction threshold example	ratio = pct(15)/pct(85) = pct(17.65) | allowance = 85*pct(17.65) = 15 | CET1 = 85+15 = 100
+CAP99-B00038	illustration	Требование и излишек базового капитала дочернего банка	Subsidiary CET1 requirement and surplus	CET1_min = pct(7.0)*100 = 7.0 | CET1_surplus = 10-7.0 = 3.0
+CAP99-B00039	illustration	Требование и излишек капитала первого уровня дочернего банка	Subsidiary Tier 1 requirement and surplus	T1_min = pct(8.5)*100 = 8.5 | T1_surplus = 10+5-8.5 = 6.5
+CAP99-B00040	illustration	Общий капитал дочернего банка и превышение минимума с буфером	Subsidiary total capital and surplus	TC_min = pct(10.5)*100 = 10.5 | TC_surplus = 10+5+8-10.5 = 12.5
+CAP99-B00043	illustration	Выделение доли сторонних инвесторов в излишке при консолидации	Consolidated capital and third-party surplus allocation	Excluded = Surplus*ThirdParty/Issued | Included = ThirdParty-Excluded
+CRE20-B00270	illustration	Младший залог после старшего требования другого кредитора	Junior lien after another lender’s senior claim	LowRW = max(55000-10000,0) = 45000 | Rest = 70000-45000 = 25000
+CRE20-B00271	illustration	Одинаковая очерёдность залогов с учётом более старшего залога и без него	Pari passu liens with and without a senior lien	Eligible = 55000-55000*10000/80000 = 48125 | Available = (55000-10000)-(55000-10000)*10000/(10000+30000) = 33750 | Eligible = min(30000,33750) = 30000
+CRE20-B00272	illustration	Разделение обеспеченного требования на два уровня веса риска	Residential loan split across risk weights	RWA = 0.20*55000+0.75*15000 = 22250
+CRE22-B00020	symbol	Защита после поправки на несовпадение сроков	Maturity-adjusted protection	P_a
+CRE22-B00021	symbol	Защита после применимых дисконтов	Haircut-adjusted protection	P
+CRE22-B00022	definition	Срок защиты ограничен сроком требования	Protection maturity capped by exposure maturity	t = min(T,Protection_years)
+CRE22-B00023	definition	Срок требования для поправки на несовпадение сроков	Exposure maturity for the mismatch calculation	T = min(5,Exposure_years)
+CRE22-B00132	symbol	Величина требования после снижения кредитного риска	Post-mitigation exposure	E_star
+CRE22-B00133	symbol	Текущая стоимость требования	Current exposure value	E
+CRE22-B00134	symbol	Поправка для требования	Exposure haircut	H_e
+CRE22-B00135	symbol	Текущая стоимость принятого обеспечения	Current collateral value	C
+CRE22-B00136	symbol	Поправка для обеспечения	Collateral haircut	H_c
+CRE22-B00137	symbol	Поправка за валютное несовпадение обеспечения и требования	Collateral currency mismatch haircut	H_fx
+CRE22-B00196	symbol	Дисконт после пересчёта срока	Rescaled haircut	H
+CRE22-B00197	symbol	Поправка для десяти рабочих дней	Ten-day reference haircut	H_10
+CRE22-B00198	symbol	Минимальный период удержания по типу сделки	Minimum holding period by transaction type	T_M
+CRE22-B00199	symbol	Интервал переоценки или пересмотра маржи в рабочих днях	Actual business days between revaluations or remargining	N_R
+CRE22-B00227	definition	Коэффициент альфа для расчёта требования	Exposure multiplier alpha	alpha = 1.4
+CRE22-B00228	symbol	Стоимость замещения в расчёте требования	Replacement cost in exposure	RC
+CRE22-B00229	symbol	Потенциальная будущая экспозиция	Potential future exposure	PFE
+CRE22-B00297	symbol	Номинал кредитной защиты	Nominal credit protection	G
+CRE22-B00298	symbol	Поправка за разные валюты обязательства и защиты	Currency mismatch of credit protection	H_FX
+CRE31-B00009	definition	Связь функции стандартного нормального распределения и обратной функции	Standard normal CDF and inverse quantile	N(x) = z | x = G(z)
+CRE32-B00019	formula	Необеспеченная часть для LGD с учётом обеспечения	Unsecured component for adjusted LGD	E_U = E*(1+H_E)-E_S
+CRE32-B00088	definition	Эффективный срок в годах по базовому подходу при отсутствии отдельного требования надзора	Foundation effective maturity with repo exception	M_standard = 2.5 | M_repo = 0.5
+CRE36-B00201	formula	EAD через дополнительную выборку неиспользованного лимита	Undrawn limit factor ULF	EAD = B[0] = B[t]+ULF*(L[t]-B[t])
+CRE36-B00201.2	formula	EAD через долю общего доступного лимита	Limit factor LF	EAD = B[0] = LF*L[t]
+CRE36-B00201.3	formula	EAD через коэффициент к текущей задолженности	Balance factor BF	EAD = B[0] = BF*B[t]
+CRE36-B00201.4	formula	EAD с дополнительным использованием от полного лимита	Additional utilisation factor AUF	EAD = B[0] = B[t]+AUF*L[t]
+CRE36-B00201.5	symbol	Остаток при дефолте, остаток и лимит на дату оценки	Default balance, reference balance and credit limit	B[0] | B[t] | L[t]
+CRE41-B00015	definition	Экспоненциальный параметр в формуле SEC-SA	Exponential SEC-SA parameter	a = -1/(p*K_A)
+CRE41-B00016	definition	Верхняя граница транша сверх порога	Upper shifted tranche endpoint	u = D-K_A
+CRE41-B00017	definition	Нижняя граница транша сверх порога с отсечением нулём	Non-negative lower shifted endpoint	l = max(A-K_A,0)
+CRE52-B00003	definition	Множитель для SA-CCR	SA-CCR multiplier	alpha = 1.4
+CRE52-B00004	symbol	Стоимость замещения в SA-CCR	SA-CCR replacement cost	RC
+CRE52-B00005	symbol	Потенциальная будущая экспозиция SA-CCR	SA-CCR potential future exposure	PFE
+CRE52-B00072	formula	Эффективный номинал с учётом срока и надзорной дельты	Adjusted notional with maturity factor and supervisory delta	D = d*MF*delta
+CRE52-B00102	formula	Скорректированный номинал для процентных и кредитных производных	Domestic currency trade notional times supervisory duration	d[i] = Notional_local[i]*SD[i]
+CRE52-B00103	illustration	Начало и конец базового свопа по опциону в годах	Swaption start and underlying end dates in years	S[i] = 1 | E[i] = 6
+CRE52-B00135	formula	Границы транша для кредитной защиты от n-го дефолта	Nth-to-default attachment and detachment	A = (n-1)/m | D = n/m
+CRE52-B00137	formula	Эффективный номинал опциона с единственной выплатой	Single-payment option effective notional	D = d*MF*delta
+CRE52-B00178	formula	Эффективный номинал процентного дериватива	Interest rate derivative effective notional	D[i] = d[i]*MF[i]*delta[i]
+CRE52-B00183	formula	Надбавка к процентному риску по набору хеджирования	Interest rate hedging set add-on	AddOn[HS] = EN[HS]*0.005
+CRE52-B00189	formula	Эффективный номинал валютного дериватива	FX derivative effective notional	D[i] = d[i]*MF[i]*delta[i]
+CRE52-B00192	formula	Надбавка по валютной паре от модуля чистого номинала	Currency pair add-on from absolute notional	AddOn[HS] = abs(EN[HS])*0.04
+CRE52-B00198	formula	Эффективный номинал кредитного дериватива	Credit derivative effective notional	D[i] = d[i]*MF[i]*delta[i]
+CRE52-B00208	formula	Эффективный номинал фондового дериватива	Equity derivative effective notional	D[i] = d[i]*MF[i]*delta[i]
+CRE52-B00210	definition	Надзорные коэффициенты для отдельной акции и индекса	Supervisory equity factors for a single name and an index	SF_single = pct(32) | SF_index = pct(20)
+CRE52-B00218	formula	Эффективный номинал товарного дериватива	Commodity derivative effective notional	D[i] = d[i]*MF[i]*delta[i]
+CRE53-B00016	definition	Вес наблюдения по длине интервала будущей экспозиции	Time weight for nonuniform future exposure intervals	dt[k] = t[k]-t[k-1]
+CRE56-B00028	illustration	Сопоставление фактического дисконта сделки с минимальным	SFT haircut versus effective floor	H = 104/102-1 = pct(1.96) | floor_effective = 1.06/1.03-1 = pct(2.91)
+CRE99-B00042	illustration	Эффективное число требований в примере пула	Illustrative effective pool size	N = 100
+CRE99-B00043	illustration	Срок требований пула в годах	Pool maturity in years	M = 2.5
+CRE99-B00044	illustration	Вероятность уменьшения суммы требования из-за разводнения	Sample dilution probability	PD_Dilution = pct(0.55)
+CRE99-B00045	illustration	Потери при разводнении требований	Dilution loss given event	LGD_Dilution = pct(100)
+CRE99-B00046	illustration	Вероятность дефолта по требованиям пула	Example pool probability of default	PD_Default = pct(0.95)
+CRE99-B00047	illustration	Доля потерь при дефолте в примере	Sample loss given default	LGD_Default = pct(45)
+CRE99-B00048	illustration	Альтернативный срок риска разводнения, который в этом примере исключён	Unused alternative dilution maturity	M_Dilution_alternative = 1
+CRE99-B00053	illustration	Юридический и расчётный сроки траншей в годах	Legal and effective tranche maturities	LegalMaturity = 2.875 | M_T = 2.5
+CRE99-B00057	illustration	Капитальная нагрузка пула от риска разводнения	Pool dilution capital ratio	K_IRB_Dilution = 1000000*(pct(161.44)*pct(8)+pct(0.55)*pct(100))/1000000 = pct(13.47)
+CRE99-B00058	illustration	Капитальная нагрузка от дефолта после корректировки базы	Default capital with adjusted exposure	K_IRB_Default = (1000000-129200)*(pct(90.62)*pct(8)+pct(0.95)*pct(45))/1000000 = pct(6.69)
+CRE99-B00059	illustration	Суммарная капитальная нагрузка при общей очерёдности потерь	Combined capital under a common waterfall	K_IRB_Pool = K_IRB_Dilution+K_IRB_Default = pct(13.47)+pct(6.69) = pct(20.16)
+CRE99-B00063	illustration	Количество требований при расчёте траншей	Exposure count for tranching	N = 100
+CRE99-B00065	illustration	Средняя LGD с весами капитала по двум рискам	Default and dilution capital weighted LGD	LGD_Pool = (LGD_Default*K_IRB_Default+LGD_Dilution*K_IRB_Dilution)/K_IRB_Pool = (pct(45)*pct(6.69)+pct(100)*pct(13.47))/pct(20.16) = pct(81.75)
+CRE99-B00068	illustration	Срок транша при общей очерёдности потерь	Tranche maturity in a shared waterfall	M_T = 2.5
+CRE99-B00079	illustration	Старший транш при общей очерёдности	Senior tranche common waterfall	RWA_A = 700000*pct(21.22) = 148540
+CRE99-B00080	illustration	Промежуточный транш при общей очерёдности	Mezzanine tranche common waterfall	RWA_B = 250000*pct(1013.85) = 2534625
+CRE99-B00081	illustration	Младший транш при общей очерёдности	Junior tranche common waterfall	RWA_C = 50000*pct(1250) = 625000
+CRE99-B00109	illustration	Учёт одного риска разводнения в пуле	Dilution-only pool capital ratio	K_IRB_Pool = K_IRB_Dilution = pct(13.47)
+CRE99-B00113	illustration	Размер пула при отдельном расчёте разводнения	Dilution pool size	N = 100
+CRE99-B00115	illustration	Потери в пуле с одним риском разводнения	Dilution-only pool LGD	LGD_Pool = LGD_Dilution = pct(100)
+CRE99-B00118	illustration	Срок транша для отдельного риска разводнения	Dilution-only tranche maturity	M_T = 2.5
+CRE99-B00120	illustration	Начало поглощения убытков при разводнении	Dilution attachment point	A = pct(0)
+CRE99-B00122	illustration	Конец поглощения убытков при разводнении	Dilution detachment point	D = 250000/950000 = pct(26.32)
+CRE99-B00124	illustration	Пример веса риска по SEC-IRBA	SEC-IRBA sample risk weight	RW = pct(886.94)
+CRE99-B00125	illustration	Активы с весом риска для суммы 250 тысяч евро	Risk-weighted tranche amount in euro	RWA = 250000*pct(886.94) = 2217350
+CRE99-B00136	illustration	Капитальная нагрузка при отдельном расчёте дефолта	Separate default capital ratio	K_IRB_Pool = K_IRB_Default = pct(6.69)
+CRE99-B00138	illustration	Потери при отдельном расчёте дефолта	Separate default loss severity	LGD_Pool = LGD_Default = pct(45)
+CRE99-B00141	illustration	Эффективный срок в части дефолта	Default component maturity	M_T = 2.5
+CRE99-B00143	illustration	Нижняя граница транша для дефолта	Default attachment point	A = 50000/1000000 = pct(5)
+CRE99-B00145	illustration	Верхняя граница транша для дефолта	Default detachment point	D = 1000000/1000000 = pct(100)
+CRE99-B00148	illustration	Вес риска для покрытия дефолта	Default component weight	RW = pct(51.67)
+CRE99-B00150	illustration	RWA на сумму 950 тысяч евро для дефолта	Default component risk-weighted amount in euro	RWA = 950000*pct(51.67) = 490865
+CRE99-B00154	illustration	Отдельный расчёт капитала под разводнение	Separate dilution capital ratio	K_IRB_Pool = K_IRB_Dilution = pct(13.47)
+CRE99-B00156	illustration	Потери при отдельном расчёте разводнения	Separate dilution loss severity	LGD_Pool = LGD_Dilution = pct(100)
+CRE99-B00159	illustration	Эффективный срок в части разводнения	Dilution component maturity	M_T = 2.5
+CRE99-B00169	illustration	Часть старшего транша для разводнения	Adjusted senior dilution component	RWA_A_star = 700000*pct(11.16) = 78120
+CRE99-B00170	illustration	Часть младшего транша для разводнения	Junior dilution component	RWA_C = 50000*pct(1250) = 625000
+CRE99-B00172	illustration	Конечные RWA инвестора при разной очерёдности потерь	Tranche investor total across two waterfalls	RWA_A = 490865+78120+625000 = 1193985
+CRE99-B00173	illustration	Подразумеваемый вес риска инвестора с минимальной границей	Implied tranche risk weight with floor	RW_A = max(pct(15),1193985/950000) = pct(125.68)
+CRE99-B00191	illustration	Эффективный номинал для процентных сделок	Interest rate trade notional example	D[i] = d[i]*MF[i]*delta[i]
+CRE99-B00192	illustration	Дюрация в номинале процентной сделки	Interest derivative adjusted notional	d[i] = Notional[i]*SD[i]
+CRE99-B00205	illustration	Номинал после поправок по процентным сделкам	Adjusted interest rate effective trade notional	D[i] = d[i]*MF[i]*delta[i]
+CRE99-B00236	illustration	Эффективный номинал кредитной сделки из примера	Sample credit trade notional	D[i] = d[i]*MF[i]*delta[i]
+CRE99-B00237	illustration	Номинал кредитного дериватива с поправкой на дюрацию	Adjusted credit trade amount	d[i] = Notional[i]*SD[i]
+CRE99-B00246	illustration	Применение дельты и срока для кредитных сделок	Credit trade effective notional after adjustments	D[i] = d[i]*MF[i]*delta[i]
+CRE99-B00253	illustration	Надбавка для каждого референсного лица	Add-on by reference entity	AddOn[entity] = D[i]*SF[entity]
+CRE99-B00254	illustration	Кредитная надбавка первой компании	Firm A credit add-on	AddOn_A = 27858*pct(0.38) = 106
+CRE99-B00255	illustration	Отрицательная надбавка короткой позиции второй компании	Firm B short credit position	AddOn_B = -51836*pct(0.54) = -280
+CRE99-B00256	illustration	Надбавка по кредитному индексу	Credit index add-on	AddOn_index = 44240*pct(0.38) = 168
+CRE99-B00266	illustration	Систематическая сумма и специфическая составляющая кредитного риска	Credit systematic sum and idiosyncratic term	Weighted = 0.5*27858*pct(0.38)-0.5*51836*pct(0.54)+0.8*44240*pct(0.38) = 47.5 | Idio = 8405+58765+10174 = 77344
+CRE99-B00267	illustration	Квадрат суммы до промежуточного округления	Squared systematic sum using trade inputs	Systematic = (0.5*27858*pct(0.38)-0.5*51836*pct(0.54)+0.8*44240*pct(0.38))^2 = 2253
+CRE99-B00281	illustration	Эффективный номинал товарного контракта	Illustrative commodity effective notional	D[i] = d[i]*MF[i]*delta[i]
+CRE99-B00308	illustration	Нефть после взаимозачёта двух позиций	Net crude oil effective notional	EN_CrudeOil = 8660+(-20000) = -11340
+CRE99-B00309	illustration	Номинал позиции по серебру	Silver effective notional	EN_Silver = 10000
+CRE99-B00311	illustration	Надбавка по нефтяным контрактам	Crude oil trade add-on	AddOn_CrudeOil = -11340*0.18 = -2041
+CRE99-B00312	illustration	Надбавка по серебру	Silver trade add-on	AddOn_Silver = 10000*0.18 = 1800
+CRE99-B00332	illustration	Стоимость шести сделок в маржируемом наборе	Six-trade margined netting set value	V = 30-20+50-50-30+100 = 80
+CRE99-B00333	illustration	Период маржинального риска в рабочих днях	Margin period of risk in business days	MPOR = 9+5 = 14
+CRE99-B00335	illustration	Пересчёт процентных деривативов после маржирования	Margined interest derivatives recalculation	D[i] = d[i]*MF[i]*delta[i]
+CRE99-B00346	illustration	Пересчёт товарных деривативов после маржирования	Margined commodity derivatives recalculation	D[i] = d[i]*MF[i]*delta[i]
+CRE99-B00352	illustration	Нефтяная позиция после поправки на маржу	Margined oil notional	EN_CrudeOil = 3550+(-7100) = -3550
+CRE99-B00353	illustration	Позиция в серебре после поправки на маржу	Margined silver notional	EN_Silver = 3550
+CRE99-B00355	illustration	Нефтяная надбавка при маржировании	Margined oil charge	AddOn_CrudeOil = -3550*0.18 = -639
+CRE99-B00356	illustration	Надбавка по серебру при маржировании	Margined silver charge	AddOn_Silver = 3550*0.18 = 639
+CRE99-B00367	illustration	Остаток после обеспечения, млн евро	Residual after collateral in EUR millions	V-C = 80-90 = -10
+CRE99-B00368	illustration	Сумма порога и минимального перевода за вычетом NICA	Threshold plus minimum transfer less NICA	TH+MTA-NICA = 0+1-10 = -9
+CRE99-B00372	illustration	Взаимный зачёт независимого обеспечения	Mutual independent collateral offset	NICA = 10-10 = 0
+CRE99-B00374	illustration	Текущая стоимость после зачёта обеспечения, млн евро	Net collateralised value in EUR millions	V-C = 80-(79.5+10-10) = 0.5
+CRE99-B00375	illustration	Порог замещения при нулевом NICA	Replacement threshold at zero NICA	TH+MTA-NICA = 0+1-0 = 1
+CRE99-B00382	illustration	Чистое внесённое обеспечение в млн евро	Posted net collateral in EUR millions	C = 0+0-50 = -50
+CRE99-B00384	illustration	Компенсация отрицательной стоимости внесённой маржой	Negative market value fully offset by margin	V-C = -50-(-50) = 0
+CRE99-B00385	illustration	Нулевой порог и минимальный перевод	Zero threshold and minimum transfer amount	TH+MTA-NICA = 0+0-0 = 0
+CRE99-B00389	illustration	Внесённая начальная маржа без защиты от банкротства	Posted initial margin without bankruptcy remoteness	NICA = 0-10 = -10 | C = NICA+VM_received-VM_posted = -10+0-50 = -60
+CRE99-B00391	illustration	Отрицательная стоимость при избыточной передаче обеспечения	Excess posted collateral on a negative position	V-C = -50-(-60) = 10
+CRE99-B00392	illustration	Порог при отрицательном независимом обеспечении	Threshold with negative independent collateral	TH+MTA-NICA = 0+0-(-10) = 10
+CRE99-B00397	illustration	Независимое обеспечение в сделке на 50 евро	Independent collateral on a EUR 50 trade	ICA = pct(140)*50-50 = 20
+CRE99-B00398	illustration	Оценка после передачи 80 евро обеспечения	Value net of EUR 80 collateral	V-C = 50-80 = -30
+CRE99-B00399	illustration	Вклад независимого обеспечения в расчёт замещения	Independent collateral component in replacement cost	MTA+TH-NICA = 0+0-20 = -20
+CRE99-B00417	illustration	Вклад денег фонда при нулевом весе риска	Fund cash at zero risk weight	RWA_cash = 0
+CRE99-B00418	illustration	Вклад облигаций фонда при нулевом весе риска	Fund bonds at zero risk weight	RWA_bonds = 0
+CRE99-B00419	illustration	Риск базового актива в фонде	Fund underlying asset exposure	RWA_underlying = pct(100)*100*pct(250) = 250
+CRE99-B00420	illustration	Риск контрагента по контракту с центральным клирингом	Centrally cleared fund counterparty risk	RWA_CCR = 56*pct(2) = 1.12
+CRE99-B00421	illustration	Итог по четырём составляющим риска фонда	Total fund RWA with known positions	RWA_fund = 0+0+250+1.12 = 251.12
+CRE99-B00426	illustration	Балансовые позиции при оценке по мандату	Mandate-based on-balance-sheet exposure	RW = pct(250) | RWA_on_BS = 100*pct(250) = 250
+CRE99-B00427	illustration	Риск базового актива при оценке по мандату	Mandate-based underlying asset risk	RWA_underlying = pct(100)*100*pct(250) = 250
+CRE99-B00430	illustration	Оценка надбавки при неизвестной позиции	Unknown position add-on estimate	AddOn = pct(15)*100 = 15
+CRE99-B00432	illustration	Экспозиция и вес по контрагенту при неполных данных	Estimated counterparty exposure and RWA	EAD = 1.4*(100+15) = 161 | RWA_CCR = 161*pct(2) = 3.2
+CRE99-B00433	illustration	Взвешенные активы фонда при неполных данных	Fund RWA using mandate-based approach	RWA_fund = 250+250+3.2 = 503.2
+CRE99-B00434	illustration	Риск доли инвестора с учётом финансового рычага	Investor share adjusted for leverage	RWA_investment = pct(503.2)*1.1*18.18 = 100.6
+CRE99-B00436	illustration	Рычаг как отношение активов фонда к капиталу	Fund financial leverage	Leverage = 100/5 = 20
+CRE99-B00447	illustration	Рычаг фонда выводит эффективный вес выше предела	Leveraged fund hits effective weight cap	RW_avg = (10*pct(0)+20*pct(50)+30*pct(75)+40*pct(100))/100 = pct(72.5) | RW_levered = pct(72.5)*20 = pct(1450) | RW_final = min(pct(1450),pct(1250)) = pct(1250)
+CRE99-B00457	illustration	Рычаг фонда оставляет вес ниже предела	Leveraged fund remains below cap	RW_avg = (5*pct(0)+75*pct(20)+20*pct(50))/100 = pct(25) | RW_effective = pct(25)*20 = pct(500)
+DIS20-B00067	formula	Достаточность на базе RWA до нижней границы	Pre-floor capital ratios	KM1_r5b_a = KM1_r1_a/KM1_r4a_a | KM1_r6b_a = KM1_r2_a/KM1_r4a_a | KM1_r7b_a = KM1_r3_a/KM1_r4a_a
+DIS20-B00070	formula	HQLA как среднее дневных наблюдений за предыдущий квартал	Quarterly average daily HQLA	KM1_r15_a = mean(HQLA_daily)
+DIS20-B00071	formula	Чистый отток как среднее дневных наблюдений за предыдущий квартал	Quarterly average daily net outflows	KM1_r16_a = mean(NetOutflow_daily)
+DIS20-B00073	formula	KM1 и CC1 · Базовый капитал CET1	KM1 Common equity reconciliation	KM1_r1_a = CC1_r29_a
+DIS20-B00074	formula	KM1 и CC1 · Капитал первого уровня	KM1 Tier one reconciliation	KM1_r2_a = CC1_r45_a
+DIS20-B00075	formula	KM1 и CC1 · Общий капитал	KM1 Total capital reconciliation	KM1_r3_a = CC1_r59_a
+DIS20-B00076	formula	KM1 и CC1 · Итого активов с учётом риска	KM1 RWA total reconciliation	KM1_r4_a = CC1_r60_a = OV1_r29_a
+DIS20-B00077	formula	KM1 и OV1 · RWA до применения нижней границы	KM1 RWA before output floor reconciliation	KM1_r4a_a = OV1_r29_a-OV1_r28_a
+DIS20-B00078	formula	KM1 и CC1 · Достаточность CET1	KM1 CET1 ratio reconciliation	KM1_r5_a = CC1_r61_a
+DIS20-B00079	formula	KM1 и CC1 · Достаточность капитала первого уровня	KM1 Tier one ratio reconciliation	KM1_r6_a = CC1_r62_a
+DIS20-B00080	formula	KM1 и CC1 · Общая достаточность	KM1 Total capital ratio reconciliation	KM1_r7_a = CC1_r63_a
+DIS20-B00081	formula	KM1 и CC1 · Буфер консервации	KM1 Conservation buffer reconciliation	KM1_r8_a = CC1_r65_a
+DIS20-B00082	formula	KM1 и CC1 · Контрциклический буфер	KM1 Countercyclical buffer reconciliation	KM1_r9_a = CC1_r66_a
+DIS20-B00083	formula	KM1 и CC1 · Буфер системной значимости	KM1 Systemic buffer reconciliation	KM1_r10_a = CC1_r67_a
+DIS20-B00084	formula	KM1 и CC1 · Свободный базовый капитал	KM1 CET1 available reconciliation	KM1_r12_a = CC1_r68_a
+DIS20-B00085	formula	KM1 и LR2 · Экспозиция левериджа при одинаковой базе	KM1 Leverage exposure on same basis reconciliation	KM1_r13_a = LR2_r24_a
+DIS20-B00086	formula	KM1 и LR2 · Леверидж при одинаковой базе	KM1 Leverage ratio on same basis reconciliation	KM1_r14_a = LR2_r25_a
+DIS20-B00087	formula	KM1 и LR2 · Леверидж без временного исключения при одинаковой базе	KM1 Leverage excluding exemption on same basis reconciliation	KM1_r14b_a = LR2_r25a_a
+DIS20-B00088	formula	KM1 и LR2 · Леверидж со средними SFT	KM1 Leverage using mean SFT reconciliation	KM1_r14c_a = LR2_r31_a
+DIS20-B00089	formula	KM1 и LR2 · Леверидж со средними SFT без исключения	KM1 Mean SFT excluding exemption reconciliation	KM1_r14d_a = LR2_r31a_a
+DIS20-B00090	formula	KM1 и LIQ1 · Ликвидный запас HQLA	KM1 HQLA reconciliation	KM1_r15_a = LIQ1_r21_b
+DIS20-B00091	formula	KM1 и LIQ1 · Чистый отток	KM1 Net outflows reconciliation	KM1_r16_a = LIQ1_r22_b
+DIS20-B00092	formula	KM1 и LIQ1 · Коэффициент LCR	KM1 Liquidity coverage reconciliation	KM1_r17_a = LIQ1_r23_b
+DIS20-B00093	formula	KM1 и LIQ2 · Доступное стабильное фондирование	KM1 Available stable funding reconciliation	KM1_r18_a = LIQ2_r14_e
+DIS20-B00094	formula	KM1 и LIQ2 · Требуемое стабильное фондирование	KM1 Required stable funding reconciliation	KM1_r19_a = LIQ2_r33_e
+DIS20-B00095	formula	KM1 и LIQ2 · Коэффициент NSFR	KM1 Net stable funding reconciliation	KM1_r20_a = LIQ2_r34_e
+DIS20-B00117	formula	KM2 и TLAC1 в одной группе урегулирования, строка 1	KM2 and TLAC1 within one resolution group, row 1	KM2_r1_a = TLAC1_r22_a
+DIS20-B00117.2	formula	KM2 и TLAC1 в одной группе урегулирования, строка 2	KM2 and TLAC1 within one resolution group, row 2	KM2_r2_a = TLAC1_r23_a
+DIS20-B00117.3	formula	KM2 и TLAC1 в одной группе урегулирования, строка 3	KM2 and TLAC1 within one resolution group, row 3	KM2_r3_a = TLAC1_r25_a
+DIS20-B00117.4	formula	KM2 и TLAC1 в одной группе урегулирования, строка 4	KM2 and TLAC1 within one resolution group, row 4	KM2_r4_a = TLAC1_r24_a
+DIS20-B00117.5	formula	KM2 и TLAC1 в одной группе урегулирования, строка 5	KM2 and TLAC1 within one resolution group, row 5	KM2_r5_a = TLAC1_r26_a
+DIS20-B00117.6	formula	Доля исключения в KM2 только при положительном ответе по строке 6b	KM2 capped exemption share only for affirmative row 6b	KM2_r6c_a = TLAC1_r14/TLAC1_r13
+DIS20-B00200	formula	Кредитный риск по стандартному подходу в OV1 и CR4	Standardised credit risk totals	OV1_r2_a = CR4_r12_e
+DIS20-B00201	formula	Сумма внутренних подходов в OV1 и итоги портфелей CR6	IRB total across CR6 portfolios	OV1_r3_a+OV1_r5_a = sum_all(p,CR6_Total_i[p])
+DIS20-B00202	formula	Риск контрагента по CCR1 и двум строкам CCR8	Counterparty exposure aggregation across templates	OV1_r6_a = CCR1_r6_f+CCR8_r1_b+CCR8_r11_b
+DIS20-B00203	formula	Секьюритизация по восьми ячейкам SEC3 и SEC4	Securitisation sum over SEC3 and SEC4	OV1_r16_c = SEC3_r1_n+SEC3_r1_o+SEC3_r1_p+SEC3_r1_q+SEC4_r1_n+SEC4_r1_o+SEC4_r1_p+SEC4_r1_q
+DIS20-B00204	formula	Рыночный риск стандартного подхода в OV1 и MR1	Standardised market charge linkage	OV1_r21_c = MR1_r12_a
+DIS20-B00205	formula	Рыночный риск по MR2 в OV1 по DIS20, сопоставить с DIS50	OV1 model capital per DIS20, compare DIS50	OV1_r22_c = MR2_r12
+DIS21-B00052	formula	Фактические RWA по рыночному риску из двух подходов	Actual market risk exposure from both approaches	CMS1_r5_c = CMS1_r5_a+CMS1_r5_b
+DIS21-B00053	definition	Полный расчёт по стандартному подходу на всём периметре рыночного риска	Full standardised RWA on the same market risk population	CMS1_r5_d = RWA_SA_all_market
+DIS21-B00060	formula	Итог модельных RWA с пропуском строк без модельного подхода	Modelled total omits non-modelled categories	CMS1_r8_a = CMS1_r1_a+CMS1_r2_a+CMS1_r4_a+CMS1_r5_a
+DIS21-B00061	formula	Итог стандартного подхода по фактически выбранным портфелям	Selected standardised portfolios total	CMS1_r8_b = sum_for(i,1,7,CMS1_b[i])
+DIS21-B00062	formula	Итог фактических RWA до ограничения снизу	Actual pre-floor RWA total	CMS1_r8_c = sum_for(i,1,7,CMS1_c[i])
+DIS21-B00063	formula	Полная стандартная база до умножения на коэффициент нижней границы	Full standardised output floor base	CMS1_r8_d = sum_for(i,1,7,CMS1_d[i])
+DIS21-B00065	formula	Кредитный риск в CMS1 и OV1	Credit risk totals	CMS1_r1_c = OV1_r1_a
+DIS21-B00066	formula	Риск контрагента в CMS1 и OV1	Counterparty risk totals	CMS1_r2_c = OV1_r6_a
+DIS21-B00067	formula	CVA в CMS1 и OV1	CVA totals	CMS1_r3_c = OV1_r10_a
+DIS21-B00068	formula	Секьюритизация в CMS1 и OV1	Securitisation totals	CMS1_r4_c = OV1_r16_a
+DIS21-B00069	formula	Рыночный риск в CMS1 и OV1	Market totals	CMS1_r5_c = OV1_r20_a
+DIS21-B00070	formula	Полная стандартная база CMS1 по DIS21, сопоставить строку MR2 с DIS50	CMS1 market RWA per DIS21, compare DIS50	CMS1_r5_d = MR2_r12_a*12.5
+DIS21-B00071	formula	Операционный риск в CMS1 и OV1	Operational risk totals	CMS1_r6_c = OV1_r24_a
+DIS21-B00105	formula	Модельный кредитный риск в CMS2 и CMS1	Modelled credit comparison	CMS2_r9_a = CMS1_r1_a
+DIS21-B00106	formula	Фактический кредитный риск в CMS2 и CMS1	Actual credit comparison	CMS2_r9_c = CMS1_r1_c
+DIS21-B00107	formula	Стандартный кредитный риск в CMS2 и CMS1	Full standardised credit comparison	CMS2_r9_d = CMS1_r1_d
+DIS25-B00172	formula	Раскрытие состава капитала первого уровня в CC1	CC1 Tier 1 components	T1 = CET1+AT1
+DIS25-B00189	formula	Общий регуляторный капитал в CC1	CC1 total regulatory capital	TotalCapital = T1+T2
+DIS25-B00301	illustration	Свободный CET1 после покрытия дефицита капитала второго уровня	CET1 headroom without Tier 2	FreeCET1 = 10-4.5-2 = 3.5
+DIS25-B00389	formula	Баланс до детализации строк CC2 в тех же периметрах, что LI1	Balance sheet before CC2 expansion by scope	CC2_unexpanded_a = LI1_a | CC2_unexpanded_b = LI1_b
+DIS25-B00470	illustration	Свободный CET1 после учёта TLAC	CET1 headroom after TLAC allocation	FreeCET1 = 10-4.5-2-1 = 2.5
+DIS26-B00023	formula	Показатель базового капитала в CDC и KM1	CDC capital metric	CDC_r1_b = KM1_r5_a
+DIS26-B00024	formula	Леверидж в CDC и KM1	CDC leverage metric	CDC_r3_b = KM1_r14_a
+DIS30-B00083	formula	Переход между бухгалтерской и регуляторной формами LI1 и LI2	Reconcile LI2 with LI1 excluding column g	LI2_a = LI1_b-LI1_g
+DIS30-B00116	formula	Поправка оценки PV1 в CC1	Valuation adjustment in capital	PV1_r12_f = CC1_r7_a
+DIS40-B00026	illustration	Пример частично защищённого требования с двумя весами риска	Partial credit derivative protection example	RWA = 30*pct(50)+70*pct(150) = 120
+DIS40-B00053	formula	Стоимость кредитов и инструментов в CR1 с разбиением CR3	Credit exposure split across CR3	CR1_r1_g = CR3_r1_a+CR3_r1_b | CR1_r2_g = CR3_r2_a+CR3_r2_b
+DIS40-B00053.2	formula	Дефолты только при нулевом внебалансовом дефолте либо его включении надзором в CR2	Defaults with no defaulted off-balance sheet amount or supervisory inclusion	CR1_r4_a = CR2_r6_a
+DIS40-B00180	formula	Переход между CR4 и CR5 с учётом CCF и снижения риска	Exposure after CCF and CRM across CR4 and CR5	CR4_r12_c+CR4_r12_d = CR5_converted_r11_d
+DIS40-B00180.2	formula	Плотность риска по позиции после CCF и CRM	RWA density after credit conversion and mitigation	Density = CR4_e/(CR4_c+CR4_d)
+DIS40-B00367	formula	Простая средняя PD по счетам в указанном диапазоне	Unweighted account PD within disclosure range	PD_avg = sum_for(i,1,Accounts,PD[i])/Accounts
+DIS45-B00038	formula	Совпадение общего суверенного риска SOV1 и SOV2 по колонке a	Sovereign exposure by column a	SOV1_r1_a = SOV2_r1_a
+DIS45-B00039	formula	Совпадение общего суверенного риска SOV1 и SOV2 по колонке b	Sovereign exposure by column b	SOV1_r1_b = SOV2_r1_b
+DIS45-B00040	formula	Совпадение общего суверенного риска SOV1 и SOV2 по колонке c	Sovereign exposure by column c	SOV1_r1_c = SOV2_r1_c
+DIS45-B00069	formula	Обратная ссылка SOV2 на SOV1 по колонке a	Reverse sovereign exposure linkage for a	SOV2_r1_a = SOV1_r1_a
+DIS45-B00070	formula	Обратная ссылка SOV2 на SOV1 по колонке b	Reverse sovereign exposure linkage for b	SOV2_r1_b = SOV1_r1_b
+DIS45-B00071	formula	Обратная ссылка SOV2 на SOV1 по колонке c	Reverse sovereign exposure linkage for c	SOV2_r1_c = SOV1_r1_c
+DIS50-B00048	formula	MR1 в сводной таблице OV1	Standardised market charge from MR1	MR1_r12_a = OV1_r21_c
+DIS50-B00103	formula	Строка 12 формы MR2 по текущим и средним величинам	MR2 row 12 current and average model charges	MR2_r12 = max(MR2_r8_a+MR2_r9_a,Multiplier*MR2_r8_b+MR2_r9_b)+max(MR2_r10_a,MR2_r10_b)+MR2_r11
+DIS50-B00104	definition	Стандартный капитал не допущенных к IMA подразделений	Market charge outside eligible desks	MR2_r13 = C_U
+DIS50-B00105	formula	Разность между модельным и стандартным подходами допущенных подразделений	Difference between internal and standardised capital	MR2_r14 = IMA_GA-SA_GA
+DIS50-B00106	definition	Полностью стандартный расчёт по всем подразделениям	All-desk standardised approach	MR2_r15 = SA_all_desks
+DIS50-B00107	definition	Общий рыночный капитал согласно MAR33.43	Aggregate market capital per MAR33.43	MR2_r16 = ACR_total
+DIS50-B00109	formula	Рыночный капитал OV1 по DIS50, сопоставить с DIS20	Modelled capital per DIS50, compare DIS20	OV1_r22_c = MR2_r16-MR2_r13
+DIS50-B00110	formula	Модельная часть CMS1 с оговоркой для SEC-IRBA и SEC-IAA	Modelled market RWA with trading book securitisation exception	CMS1_r5_a = (MR2_r16-MR2_r13)*12.5
+DIS50-B00111	formula	Стандартная часть CMS1 с оговоркой для SEC-IRBA и SEC-IAA	Selected standardised market RWA with securitisation exception	CMS1_r5_b = MR2_r13*12.5
+DIS50-B00112	formula	Фактические рыночные RWA из капитала MR2	Convert MR2 total capital into actual market RWA	CMS1_r5_c = MR2_r16*12.5
+DIS50-B00113	formula	Полная стандартная база CMS1 по DIS50 с оговоркой для SEC-IRBA и SEC-IAA	Full standardised market RWA per DIS50 with securitisation exception	CMS1_r5_d = MR2_r15*12.5
+DIS51-B00039	formula	Переход в OV1 только при едином сокращённом BA-CVA	Reduced BA-CVA only for all exposures	CVA1_r3_b = OV1_r10_a
+DIS51-B00057	formula	Переход в OV1 только при едином полном BA-CVA	Full BA-CVA only for all exposures	CVA2_r3_a = OV1_r10_a
+DIS51-B00084	formula	Переход в OV1 только при едином SA-CVA	SA-CVA only for all exposures	CVA3_r7_a = OV1_r10_a
+DIS51-B00096	formula	Сумма CVA предыдущего периода	Prior period CVA	CVA4_r1_a = OV1_r10_b
+DIS51-B00097	formula	Сумма CVA текущего периода	Current CVA	CVA4_r2_a = OV1_r10_a
+DIS60-B00044	condition	Развилка раскрытия при национальном выборе единичного множителя	Reporting branch for supervisory ILM discretion	ILM = 1
+DIS60-B00074	formula	Строка 1 OR2 с ежегодным модулем до усреднения по OPE25.5	OR2 interest component with annual absolute values per OPE25.5	ILDC = min(mean(abs(InterestIncome-InterestExpense)),pct(2.25)*mean(InterestEarningAssets))+mean(DividendIncome)
+DIS60-B00080	formula	Строка 2 OR2 как сумма двух максимумов трёхлетних средних	OR2 services from three-year averages	SC = max(mean(FeeIncome),mean(FeeExpense))+max(mean(OtherOperatingIncome),mean(OtherOperatingExpense))
+DIS60-B00085	formula	Строка 3 OR2 с модулем годового результата отдельно по книгам по OPE25.5	OR2 annual absolute trading and banking P&L per OPE25.5	FC = mean(abs(NetPL_trading))+mean(abs(NetPL_banking))
+DIS60-B00088	formula	Строка 4 OR2 как сумма трёх компонентов	OR2 business indicator total	BI = ILDC+SC+FC
+DIS60-B00089	formula	Строка 5 OR2 по частям BI в млрд евро	OR2 marginal BIC in EUR billions	BIC = pct(12)*min(BI,1)+pct(15)*min(max(BI-1,0),29)+pct(18)*max(BI-30,0)
+DIS60-B00095	formula	Компонент BIC в OR2 и OR3	BIC between business indicator and capital templates	OR2_r5_a = OR3_r1_a
+DIS75-B00057	formula	Контрциклический буфер при полугодовой периодичности KM1	Countercyclical buffer with semiannual KM1	CCyB1_Total_d = KM1_r9_a
+DIS75-B00057.2	formula	Контрциклический буфер при квартальной периодичности KM1	Countercyclical buffer with quarterly KM1	CCyB1_Total_d = KM1_r9_b
+DIS75-B00058	formula	Контрциклический буфер в CC1 для всех банков	Countercyclical buffer in CC1	CCyB1_Total_d = CC1_r66_a
+DIS75-B00058.2	formula	Вариант для глобально системно значимых банков в TLAC1	G-SIB buffer alternative in TLAC1	CCyB1_Total_d = TLAC1_r30_a
+DIS80-B00043	formula	Экспозиция левериджа при сопоставимой базе	LR1 and LR2 exposure on comparable bases	LR1_r13_a = LR2_r24_a
+DIS80-B00130	formula	LR2 и KM1 только при едином срезе на конец квартала, строка 23	LR2 quarter-end basis only, row 23	LR2_r23_a = KM1_r2_a
+DIS80-B00130.2	formula	LR2 и KM1 только при едином срезе на конец квартала, строка 24	LR2 quarter-end basis only, row 24	LR2_r24_a = KM1_r13_a
+DIS80-B00130.3	formula	LR2 и KM1 только при едином срезе на конец квартала, строка 25	LR2 quarter-end basis only, row 25	LR2_r25_a = KM1_r14_a
+DIS80-B00130.4	formula	LR2 и KM1 только при едином срезе на конец квартала, строка 25a	LR2 quarter-end basis only, row 25a	LR2_r25a_a = KM1_r14b_a
+DIS80-B00130.5	formula	LR2 и KM1 только при едином срезе на конец квартала, строка 31	LR2 quarter-end basis only, row 31	LR2_r31_a = KM1_r14c_a
+DIS80-B00130.6	formula	LR2 и KM1 только при едином срезе на конец квартала, строка 31a	LR2 quarter-end basis only, row 31a	LR2_r31a_a = KM1_r14d_a
+DIS99-B00048	illustration	Модельная часть капитала зелёных и жёлтых торговых подразделений	Model capital for green and amber desks	IMA_GA = C_A+DRC
+DIS99-B00055	illustration	Больший из текущего и среднего требований по моделям	Higher of current and scaled average capital	C_A = max(IMCC[t-1]+SES[t-1],m_c*IMCC_avg+SES_avg) | Current = 100+130 = 230 | Scaled = 1.5*130+100 = 295
+DIS99-B00058	illustration	Проверка MR2 по сценарным числам с дополнительным капиталом	Worked MR2 aggregation including amber surcharge	MR2[12] = max(100+130,1.5*130+100)+max(100,90)+90 = 485
+LCR40-B00011	condition	Стартовая граница раздела стабильных вкладов, условия зависят от подпункта	Stable deposit heading subject to qualifying criteria	runoff_stable >= pct(3)
+LCR40-B00029	condition	Стартовая граница раздела менее стабильных вкладов	Less stable deposit heading	runoff_less_stable >= pct(10)
+LCR99-B00074	formula	Чистый отток с ограничением зачёта притоков	Net outflows after inflow cap	NetOutflows = Outflows-min(Inflows,pct(75)*Outflows)
+LCR99-B00075	formula	Покрытие чистого оттока ликвидным запасом	High quality liquid assets over net outflows	LCR = HQLA/NetOutflows
+MAR21-B00089	formula	Разложение доходности на безрисковую часть и спред	Yield decomposition into rate and credit spread	y = r+cs
+MAR21-B00607	illustration	Корреляция вега между разными группами процентного риска	GIRR inter-bucket vega correlation example	gamma[b,c] = pct(50)
+MAR22-B00057	formula	Результат позиции через эквивалент облигации	Profit or loss from bond-equivalent market value	PL = BondEquivalentMarketValue-Notional
+MAR22-B00061	illustration	Согласованный трёхмесячный срок позиций при масштабировании JTD	Matched three-month JTD maturity scaling	NetJTD = 1/4*10-1/4*10 = 0
+MAR22-B00063	illustration	Взаимозачёт акций и хеджа при одинаковом выборе срока	Cash equity and hedge with matching tenor	NetJTD = 1/4*10-1/4*10 = 0
+MAR22-B00134	definition	Нижняя граница для N-го дефолта в корзине	Nth-to-default attachment	A = (N-1)/Names
+MAR22-B00135	definition	Верхняя граница для N-го дефолта в корзине	Nth-to-default detachment	D = N/Names
+MAR32-B00089	condition	Зелёная зона PLA при выполнении двух строгих условий	Green PLA zone requires both strict tests	Green = all_of(Correlation>0.80,KS<0.09) | p_at_boundary = 0.264
+MAR32-B00090	condition	Красная зона PLA при выполнении хотя бы одного строгого условия	Red PLA zone on either test	Red = any_of(Correlation<0.70,KS>0.12) | p_at_boundary = 0.055
+MAR32-B00094	definition	Граница между зелёной и жёлтой зонами в таблице PLA	Green to amber PLA boundary	Correlation_cut = 0.80 | KS_cut = 0.09 | p_at_boundary = 0.264
+MAR32-B00095	definition	Граница между жёлтой и красной зонами в таблице PLA	Amber to red PLA boundary	Correlation_cut = 0.70 | KS_cut = 0.12 | p_at_boundary = 0.055
+MAR33-B00009	symbol	Портфель позиций при шоке всех факторов	Positions for all-factor expected shortfall	P | p[i]
+MAR33-B00010	symbol	Портфель позиций для подмножества факторов по горизонту ликвидности	Positions in liquidity horizon subsets	P | p[i]
+MAR33-B00151	formula	Требование по допущенным торговым подразделениям	Approved eligible trading desk model charge	IMA_GA = C_A+DRC
+MAR40-B00007	symbol	Часть капитала по процентному риску из MAR40.3–40	Interest rate component in the simplified approach	CR_IRR
+MAR40-B00008	symbol	Часть капитала по акциям из MAR40.41–52	Equity component in the simplified approach	CR_EQ
+MAR40-B00009	symbol	Часть капитала по валютам из MAR40.53–62	Foreign exchange component in the simplified approach	CR_FX
+MAR40-B00010	symbol	Часть капитала по товарам из MAR40.63–73	Commodities component in the simplified approach	CR_COMM
+MAR40-B00011	definition	Масштаб процентного риска	Interest rate scalar value	SF_IRR = 1.30
+MAR40-B00012	definition	Масштаб фондового риска	Equity scalar value	SF_EQ = 3.50
+MAR40-B00013	definition	Масштаб товарного риска	Commodities scalar value	SF_COMM = 1.90
+MAR40-B00014	definition	Масштаб валютного риска	Foreign exchange scalar value	SF_FX = 1.20
+MAR40-B00054	illustration	Максимальный убыток по двум позициям без зачёта, при совпадении и несовпадении сроков	Maximum loss under different offset and tenor assumptions	Notional_RMBS = 100 | Notional_CDS = 100 | K_unmatched_assets = min(15,15)+min(20,82) = 35 | K_matched = pct(20)*max(min(15,15),min(15,87)) = 3 | K_maturity_gap = max(min(15,15),min(15,87)) = 15
+MAR40-B00252	illustration	Валютный риск с отдельной позицией по золоту	FX plus net gold example	Net = 300+35 = 335 | K = 335*pct(8) = 26.8
+MAR40-B00305	illustration	Сто акций с купленным путом	Shares with matching protective puts	Gross = 1000*pct(16) = 160 | ITM = (11-10)*100 = 100 | K = 160-100 = 60
+MAR50-B00039	formula	Дисконт в сокращённом варианте BA-CVA	Reduced BA-CVA discount and charge	DS_BA_CVA = 0.65 | Capital_reduced = DS_BA_CVA*K_reduced
+MAR50-B00041	definition	Параметр общей компоненты CVA и корреляция спредов	CVA systematic parameter and spread correlation	rho = pct(50) | rho^2 = pct(25)
+MAR50-B00049	definition	Альфа для отдельного контрагента BA-CVA	BA-CVA stand-alone alpha	alpha = 1.4
+MAR50-B00070	formula	Дисконт и доля сокращённого расчёта в полном BA-CVA	Full BA-CVA discount and supervisory weight	DS_BA_CVA = 0.65 | beta = 0.25 | Capital_full = DS_BA_CVA*K_full
+MAR99-B00018	illustration	Гипотезы покрытия при сопоставлении исключений	Assumed coverage levels in backtesting examples	Coverage = vec(pct(99),pct(98),pct(97),pct(96),pct(95))
+MAR99-B00037	illustration	Вероятность выхода за интервал при заданном покрытии	Backtesting exception probability	ExceptionProbability = pct(100)-pct(99) = pct(1)
+MGN10-B00018	illustration	Единый порог начальной маржи группы и ошибочное повторное применение	Group threshold compared with incorrect repeated deduction	GroupMargin = 100+100+100-50 = 250 | IncorrectMargin = 100-50+100-50+100-50 = 150
+NSF30-B00019	formula	Обязательства по деривативам после вычета внесённой вариационной маржи	Derivative liabilities less posted variation margin	NSFR_DerivLiab = DerivLiab-VM_posted
+NSF30-B00045	formula	Доступное стабильное фондирование по превышению обязательств	Available funding on net derivative liabilities	ASF = pct(0)*max(NSFR_DerivLiab-NSFR_DerivAssets,0)
+NSF30-B00063	formula	Активы по деривативам за вычетом допустимой денежной маржи	Derivative assets net of eligible cash variation margin	NSFR_DerivAssets = DerivAssets-EligibleCashVM_received
+NSF30-B00107	formula	Требуемое стабильное фондирование по превышению активов над обязательствами	Required funding on net derivative assets	RSF = pct(100)*max(NSFR_DerivAssets-NSFR_DerivLiab,0) | NSFR_DerivLiab = DerivLiab-VM_posted
+OPE25-B00019	illustration	Применение трёх предельных коэффициентов к BI в млрд евро	Marginal BIC rates on a EUR 35 billion example	BI = 35 | BIC = 1*pct(12)+(30-1)*pct(15)+(35-30)*pct(18) = 5.37
+OPE25-B00024	formula	Базовый расчёт для первой группы с оговоркой о решении надзора	First bucket default subject to national discretion	BIC = pct(12)*BI | ORC = BIC
+SCO60-B00315	illustration	Криптоактивы группы 2 на участке между порогами в примере	Group 2 cryptoasset interpolation example	Limit = pct(1)*8500 = 85 | A = 1200 | B = 20*pct(1250)+1000 = 1250 | RWA = 1200+(1250-1200)*(100-85)/(170-85) = 1209
+SRP31-B00223	definition	Срок затухания короткого шока в годах	Short rate decay in years	x = 4
+SRP31-B00228	illustration	Шок коротких ставок в десятой корзине, базисные пункты	Short shock at bucket ten in basis points	K = 19 | t[K] = 25 | k = 10 | t[k] = 3.5 | alpha_short = exp(-3.5/4) = 0.417 | dS_short = 100*0.417 = 41.7
+SRP31-B00229	illustration	Сценарий роста наклона на сроке 3,5 года, базисные пункты	Steepener example in basis points	t[k] = 3.5 | dS_steepener = -0.65*100*0.417+0.9*100*(1-0.417) = 25.4
+SRP31-B00230	illustration	Сценарий сглаживания на сроке 3,5 года, базисные пункты	Flattener example in basis points	t[k] = 3.5 | dS_flattener = 0.8*100*0.417-0.6*100*(1-0.417) = -1.6
+SRP31-B00247	symbol	Обозначения временных интервалов в месяцах и годах	Time bucket month and year labels	M | Y
+SRP31-B00302	definition	Базовый и шесть стрессовых сценариев для погашений	Base and six stressed prepayment scenarios	i_base = 0 | 1 <= i_shock <= 6
+SRP31-B00309	definition	Досрочно забираемые депозиты в интервале овернайт	Early withdrawals in the overnight bucket	k = 1 | t[1]
+SRP31-B00342	definition	Число интервалов при расчёте потерь EVE	Number of time buckets for EVE	K = 19
+SRP50-B00302	illustration	Доступная ликвидность участника платёжной системы к открытию	Opening balance of reserves and collateral	Opening = 300+500 = 800
+SRP50-B00304	illustration	Исходящий оборот прямого участника	Direct participant payments sent	Sent = 450+100+200+300+250+100 = 1400
+SRP50-B00305	illustration	Входящий оборот прямого участника	Direct participant payments received	Received = 200+400+300+350+150 = 1400
+SRP50-B00306	illustration	Платежи с фиксированным временем исполнения	Time-critical payments including ancillary transfer	Due = 200+100 = 300
+SRP50-B00336	illustration	Доступная сумма на корсчёте и по кредитным линиям	Opening correspondent balance and credit lines	Opening = 300+500 = 800
+SRP50-B00338	illustration	Исходящий оборот через банк-корреспондент	Correspondent payments sent	Sent = 450+100+200+300+250+100 = 1400
+SRP50-B00339	illustration	Входящий оборот через банк-корреспондент	Correspondent payments received	Received = 200+400+300+350+150 = 1400
+SRP50-B00340	illustration	Срочные платежи через банк-корреспондент	Time-specific correspondent obligations	Due = 200+100 = 300
+SRP98-B00113	definition	Сетка исторических сроков процентной кривой в месяцах	Calibration tenors converted to months	Tenors_months = vec(3,6,12,24,60,84,120,180,240)
+SRP98-B00114	definition	Скользящее окно для калибровки шоков	Rolling shock calibration window	h_months = 6 | h_days = 125
+SRP98-B00123	definition	Верхние границы шоков по типу сдвига в базисных пунктах	Parallel short and long caps in basis points	C_bar_parallel = 400 | C_bar_short = 500 | C_bar_long = 300
+SRP98-B00124	formula	Округление ограниченного шока до ближайших 25 базисных пунктов	Round the capped shock to the nearest 25 basis points	Shock_bp = round_to(S_bar[i,c],25)

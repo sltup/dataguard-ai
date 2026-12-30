@@ -1264,7 +1264,7 @@ flowchart TB
     class A,G result
 ```
 
-[Карта Basel Framework и обновление базы знаний](docs/BASEL.md) · [Что проверяют модели на восьми вопросах](docs/BASEL.md#сравнение-моделей) · [Все исполняемые правила](docs/REGULATIONS.md)
+[Карта Basel Framework и обновление базы знаний](docs/BASEL.md) · [Формулы и расхождения между формами отчётности](docs/BASEL_FORMULAS.md) · [Что проверяют модели на восьми вопросах](docs/BASEL.md#сравнение-моделей) · [Все исполняемые правила](docs/REGULATIONS.md)
 
 [Скачать полный PDF Basel Framework с GitHub](https://github.com/sltup/dataguard-ai/releases/download/basel-2026-12-19/basel-framework-2026-12-19.pdf) · [Условия использования BIS](https://www.bis.org/about/terms-conditions)
 
