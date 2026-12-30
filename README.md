@@ -1266,7 +1266,9 @@ flowchart TB
 
 [Карта Basel Framework и обновление базы знаний](docs/BASEL.md) · [Формулы и расхождения между формами отчётности](docs/BASEL_FORMULAS.md) · [Что проверяют модели на восьми вопросах](docs/BASEL.md#сравнение-моделей) · [Все исполняемые правила](docs/REGULATIONS.md)
 
-[Десять разборов по оригиналу Basel](docs/BASEL_DISCLOSURE.md) · [Скачать полный PDF Basel Framework с GitHub](https://github.com/sltup/dataguard-ai/releases/download/basel-2026-12-19/basel-framework-2026-12-19.pdf) · [Условия использования BIS](https://www.bis.org/about/terms-conditions)
+**Когда открывать инцидент?** У Royal Bank of Canada в двух формах за одну дату итог отличается на 170 млн канадских долларов. У SEB в следующей публикации изменился коэффициент за прошлый квартал. [Разбор мониторинга на 24 открытых отчётах RBC и SEB](docs/BASEL_DISCLOSURE.md) показывает, какие поля нужны для проверки и как избежать ложной тревоги.
+
+[Скачать полный PDF Basel Framework с GitHub](https://github.com/sltup/dataguard-ai/releases/download/basel-2026-12-19/basel-framework-2026-12-19.pdf) · [Условия использования BIS](https://www.bis.org/about/terms-conditions)
 
 В «Мой агент → Поиск по нормативам ЦБ и Basel» введи `Текст RBC20.4`. Агент найдёт пункт в локальном Markdown и покажет дату действия главы и страницу 139. Поиск охватывает **1 430 страниц, 124 главы и 3 460 пунктов** снимка от 19.12.2026. Можно искать и по смыслу, например `Как считается стабильное фондирование по Базелю?`.
 
