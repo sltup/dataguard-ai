@@ -1266,7 +1266,7 @@ flowchart TB
 
 [Карта Basel Framework и обновление базы знаний](docs/BASEL.md) · [Формулы и расхождения между формами отчётности](docs/BASEL_FORMULAS.md) · [Что проверяют модели на восьми вопросах](docs/BASEL.md#сравнение-моделей) · [Все исполняемые правила](docs/REGULATIONS.md)
 
-[Скачать полный PDF Basel Framework с GitHub](https://github.com/sltup/dataguard-ai/releases/download/basel-2026-12-19/basel-framework-2026-12-19.pdf) · [Условия использования BIS](https://www.bis.org/about/terms-conditions)
+[Шесть разборов по оригиналу Basel](docs/BASEL_DISCLOSURE.md) · [Скачать полный PDF Basel Framework с GitHub](https://github.com/sltup/dataguard-ai/releases/download/basel-2026-12-19/basel-framework-2026-12-19.pdf) · [Условия использования BIS](https://www.bis.org/about/terms-conditions)
 
 В «Мой агент → Поиск по нормативам ЦБ и Basel» введи `Текст RBC20.4`. Агент найдёт пункт в локальном Markdown и покажет дату действия главы и страницу 139. Поиск охватывает **1 430 страниц, 124 главы и 3 460 пунктов** снимка от 19.12.2026. Можно искать и по смыслу, например `Как считается стабильное фондирование по Базелю?`.
 
