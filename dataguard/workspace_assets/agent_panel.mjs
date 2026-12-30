@@ -1,6 +1,6 @@
 import {reviewPanel} from "./discovery.mjs";
 
-export function setupAgentPanel({ search, discover, parallel, openSource, loadModels, view = document }) {
+export function setupAgentPanel({ search, discover, parallel, openSource, openFormula, loadModels, view = document }) {
   const el = (id) => view.getElementById(id);
   const panel = el("workspace-agent");
   const launcher = el("agent-launcher");
@@ -229,6 +229,16 @@ export function setupAgentPanel({ search, discover, parallel, openSource, loadMo
   }
 
   const trustedSource = /^https:\/\/((?:www\.)?cbr\.ru|www\.bis\.org|legalacts\.ru\/doc|minfin\.gov\.ru\/common\/upload\/library)\//;
+  function formulaLink(fact,box) {
+    if (!openFormula || !fact.formula_id || fact.source!=="basel_math") return;
+    const b=view.createElement("button");
+    b.type="button";
+    b.className="secondary";
+    b.dataset.formula=fact.formula_id;
+    b.textContent="Открыть расчёт";
+    b.addEventListener("click",()=>openFormula(fact.formula_id,fact.reference));
+    box.append(b);
+  }
 
   function showAnswer(response,query) {
     status.textContent = response.status === "indexing"
@@ -325,6 +335,7 @@ export function setupAgentPanel({ search, discover, parallel, openSource, loadMo
         }
         item.append(link);
       }
+      formulaLink(fact,item);
       const number = fact.guide ? fact.number : related && fact === first ? fact.target : null;
       if (regulation.value === "library" && isNumber(number)) {
         const button = view.createElement("button");
@@ -374,6 +385,7 @@ export function setupAgentPanel({ search, discover, parallel, openSource, loadMo
         const sample = view.createElement("p");
         sample.textContent = example.summary;
         details.append(sample);
+        formulaLink(example,details);
         if (trustedSource.test(example.url)) {
           const link = view.createElement("a");
           link.href = example.url;

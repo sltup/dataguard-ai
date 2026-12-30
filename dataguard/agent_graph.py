@@ -49,8 +49,9 @@ def route(state):
     if not query.get("project"):
         from .discovery import readings
         from .minfin_subjects import requested
+        from .basel_catalogue import requested as requests_formula
         question=canonical(query["question"])
-        if (references(question) or any(readings(question)) or requested(question)
+        if (requests_formula(question) or references(question) or any(readings(question)) or requested(question)
                 or re.search(r"\b(?:basel|bcbs|bank of russia|cbr|minfin)\b",question,re.I)):
             return "library"
     return "projects"
@@ -99,6 +100,10 @@ def build_graph(server, error_type):
             elif url.startswith("https://www.bis.org/"):
                 item = dict(item, framework="basel")
             labelled.append(item)
+        if (facts or examples) and all(fact.get("formula_id") for fact in (*facts,*examples)):
+            # A pinned calculation already has source, page and separate examples.
+            # Searching unstructured notices here can introduce unrelated guidance.
+            return {"facts":labelled,"retrieval":"regulations","hint":hint,"examples":examples}
         review=discover(regulatory_corpus.ROOT,state["query"]["question"],limit=5)
         if not facts and not examples and any(i["authority"]=="minfin" for i in review["items"]):
             hint="Нашёл материалы для сверки. Проверьте редакцию и условия в первоисточнике. Подтверждённого ответа пока нет."

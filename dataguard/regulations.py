@@ -197,6 +197,10 @@ def _lookup(question, **options):
         return cbr.search(question, **options)
     if re.search(r"\b(?:изменени|изменил|обновил|обновлен|обновлён)", question, re.I) and re.search(r"\b(?:BIS|Basel|Базел\w*)\b", question, re.I):
         return update_facts()
+    if not domestic and not re.search(r"\b(?:текст|PDF|original)\b",question,re.I):
+        from . import basel_catalogue
+        if basel_catalogue.requested(question):
+            return basel_catalogue.lookup(question,**options)
     if not only_cbr and REFERENCE.search(question) and re.search(r"\b(?:текст|PDF|BIS)\b", question, re.I):
         return search_basel(question, **options)
     codes = {canonical(x) for x in re.findall(r"\b(?:[НHN]\d+(?:\.\d+)?|[A-Z][A-Z_0-9]*)\b", question, re.I)}

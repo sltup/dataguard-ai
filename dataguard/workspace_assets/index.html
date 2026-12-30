@@ -9,10 +9,12 @@
   <link rel="stylesheet" href="/workspace.css">
   <link rel="stylesheet" href="/diagram.css">
   <link rel="stylesheet" href="/atlas.css">
+  <link rel="stylesheet" href="/basel.css">
   <script type="module" src="/workspace.mjs"></script>
 </head>
 <body>
   <svg width="0" height="0" aria-hidden="true" class="ui-symbols">
+    <symbol id="i-sigma" viewBox="0 0 24 24"><path d="M19 7V4H5l8 8-8 8h14v-3"/></symbol>
     <symbol id="i-watch" viewBox="0 0 24 24"><path d="M3 4h18v13H3z M9 21h6m-3-4v4M5 11h3l2-4 3 7 2-4h4"/></symbol>
     <symbol id="i-db" viewBox="0 0 24 24"><path d="M3 6a9 3.5 0 1 0 18 0 9 3.5 0 1 0-18 0v12c0 4.7 18 4.7 18 0V6M3 12c0 4.7 18 4.7 18 0"/></symbol>
     <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3 2 8l10 5 10-5z M2 12l10 5 10-5M2 16l10 5 10-5"/></symbol>
@@ -87,6 +89,30 @@
       <aside class="dg-aside" id="atlas-info" aria-label="Подробности проверки"></aside>
     </div>
     <footer id="atlas-footer"><span id="atlas-note" role="status"></span><span>Только просмотр · мониторинг не меняется</span></footer>
+  </dialog>
+  <dialog id="basel-dialog" class="dg-dialog" aria-labelledby="basel-title">
+    <header class="dg-bar">
+      <div class="dg-logo"><svg class="dg-icon" aria-hidden="true"><use href="#i-sigma"/></svg></div>
+      <div class="dg-brand"><small>Библиотека расчётов</small><h2 id="basel-title">Формулы Basel</h2></div>
+      <span class="bf-edition" id="basel-edition"></span>
+      <button type="button" class="dg-icon-btn" id="basel-close" aria-label="Закрыть формулы"><svg class="dg-icon" aria-hidden="true"><use href="#dg-close"/></svg></button>
+    </header>
+    <div class="bf-layout">
+      <aside class="bf-catalog" aria-label="Указатель Basel">
+        <form id="basel-form" method="dialog">
+          <div class="bf-input"><svg class="dg-icon" aria-hidden="true"><use href="#i-search"/></svg>
+            <input id="basel-query" type="search" aria-label="Поиск по названию, переменной или пункту Basel" placeholder="Например, EAD или NSFR" maxlength="240" autocomplete="off" spellcheck="false">
+          </div>
+          <select id="basel-section" aria-label="Глава"><option value="">Все главы</option></select>
+          <select id="basel-group" aria-label="Вид записи"><option value="">Все виды</option><option value="calculation">Расчёты и условия</option><option value="notation">Обозначения</option><option value="example">Примеры</option><option value="diagram">Схемы</option></select>
+        </form>
+        <div class="bf-hits"><span id="basel-count" role="status"></span><button type="button" class="dg-link" id="basel-reset">Весь каталог</button></div>
+        <div id="basel-list" class="bf-list"></div>
+        <div id="basel-paging" class="bf-paging" hidden></div>
+        <section class="bf-stories"><h3>Разобрать на числах</h3><div id="basel-cases"></div></section>
+      </aside>
+      <article id="basel-reading" tabindex="-1" aria-label="Расчёт и источники"></article>
+    </div>
   </dialog>
   <dialog id="mart-dialog" class="dg-dialog" aria-labelledby="mart-title">
     <header class="dg-bar">
@@ -171,6 +197,7 @@
         <a class="nav-link" id="incidents-link" href="#live-incidents" hidden><svg class="ui-icon" aria-hidden="true"><use href="#i-alert"/></svg>Инциденты</a>
         <a class="nav-link" id="investigations-link" href="#investigations" hidden><svg class="ui-icon" aria-hidden="true"><use href="#i-search"/></svg>Расследования</a>
         <button type="button" class="nav-link" id="agent-link" aria-controls="workspace-agent" aria-expanded="false" aria-haspopup="dialog" hidden><svg class="ui-icon" aria-hidden="true"><use href="#i-star"/></svg>Мой агент</button>
+        <button type="button" class="nav-link" id="basel-open" aria-haspopup="dialog" aria-controls="basel-dialog" hidden><svg class="ui-icon" aria-hidden="true"><use href="#i-sigma"/></svg>Формулы Basel</button>
         <a class="nav-link" id="rule-support-link" hidden href="#rule-support">Поддержка</a>
         <a class="nav-link" href="/demo/"><svg class="ui-icon" aria-hidden="true"><use href="#i-lab"/></svg>Демо моделей</a>
       </nav>

@@ -206,7 +206,7 @@ def arithmetic(term):
         return None
     if tree[0]=="chain" and all(c[0]=="=" for c in tree[1:]):
         _,subst,shown=tree[-1]
-    elif tree[0]=="=" and isinstance(tree[1],list):
+    elif tree[0] in ("=","approx") and isinstance(tree[1],list):
         _,subst,shown=tree
     else:
         return None
@@ -281,7 +281,7 @@ def checked_graphics(raw):
         if row["id"] in RECONSTRUCTIONS:
             refs,formula=RECONSTRUCTIONS[row["id"]]
             printed=row["expressions"][0]["arithmetic"]["printed"]
-            alt=expression(formula+" = "+printed)
+            alt=expression(f"approx({formula},{printed})")
             row["reconstruction"]=dict(alt,arithmetic=arithmetic(alt),references=list(refs))
     return rows
 

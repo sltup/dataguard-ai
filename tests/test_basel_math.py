@@ -55,7 +55,7 @@ class Expressions(unittest.TestCase):
             checked_graphics(GRAPHICS.read_bytes().replace(b"0.999",b"0.998"))
 
     def test_reconstructions_do_not_overwrite_printed_examples_or_create_limits(self):
-        from dataguard.basel_math import graphics
+        from dataguard.basel_math import graphics,arithmetic
         by_ref={t["reference"]:t for t in graphics() if "reconstruction" in t}
         self.assertEqual(set(by_ref),{"CRE99.40","CRE99.76","CRE99.79"})
         for ref,printed,calc,early in [("CRE99.40","569","569.8","569.471"),
@@ -66,7 +66,11 @@ class Expressions(unittest.TestCase):
                 check=record["expressions"][0]["arithmetic"]
                 self.assertEqual((check["status"],check["printed"],check["calculated"]),("review",printed,calc))
                 alt=record["reconstruction"]
+                self.assertEqual(alt["tree"][0],"approx")
+                self.assertIn(r"\approx",alt["tex"])
+                self.assertNotEqual(record["expressions"][0]["tree"][0],"approx")
                 self.assertEqual(alt["arithmetic"]["status"],"rounded")
+                self.assertEqual(arithmetic(alt),alt["arithmetic"])
                 self.assertTrue(alt["arithmetic"]["calculated"].startswith(early))
                 self.assertEqual(alt["arithmetic"]["printed"],printed)
                 self.assertTrue(alt["references"])

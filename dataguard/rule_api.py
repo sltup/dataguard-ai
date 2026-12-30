@@ -144,6 +144,15 @@ class Confirmation(Token):
     interval_seconds: int = Field(ge=MIN_INTERVAL, le=MAX_INTERVAL)
 
 
+class BaselSearch(Body):
+    query: str = Field(default="",max_length=240,repr=False)
+    key: str | None = Field(default=None,max_length=32,repr=False)
+    group: Literal["calculation","notation","example","diagram"] | None = None
+    section: str | None = Field(default=None,max_length=5)
+    limit: int = Field(default=20,ge=1,le=30)
+    offset: int = Field(default=0,ge=0,le=100000)
+
+
 class CandidateSearch(Body):
     query: str = Field(min_length=2,max_length=120)
     authority: Literal["minfin","cbr","basel","fns"] | None = None
@@ -259,6 +268,23 @@ def install_rule_routes(app, server, owner, error):
             result = rule_graph.run(body.key,body.day,body.format,body.payload,body.fields,body.layout,body.organization)
         except Exception:
             raise error(400,"Проверьте правило, периметр, дату и структуру одного наблюдения.") from None
+        if owner(request)!=user:
+            raise error(403,"Доступ изменился.")
+        return result
+
+    @app.post("/api/rules/basel-formulas")
+    def basel_search(request: Request, body: BaselSearch):
+        from . import basel_catalogue
+        user=owner(request)
+        try:
+            if body.key is not None:
+                if body.model_fields_set!={"key"}:
+                    raise ValueError
+                result=basel_catalogue.detail(body.key)
+            else:
+                result=basel_catalogue.search(**body.model_dump(exclude={"key"}))
+        except (ValueError,OSError):
+            raise error(400,"Проверьте параметры поиска и доступность редакции Basel.") from None
         if owner(request)!=user:
             raise error(403,"Доступ изменился.")
         return result

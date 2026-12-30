@@ -8,6 +8,7 @@ import { setupInternalReports } from "./internal_reports.mjs";
 import { setupReportMap } from "./report_map.mjs";
 import { setupMartStudio } from "./mart_studio.mjs";
 import { setupAtlas } from "./atlas.mjs";
+import { setupBasel } from "./basel.mjs";
 import { setupSheetGuide, problem as fileProblem } from "./sheet_guide.mjs";
 import { setupInvestigations } from "./investigations.mjs";
 import { incidentCategory, attemptLabel, condition, historyStrip, renderBudget, renderDebt, renderSales, renderOverview, overviewStats, tip } from "./monitor_dashboard.mjs";
@@ -62,10 +63,12 @@ const internalReports = setupInternalReports({
 const oneC = setupOneC(api);
 const oneCFiles = setupOneCFiles(api);
 const atlas=setupAtlas({api,message});
+const basel=setupBasel(api);
 const rules = setupRules({ api, sourceLink, monitorTime, refreshMonitorList, message,atlas });
 const cashXML = setupCashXML(el("cash-xml"), el("cash-xml-result"), api);
 const investigations = setupInvestigations({ api, perform, message, submitAnalysis });
 const agentPanel = setupAgentPanel({
+  openFormula:basel.open,
   loadModels: () => api("agent/models"),
   search: (data, signal) => api("agent/search", data, signal),
   discover: data => api("rules/discover",data),
@@ -227,6 +230,8 @@ async function perform(task, pending = "Загружаю…") {
 function showAccount(username) {
   connectionRevision++;
   atlas.clear();
+  basel.clear();
+  el("basel-open").hidden=!username;
   internalReports.clear();
   reportMap.clear();
   studio.clear();
