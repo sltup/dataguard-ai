@@ -7,6 +7,40 @@ import os
 
 
 class Translation(unittest.TestCase):
+    def test_basel_paragraphs_and_disclosure_cells_cannot_be_substituted_or_reordered(self):
+        from dataguard.translation import consistent
+        examples=[
+            ("CRE31.5 and OPE25.8","MAR31.5 и OPE25.8"),
+            ("OPE25.8 and CRE25.8","CRE25.8 и OPE25.8"),
+            ("DIS20.TABLE.4","DIS20.TABLE.5"),
+            ("OV1 22/c","OV1 22/d"),("[KM1:1/a]","[KM1:1/b]"),
+            ("MR2 12/a","MR3 12/a"),("SRP31.129","RBC31.129"),
+            ("MGN20.1","NSF20.1"),("BCP02.11","BCP02.10"),("SCO60.2","SCO99.2"),
+            ("RBC20.1","RBC20.1.1"),
+        ]
+        for right,wrong in examples:
+            with self.subTest(reference=right):
+                en="See the capital risk calculation in "+right+"."
+                ru="См. расчёт риска капитала в "+wrong+"."
+                self.assertFalse(consistent(en,ru,"en_ru"))
+                self.assertFalse(consistent(ru,en,"ru_en"))
+                self.assertTrue(consistent(en,"См. расчёт риска капитала в "+right+".","en_ru"))
+
+    def test_diagnostics_return_only_closed_categories_and_never_partially_approve(self):
+        from dataguard.translation import consistent,rejection
+        for before,after,reason in [
+                ("Риск",None,"empty"),("Риск","Риск","language"),
+                ("Итог 20 рублей","Total 21 roubles","literal"),
+                ("Платёж не требуется","Payment is required","operator"),
+                ("Сумма в рублях","Amount in dollars","unit"),
+                ("Срок три месяца","A period of four months","period"),
+                ("Он должен платить","He can pay","obligation"),
+                ("Потери","Losses",None),
+                ("Риск","Risk "*60,"length"),
+                ("Регуляторный капитал банка","Risk "*5,"repeat")]:
+            with self.subTest(reason=reason):
+                self.assertEqual(rejection(before,after,"ru_en"),reason)
+                self.assertEqual(consistent(before,after,"ru_en"),reason is None)
     def test_numeric_repairs_share_one_batch_and_keep_each_source_value(self):
         from dataguard.translation import translate_many
         texts=["Сумма от 50 рублей.", "Сумма от 75 рублей.", "Сумма от 60 евро.", "Сумма от 50 рублей."]

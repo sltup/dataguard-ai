@@ -118,8 +118,20 @@ def runtime(direction):
 
 
 # Exact strings are stronger than parsed values here. Do not repair a translated number by guessing.
+_BASEL_CITATION = (
+    r"(?<!\w)(?:SCO|CAP|RBC|CRE|MAR|OPE|LEV|LCR|NSF|LEX|MGN|SRP|DIS|BCP)"
+    r"[ \t]*[0-9]{2}(?:\.(?:TABLE\.|H)?[0-9]+)*(?:\([0-9]+\))*(?!\w)"
+    r"|(?<!\w)[A-Z]{2,5}[0-9]{1,2}(?:[ \t]*:[ \t]*|[ \t]+)[0-9]{1,3}[a-z]?/[a-z]\b"
+)
+_ANCHOR = re.compile(_BASEL_CITATION,re.I)
+
+
+def same_anchors(original,copy):
+    return _ANCHOR.findall(original)==_ANCHOR.findall(copy)
+
+
 _LITERAL = re.compile(
-    r"(?<!\w)(?:ФСБУ|ПБУ|FSBU|PBU|IAS|IFRS|LCR|NSFR|CET|Н|H|N(?=\d)|LEX|LEV|CAP|RBC)"
+    _BASEL_CITATION + r"|(?<!\w)(?:ФСБУ|ПБУ|FSBU|PBU|IAS|IFRS|LCR|NSFR|CET|Н|H|N(?=\d)|LEX|LEV|CAP|RBC)"
     r"[\s.]*\d+(?:[.,/]\d+)*"
     r"|(?<!\d)(?:\d[ \t\u00a0\u202f]{0,2}){2,6}[-–—‑][ \t]*(?:ФЗ|МР|ОР|И|У|П|P|I|U)"
     r"|[<>≥≤]=?|[+\-−]?\d+(?:[.,:/‑-]\d+)*(?:[ \u00a0\u202f]\d{3})*(?:[ \u00a0]?%)?|[%₽$€]",
@@ -204,22 +216,32 @@ def _repetitive(text):
                for n in range(1,min(9,len(tokens)//5+1)) for i in range(len(tokens)-5*n+1))
 
 
-def consistent(source, translated, direction):
-    """Conservative rejection checks for obvious drift. Passing them never proves equivalence."""
-    if (not isinstance(translated, str) or not translated.strip() or len(translated) > 4*len(source)+40
-            or len(translated)*5 < len(source) or "\x00" in translated
-            or _LITERAL.findall(source) != _LITERAL.findall(translated)):
-        return False
+def rejection(source, translated, direction):
+    """Return one bounded reason for a rejected pair. Never expose the text in diagnostics."""
+    if not isinstance(translated,str) or not translated.strip():
+        return "empty"
+    if len(translated)>4*len(source)+40 or len(translated)*5<len(source) or "\x00" in translated:
+        return "length"
+    if _LITERAL.findall(source)!=_LITERAL.findall(translated):
+        return "literal"
     ru, en = (source, translated) if direction == "ru_en" else (translated, source)
     target, other = (_LAT, _CYR) if direction == "ru_en" else (_CYR, _LAT)
     clean = _LITERAL.sub("", translated)
     if not target.search(clean) or len(other.findall(clean)) > len(target.findall(clean)):
-        return False
+        return "language"
     if _repetitive(translated) and not _repetitive(source):
-        return False
+        return "repeat"
     if _operators(ru, _RU) != _operators(en, _EN):
-        return False
-    return all(len(a.findall(ru))==len(b.findall(en)) for a,b in _COUNTS)
+        return "operator"
+    for i,(a,b) in enumerate(_COUNTS):
+        if len(a.findall(ru))!=len(b.findall(en)):
+            return "unit" if i<3 else "obligation" if i==5 else "period"
+    return None
+
+
+def consistent(source, translated, direction):
+    """Conservative checks for obvious drift. Passing them never proves equivalence."""
+    return rejection(source,translated,direction) is None
 
 
 def _chunks(text):

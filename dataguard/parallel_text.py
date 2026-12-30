@@ -52,6 +52,8 @@ def reference(layer,row):
     content=[row[k] for k in ("authority","document","digest","md_hash","url","locator","page","text")]
     if office.structured(row):
         content.append("office-anchors-1")
+    if _delimited(row):
+        content.append("markdown-cells-1")
     return layer+"."+str(row["sid"])+"."+_hash(json.dumps(content,ensure_ascii=False))
 
 
@@ -101,9 +103,37 @@ def prose(text,known):
     return WRAP.sub(replace,DISCRETIONARY.sub("",text))
 
 
+def _delimited(row):
+    return row["authority"]=="fns" and row["locator"]=="text" and "|" in row["text"]
+
+
+def _cell_plan(text,known):
+    """Keep row and column boundaries out of neural inference, including clipped edge rows."""
+    plan=[]
+    for line in text.splitlines(keepends=True):
+        parts=[]
+        for token in re.split(r"(\||\r\n|\r|\n)",line):
+            if not token:
+                continue
+            if not re.search("[а-яё]{2}",token,re.I):
+                parts.append(token)
+                continue
+            for chunk in split(token):
+                body=chunk.strip()
+                if body and not NUMERIC.fullmatch(body):
+                    start=len(chunk)-len(chunk.lstrip())
+                    parts.extend((chunk[:start],office.Text(prose(body,known)),chunk[start+len(body):]))
+                else:
+                    parts.append(chunk)
+        plan.append((line,parts))
+    return plan
+
+
 def _plan(row,known):
     if office.structured(row):
         return office.plan(row,split)
+    if _delimited(row):
+        return _cell_plan(row["text"],known)
     return [(part,[part] if NUMERIC.fullmatch(part) else [office.Text(prose(part.strip(),known))])
             for part in split(row["text"])]
 
@@ -138,6 +168,10 @@ def _location(record):
         raise ValueError("Damaged translation location")
 
 
+class ReferenceMismatch(ValueError):
+    """A previously cached pair that no longer meets the citation policy."""
+
+
 def _validated(record,ref,row):
     _location(record)
     if (record["ref"]!=ref or record["version"]!=translation.VERSION
@@ -152,7 +186,11 @@ def _validated(record,ref,row):
         if ("".join(originals)==row["text"] and all(translations)
                 and " ".join(translations)==record["body"]
                 and value==_result(row,[(s,None) for s in originals],translations)):
+            if not _valid_anchors(row,originals,translations):
+                raise ReferenceMismatch("Translation reference mismatch")
             return value
+    except ReferenceMismatch:
+        raise
     except (TypeError,KeyError,ValueError,RecursionError):
         pass
     raise ValueError("Damaged translation pair")
@@ -161,9 +199,14 @@ def _validated(record,ref,row):
 JOINED="SELECT c.*, w.body FROM copies c LEFT JOIN words w ON w.rowid=c.id"
 
 
-def _cached(memory,ref,row):
+def _cached(memory,ref,row,*,strict_anchors=False):
     record=memory.execute(JOINED+" WHERE c.ref=? AND c.version=?",(ref,translation.VERSION)).fetchone()
-    return _validated(record,ref,row) if record is not None else None
+    try:
+        return _validated(record,ref,row) if record is not None else None
+    except ReferenceMismatch:
+        if strict_anchors:
+            raise
+        return None
 
 
 def _direction(row):
@@ -203,7 +246,22 @@ def _reuse(memory,db,ref,row,plan,known):
         return None
 
 
+def _valid_anchors(row,originals,translations):
+    if not translation.same_anchors(row["text"]," ".join(translations)):
+        return False
+    if _delimited(row):
+        for source,target in zip(originals,translations,strict=True):
+            if re.findall(r"[|\r\n]",source)!=re.findall(r"[|\r\n]",target):
+                return False
+            for a,b in zip(source.split("|"),target.split("|"),strict=True):
+                if not re.search("[а-яё]{2}",a,re.I) and a!=b:
+                    return False
+    return True
+
+
 def _publish(memory,ref,row,plan,values):
+    if all(values) and not _valid_anchors(row,[s for s,_ in plan],values):
+        values=[None]*len(plan)
     if all(values) and not office.structured(row):
         # A statement can cross a segment boundary. Check the whole reconstructed passage too.
         original=" ".join(x if isinstance(x,str) else x.value for _,parts in plan for x in parts)
@@ -304,7 +362,7 @@ def hits(root,layer,db,query):
 
 def audit(root):
     """Count live passages and validate saved copies. No model loads or user workspaces."""
-    data=dict(model=translation.VERSION,authorities={},stale=0,damaged=0)
+    data=dict(model=translation.VERSION,authorities={},stale=0,damaged=0,rejected=0)
     def counts(name):
         return data["authorities"].setdefault(name,dict(total=0,eligible=0,translated=0,pending=0,review=0))
     with ExitStack() as stack:
@@ -357,6 +415,9 @@ def audit(root):
                         continue
                     try:
                         _validated(record,record["ref"],row)
+                    except ReferenceMismatch:
+                        data["rejected"]+=1
+                        continue
                     except ValueError:
                         data["damaged"]+=1
                         continue
@@ -366,7 +427,7 @@ def audit(root):
     return data
 
 
-def populate(root,*,authority=None,limit=20,article=None,act=None,report=None,offset=0):
+def populate(root,*,authority=None,limit=20,article=None,act=None,report=None,offset=0,anchors_only=False):
     """Translate a bounded number of uncached passages. Commit a complete source unit at a time."""
     if (type(limit) is not int or limit<=0 or type(offset) is not int or offset<0
             or authority not in (None,"minfin","cbr","fns","basel")
@@ -407,9 +468,15 @@ def populate(root,*,authority=None,limit=20,article=None,act=None,report=None,of
                     if offset:
                         offset-=1
                         continue
-                    if _cached(memory,ref,row):
-                        stats["cached"]+=1
-                        continue
+                    try:
+                        if _cached(memory,ref,row,strict_anchors=True):
+                            stats["cached"]+=1
+                            continue
+                        if anchors_only:
+                            stats["skipped"]+=1
+                            continue
+                    except ReferenceMismatch:
+                        pass
                     batch.append((ref,row))
                     if len(batch)==12 or len(batch)+stats["attempted"]>=limit:
                         flush(db)
@@ -424,6 +491,7 @@ if __name__=="__main__":
     from .regulatory_corpus import ROOT
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--audit",action="store_true",help="Verify all current public translation pairs offline")
+    parser.add_argument("--anchors-only",action="store_true",help="Retry only previously indexed pairs with changed citations")
     parser.add_argument("--authority",choices=("minfin","cbr","fns","basel"))
     parser.add_argument("--article",help="Ministry article number")
     parser.add_argument("--act",help="Only directly attributed sections of the specified CBR act, e.g. 220-И")

@@ -1,5 +1,6 @@
 """Prove provenance, separation and recovery of the public, bilingual search mirror."""
 from pathlib import Path
+from contextlib import closing
 import tempfile
 import unittest
 from unittest.mock import patch,Mock
@@ -28,6 +29,79 @@ class Mirror(unittest.TestCase):
 
     def ref(self):
         return discover(self.root,"100-П")["items"][0]["parallel_key"]
+
+    def test_public_fns_markdown_cells_keep_blank_fields_codes_and_independent_labels(self):
+        from dataguard import parallel_text as pt
+        text=("Описание.\nКод  | Наименование операции | Основание\n"
+              "1010800  | Освобождение | Статья 146\n1010801  | | Статья 146\nИтого.")
+        build(self.root,[("fns","НДС","d"*64,markdown("d"*64,[text]),"https://legalacts.ru/","text")])
+        labels={"Код":"Code","Наименование операции":"Operation name","Основание":"Basis",
+                "Освобождение":"Exemption","Статья 146":"Article 146","Описание.":"Description.","Итого.":"Total."}
+        self.translate.side_effect=lambda items,direction:[labels.get(x) for x in items]
+        stats=pt.populate(self.root,authority="fns",limit=3)
+        self.assertEqual(stats["published"],1)
+        sent=[word for call in self.translate.call_args_list for word in call.args[0]]
+        self.assertFalse(any("|" in t or "101080" in t for t in sent))
+        self.assertEqual(sent.count("Статья 146"),1)
+        with closing(pt.readonly(self.root/"index.sqlite3")) as db:
+            row=db.execute(pt.SELECT).fetchone()
+            ref=pt.reference("core",row)
+            self.assertIn(row["sid"],pt.hits(self.root,"core",db,"exemption"))
+        pairs=pt.read(self.root,ref)["segments"]
+        self.assertEqual("".join(p["original"] for p in pairs),text)
+        self.assertEqual([x["original"].count("|") for x in pairs],[x["translation"].count("|") for x in pairs])
+        out="".join(p["translation"] for p in pairs)
+        self.assertIn("1010800  | Exemption | Article 146\n1010801  | | Article 146",out)
+        self.assertEqual(out.count("\n"),text.count("\n"))
+
+    def test_fns_table_is_atomic_when_a_cell_is_untranslated_or_injects_an_extra_column(self):
+        from dataguard import parallel_text as pt
+        text="Код | Название\n1010800 | Отгрузка\n1010801 | Возврат"
+        build(self.root,[("fns","НДС","d"*64,markdown("d"*64,[text]),"https://legalacts.ru/","text")])
+        with closing(pt.readonly(self.root/"index.sqlite3")) as db:
+            ref=pt.reference("core",db.execute(pt.SELECT).fetchone())
+        for wrong in [None,"Returns | Extra","Returns\nExtra","Returns 1010802"]:
+            self.translate.side_effect=lambda xs,direction:["Shipment" if x!="Возврат" else wrong for x in xs]
+            result=pt.read(self.root,ref)
+            self.assertEqual(result["status"],"unverified")
+            self.assertTrue(all(x["translation"] is None for x in result["segments"]))
+            self.assertEqual(pt.audit(self.root)["authorities"]["fns"]["translated"],0)
+
+    def test_existing_translation_with_an_altered_basel_reference_is_excluded_and_selectively_repaired(self):
+        from dataguard import parallel_text as pt
+        import json
+        doc="Capital requirements for CRE31.5."
+        original="Требования к капиталу для CRE31.5."
+        wrong="Требования к капиталу для MAR31.5."
+        build(self.root/"updates",[("basel","BIS","b"*64,markdown("b"*64,[doc,"Other text."]),
+                                    "https://www.bis.org/","page")])
+        self.translate.side_effect=lambda xs,direction:[original for _ in xs]
+        self.assertEqual(pt.populate(self.root,authority="basel",limit=1)["published"],1)
+        with closing(sqlite3.connect(self.root/"parallel"/"index.sqlite3")) as db,db:
+            ref,version,payload=db.execute("SELECT ref,version,payload FROM copies").fetchone()
+            obj=json.loads(payload)
+            obj["segments"][0]["translation"]=wrong
+            payload=json.dumps(obj,ensure_ascii=False,sort_keys=True)
+            db.execute("UPDATE copies SET payload=?,proof=?",(payload,pt._hash(ref+version+payload)))
+            db.execute("UPDATE words SET body=?",(wrong,))
+        self.translate.reset_mock()
+        with closing(sqlite3.connect(self.root/"updates"/"index.sqlite3")) as db:
+            db.row_factory=sqlite3.Row
+            self.assertEqual(pt.hits(self.root,"updates",db,"капиталу"),set())
+        stats=pt.audit(self.root)
+        self.assertEqual(stats["authorities"]["basel"]["translated"],0)
+        self.assertEqual((stats["damaged"],stats["rejected"]),(0,1))
+        self.translate.assert_not_called()
+        self.translate.side_effect=lambda xs,direction:[wrong for _ in xs]
+        self.assertEqual(pt.read(self.root,ref)["status"],"unverified")
+        self.translate.reset_mock()
+        self.translate.side_effect=lambda xs,direction:[original for _ in xs]
+        result=pt.populate(self.root,authority="basel",anchors_only=True)
+        self.assertEqual((result["attempted"],result["published"]),(1,1))
+        self.translate.assert_called_once_with([doc],"en_ru")
+        self.assertEqual(pt.read(self.root,ref)["segments"][0]["translation"],original)
+        self.assertEqual(pt.audit(self.root)["rejected"],0)
+        self.assertEqual(pt.populate(self.root,authority="basel",anchors_only=True)["attempted"],0)
 
     def test_confirmed_hyphenation_only_in_model_input_keeps_the_citation_byte_for_byte(self):
         from dataguard import parallel_text as pt
