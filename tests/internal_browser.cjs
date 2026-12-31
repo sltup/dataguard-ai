@@ -16,7 +16,12 @@ with tempfile.TemporaryDirectory() as root:
     thread.start()
     try:
         print(server.server_port,flush=True)
-        sys.stdin.readline()
+        for line in sys.stdin:
+            if line.strip()=="revise-test-formula":
+                # Private test process only. Do not edit the actual mapping or source files.
+                from dataguard import internal_calculations as ic
+                ic.OV1_FORMS["C 02.00.a"]=dict(ic.OV1_FORMS["C 02.00"])
+                print("fixture-ready",flush=True)
     finally:
         server.shutdown()
         thread.join(timeout=5)
@@ -43,7 +48,9 @@ async function main(){
     const page=await ctx.newPage();
     page.setDefaultTimeout(16000);
     page.on("pageerror",err=>errors.push(err.name));
-    page.on("response",response=>{if(response.status()>=400) errors.push(response.status());});
+    page.on("response",response=>{
+      if(response.status()>=400) errors.push([response.status(),new URL(response.url()).pathname.split("/").slice(1,4)]);
+    });
     await page.goto(origin+"/",{waitUntil:"domcontentloaded"});
     await page.fill("#auth input[name=username]","internal_demo");
     await page.fill("#auth input[name=password]",randomUUID());
@@ -159,9 +166,50 @@ async function main(){
     assert.equal(await incidents.locator("tr").count(),8);
     await page.setViewportSize({width:1360,height:940});
     console.log("summary, evidence, pagination and regime isolation checked");
+    await page.reload();
+    await page.locator("#rule-archive > summary").click();
+    const stored=page.locator("#rule-history .edition").filter({hasText:"EBA TE2025"}).first();
+    await stored.locator("summary").click();
+    await stored.getByText("0520 + 0755 + 0770",{exact:false}).first().waitFor();
+    const citation=stored.locator("a");
+    assert.match(await citation.getAttribute("href"),/^https:\/\/www\.eba\.europa\.eu\/assets\/TE2025\//);
+    assert.equal(await citation.getAttribute("rel"),"noopener noreferrer");
+    assert.doesNotMatch(await stored.innerText(),/OV-01|90000000|close-1/);
+    await stored.screenshot({path:"var/internal-ui/rule-ov1.jpg",quality:94});
+    await page.setViewportSize({width:375,height:812});
+    assert.ok(await stored.evaluate(row=>row.scrollWidth<=row.clientWidth+1));
+    console.log("stored method visible without private amounts");
+    const revised=once(lines,"line");
+    child.stdin.write("revise-test-formula\n");
+    assert.equal((await revised)[0],"fixture-ready");
+    await page.click("#internal-ov1");
+    const book=page.locator("#internal-source option").filter({hasText:"dataguard-ov1-fault.xlsx"});
+    await page.selectOption("#internal-source",await book.getAttribute("value"));
+    await page.fill("#internal-day","2025-06-30");
+    await page.click("#internal-preview");
+    const comparison=output.locator("details").filter({hasText:"Предыдущая редакция"}).first();
+    await comparison.waitFor();
+    assert.match(await comparison.innerText(),/0520 \+ 0755 \+ 0770/);
+    assert.match(await comparison.innerText(),/Открытых инцидентов нет/);
+    assert.ok(await comparison.evaluate(row=>row.scrollWidth<=row.clientWidth+1));
+    assert.ok(await page.locator("#internal-interval").isDisabled());
+    assert.equal(await page.inputValue("#internal-interval"),"60");
+    assert.equal(await page.locator("#internal-confirm").innerText(),"Утвердить замену и пересчитать");
+    await page.click("#internal-confirm");
+    await page.locator("#internal-tracking").waitFor();
+    await page.locator("#rule-list tr").filter({hasText:"dataguard-ov1-fault.xlsx"})
+      .filter({hasText:"Расхождение в расчёте"}).waitFor();
+    await page.check("#rule-archived-only");
+    const old=page.locator("#rule-history .edition").filter({hasText:"EBA TE2025"}).first();
+    await old.getByText(/Заменена редакцией/).first().waitFor();
+    await old.locator("summary").click();
+    assert.match(await old.innerText(),/0520 \+ 0755 \+ 0770/);
+    console.log("revised formula confirmed once, prior result and expression still available");
+    assert.deepEqual(errors,[],"no errors before logout");
     await page.click("#logout");
     await page.locator("#signed-out").waitFor();
     assert.equal(await output.textContent(),"");
+    assert.equal(await page.locator("#rule-history").textContent(),"");
     assert.deepEqual(external,[]);
     assert.deepEqual(errors,[]);
     assert.deepEqual(wide,[],"calculation tables need horizontal scrolling on a phone: "+wide.join(", "));

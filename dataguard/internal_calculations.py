@@ -121,6 +121,23 @@ def policy(case,day=None):
     return data
 
 
+def method_snapshot(case,day):
+    """Only public definitions selected by the server, no sheet names or cell values."""
+    data=policy(case,day)
+    card={"summary":data["summary"],"revision":data["revision"],"limits":list(data["limits"])}
+    for form in data.get("mappings",()):
+        if form["selected"]:
+            card.update(formulas=form["formulas"],source=data["source"])
+    return card
+
+
+def method_current(spec):
+    if spec.get("engine")!="finance" or spec.get("form")!="internal":
+        return True
+    # Legacy approvals have no recorded method. Require review, never backfill history.
+    return spec.get("link") in SOURCES and spec.get("method")==method_snapshot(spec["link"],spec["day"])
+
+
 class Incomplete(ValueError):
     """Only fixed guidance, safe to show in a monitoring notification."""
 
@@ -682,6 +699,9 @@ def run(profile,table,spec,*,include_rows=False):
     case=spec["link"]
     if case not in SOURCES or table!=SOURCES[case][-1]:
         raise ValueError("Выберите итоговый лист для выбранного расчёта.")
+    if not method_current(spec):
+        return dict(status="unknown",incomplete=True,differences=0,rounding=0,checks=[],total=0,
+                    detail="Нужно подтвердить методику. Откройте расчёт за эту дату и сверьте редакции.")
     schema=tables(case,"normal")
     available={s["table"] for s in profile.get("sheets",())}
     remaining=LIMIT

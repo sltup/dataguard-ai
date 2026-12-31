@@ -1,4 +1,5 @@
 import { referenceLabel, sourceURL } from "./discovery.mjs";
+import { showStoredMethod } from "./internal_reports.mjs";
 
 const el = id => document.getElementById(id);
 export function withdrawalCount(n) {
@@ -37,6 +38,7 @@ function entry(panel, x, reading, monitorTime) {
   const check = ({rows:"Количество строк", null_share:"Доля пропусков", value:"Значение поля",
     sum:"Сумма полей"})[x.kind] || "Условие";
   const parts = [x.report_date ? "Срез " + x.report_date : "Вся витрина"];
+  if (x.method) parts.push(x.method.revision);
   if (x.op) parts.push(check + " " + x.op + " " + x.threshold);
   parts.push(reading(x));
   add(row, "p", parts.join(" · "));
@@ -44,6 +46,7 @@ function entry(panel, x, reading, monitorTime) {
   if (x.checked_at) time.push("Проверена " + monitorTime(x.checked_at));
   if (x.superseded_at) time.push("В архиве с " + monitorTime(x.superseded_at));
   add(row, "small", time.join(" · "));
+  if (x.method) showStoredMethod(row,x.method,add);
   if (x.evidence || x.candidate || x.notice) {
     const from = add(row, "div", "", "edition-links");
     if (x.evidence) source(from, x.evidence);
@@ -63,9 +66,10 @@ export function setupArchive({api, monitorTime, reading, refreshMonitorList, mes
   const choices = el("repeal-notices"), preview = el("repeal-preview"), state = el("repeal-state");
   const impact = el("repeal-impact"), approval = el("repeal-approval"), verified = el("repeal-verified");
   const when = el("repeal-date"), submit = el("repeal-confirm");
-  let page = 0, cursor = null, version = 0, target, notice, plan;
+  let page = 0, cursor = null, version = 0, target, notice, plan, historyRequest;
   async function load(append=false) {
     const request = ++page;
+    historyRequest?.abort();
     if (!append) {
       history.replaceChildren();
       cursor = null;
@@ -78,7 +82,8 @@ export function setupArchive({api, monitorTime, reading, refreshMonitorList, mes
     if (only.checked) params.set("archived", "true");
     if (cursor) params.set("cursor", cursor);
     try {
-      const result = await api("rules/history?" + params);
+      historyRequest = new AbortController();
+      const result = await api("rules/history?" + params,undefined,historyRequest.signal);
       if (request !== page || !archive.open) return;
       for (const x of result.items) entry(history, x, reading, monitorTime);
       if (!history.childElementCount) add(history,"p","По выбранным условиям записей нет.");
@@ -196,6 +201,7 @@ export function setupArchive({api, monitorTime, reading, refreshMonitorList, mes
   };
   return {open, refresh() { if (archive.open) void load(); }, clear() {
     page++;
+    historyRequest?.abort();
     archive.open = false;
     date.value = known.value = "";
     only.checked = false;

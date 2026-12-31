@@ -63,13 +63,14 @@ class RuleWorker:
         if profile["engine"] == "duckdb":
             version = confirmed_import(self.state.source_profile(group[0]["user_id"], profile))
         if version:
+            from .internal_calculations import method_current
             pending = []
             with self.state.transaction() as db:
                 db.execute("BEGIN IMMEDIATE")
                 for task in group:
                     if not self.current(db, task):
                         continue
-                    if task["confirmed_input"] == version:
+                    if task["confirmed_input"] == version and method_current(json.loads(task["spec"])):
                         db.execute("UPDATE custom_rules SET next_at=? WHERE token=?",
                                    (time.time()+task["interval_seconds"], task["token"]))
                     else:

@@ -24,6 +24,34 @@ const labels = {
 const measures = {margin:"Маржа",treasury:"Начислено процентов",credit:"Резерв",ov1:"Рыночный риск"};
 const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
+export function showStoredMethod(parent,method,add) {
+  const details=add(parent,"details","","stored-method");
+  add(details,"summary","Как считали · "+method.summary);
+  if (method.formulas) {
+    const formulas=add(details,"dl");
+    for (const [name,value] of Object.entries(method.formulas)) {
+      const field=add(formulas,"div");
+      add(field,"dt",labels[name]||name);
+      add(field,"dd",value);
+    }
+  }
+  if (method.limits?.length) {
+    const list=add(details,"ul");
+    for (const rule of method.limits) add(list,"li",rule);
+  }
+  if (method.source) {
+    const ref=add(details,"div","","edition-links");
+    const trusted=method.source.url===ov1Source;
+    const source=add(ref,trusted?"a":"span",method.source.locator);
+    if (trusted) {
+      source.href=ov1Source;
+      source.target="_blank";
+      source.rel="noopener noreferrer";
+    }
+    if (method.source.digest) add(ref,"small","SHA-256 · "+method.source.digest);
+  }
+}
+
 export function formatMoney(value,currency) {
   const match=/^(-?)([0-9]+)(?:\.([0-9]+))?$/.exec(String(value));
   if (!match) return "—";
@@ -161,6 +189,31 @@ function renderer(view) {
     card.append(parts);
     return card;
   }
+  function compare(replacement,policy) {
+    const {method:old,edition,incidents,paused}=replacement;
+    const card=fold("Что изменится после подтверждения",true);
+    card.append(tag("p","Предыдущая редакция №"+edition+(old?.revision?" · "+old.revision:"")),
+      tag("p",old?.summary||"Прежняя формула не сохранена. Проверьте условия и подтвердите расчёт заново."),
+      tag("p","Новая редакция · "+(policy.revision?policy.revision+" · ":"")+policy.summary));
+    const before=old?.formulas||{},after=policy.mappings?.find(m=>m.selected)?.formulas||{};
+    const rows=[...new Set([...Object.keys(before),...Object.keys(after)])]
+      .map(k=>[labels[k]||k,before[k]||"—",after[k]||"—"]);
+    if (rows.length) card.append(grid(["Показатель","Было","Станет"],rows));
+    if (old?.source||policy.source) {
+      const digest=x=>x?.source?.digest?.slice(0,12)||"нет";
+      card.append(tag("p","Версии источника по SHA-256 · "+digest(old)+" → "+digest(policy)));
+    }
+    if (old?.limits) {
+      const limits=fold("Прежние условия расчёта");
+      limits.append(items(old.limits));
+      card.append(limits);
+    }
+    card.append(tag("p",incidents?"Открытых инцидентов у прежней редакции — "+incidents+
+      ". Они получат отметку «Изменена редакция».":"Открытых инцидентов нет."),
+      tag("p","Прежний результат останется в архиве. Данные в книге не изменятся."),
+      tag("p",paused?"Мониторинг останется на паузе.":"Сразу пересчитаем этот срез. Интервал останется прежним."));
+    return card;
+  }
   return function render(target,data,caseId,isDemo) {
     const {policy,result:r}=data;
     const header=tag("div",undefined,"calc-conclusion "+r.status);
@@ -188,6 +241,7 @@ function renderer(view) {
       header.append(tag("small",isDemo?policy.revision+" · ":"Источник · "),source);
     }
     target.replaceChildren(header);
+    if (!isDemo&&data.replacement) target.append(compare(data.replacement,policy));
     if (caseId==="ov1" && policy.mappings?.length) {
       const versions=fold("Как изменился расчёт");
       const names=policy.mappings.map(m=>m.form+(m.selected?" · выбрано":""));
@@ -225,6 +279,7 @@ export function setupInternalReports({view,api,refresh,imported,selectBook,downl
   const render=renderer(view);
   const source=ui("source"),day=ui("day"),note=ui("note"),output=ui("result");
   let books=[],key=null,version="fault",draft=null,example=null,serial=0,session=0,request;
+  let intervalBeforeReview;
   function selection() {
     return books.find(p=>String(p.id)===source.value&&p.engine==="duckdb"&&key&&
       roles[key].every(name=>p.sheets?.some(s=>s.table===name)));
@@ -234,6 +289,10 @@ export function setupInternalReports({view,api,refresh,imported,selectBook,downl
     request?.abort();
     request=new AbortController();
     draft=example=null;
+    if (intervalBeforeReview!==undefined) ui("interval").value=intervalBeforeReview;
+    intervalBeforeReview=undefined;
+    ui("interval").disabled=false;
+    ui("confirm").textContent="Подтвердить и включить мониторинг";
     note.textContent="";
     output.replaceChildren();
     ui("consent").hidden=ui("examples").hidden=ui("tracking").hidden=true;
@@ -318,9 +377,17 @@ export function setupInternalReports({view,api,refresh,imported,selectBook,downl
       render(output,data,key,false);
       ui("preview").disabled=false;
       if (data.token&&!data.result.incomplete&&["pass","breach"].includes(data.result.status)) {
-        draft={token:data.token,profile,day:params.day};
+        const {replacement}=data;
+        draft={token:data.token,profile,day:params.day,replacement};
         ui("consent").hidden=ui("confirm").disabled=false;
         note.textContent="Сверьте методику и результаты перед включением мониторинга.";
+        if (replacement) {
+          intervalBeforeReview=ui("interval").value;
+          ui("interval").value=String(replacement.interval);
+          ui("interval").disabled=true;
+          ui("confirm").textContent=replacement.paused?"Утвердить и оставить на паузе":"Утвердить замену и пересчитать";
+          note.textContent="Сверьте редакции методики за "+params.day+". Замена затронет только этот срез.";
+        }
       } else {
         note.textContent="Часть данных недоступна. Уточните исходные регистры и повторите расчёт.";
       }
@@ -367,18 +434,20 @@ export function setupInternalReports({view,api,refresh,imported,selectBook,downl
     if (!draft||ui("confirm").disabled||draft.profile!==selection()||draft.day!==day.value) return;
     const seconds=Number(ui("interval").value);
     if (!Number.isInteger(seconds)||seconds<5||seconds>86400||!ui("interval").reportValidity()) return;
-    const id=serial,{token,profile}=draft;
+    const id=serial,{token,profile,replacement}=draft;
     ui("confirm").disabled=true;
     draft=null;
     try {
-      await api("rules/confirm",{token,interval_seconds:seconds,confirmed:true,boundary_ok:true},request.signal);
+      await api("rules/confirm",{token,interval_seconds:seconds,confirmed:true,boundary_ok:true,
+        ...(replacement?{replace_method:true}:{})},request.signal);
       if (id!==serial) return;
       ui("consent").hidden=true;
-      ui("tracking").hidden=false;
+      ui("tracking").hidden=!!replacement?.paused;
       ui("tracking").onclick=event=>{
         if (event.target.hash==="#file-versions"&&id===serial) selectBook?.(profile.id);
       };
-      note.textContent="Мониторинг включён. Первая проверка в очереди. Новые события появятся в ленте.";
+      note.textContent=replacement?.paused?"Редакция утверждена. Мониторинг остаётся на паузе.":
+        "Мониторинг включён. Первая проверка в очереди. Новые события появятся в ленте.";
       await refresh();
     } catch {
       if (id!==serial) return;

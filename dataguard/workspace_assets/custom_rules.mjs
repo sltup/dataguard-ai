@@ -12,6 +12,11 @@ export function confirmation(draft, answer, seconds) {
 export function reading(item) {
   const labels = {pass: "Соблюдено", breach: "Нарушение", error: "Ошибка чтения", paused: "На паузе",
     pending: "Ожидает проверки", unknown: "Нет данных"};
+  if (item.form==="internal"||item.method?.revision) {
+    labels.pass="Расчёт подтверждён";
+    labels.breach="Расхождение в расчёте";
+    labels.unknown="Расчёт не подтверждён";
+  }
   return [labels[item.status] || "Нет результата", item.detail].filter(Boolean).join(" · ");
 }
 
@@ -38,7 +43,7 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
   let source = null, revision = 0, draft = null, rendered = "", session = 0;
   let selected = null, searchVersion = 0;
   const matches = el("matches");
-  let monitors = [], ticketVersion = 0;
+  let monitors = [], ticketVersion = 0, ticketRequest;
   const states = {open:"Новая",reviewing:"В работе",check_scope:"Сверить периметр",
     check_units:"Сверить единицы",check_edition:"Сверить редакции",compatible:"Условия уточнены",escalated:"Передано эксперту"};
   const append = (parent,tag,text) => {
@@ -49,10 +54,15 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
   };
   async function tickets() {
     const version = ++ticketVersion;
+    ticketRequest?.abort();
+    ticketRequest = new AbortController();
+    const {signal} = ticketRequest;
     try {
-      const {staff} = await api("support/access");
-      const own = await api("rules/conflicts");
-      const queue = staff ? await api("support/tickets") : {items:[]};
+      const {staff} = await api("support/access",undefined,signal);
+      if (version !== ticketVersion) return;
+      const own = await api("rules/conflicts",undefined,signal);
+      if (version !== ticketVersion) return;
+      const queue = staff ? await api("support/tickets",undefined,signal) : {items:[]};
       if (version !== ticketVersion) return;
       el("support-link").hidden = el("support").hidden = !staff;
       if (!staff) atlas?.clear();
@@ -419,9 +429,10 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
   }
 
   return { open, reset, render, tickets, clear() {
-    session++; ticketVersion++; reset(); render([]);
-    el("support").hidden=el("support-link").hidden=el("personal").hidden=true;
+    session++; ticketVersion++; ticketRequest?.abort();
     archive.clear();
+    reset(); render([]);
+    el("support").hidden=el("support-link").hidden=el("personal").hidden=true;
     for (const id of ["queue","tickets","history"]) el(id).replaceChildren();
   } };
 }

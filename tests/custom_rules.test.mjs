@@ -18,6 +18,15 @@ test("incomplete or failed readings never look healthy", () => {
   assert.match(reading({status: "breach", detail: "2 из 5"}), /2 из 5/);
 });
 
+test("internal checks and their archive describe a calculation difference without a regulatory verdict",()=>{
+  for (const context of [{form:"internal"},{method:{revision:"v1"}}]) {
+    assert.match(reading({...context,status:"pass"}),/Расчёт подтверждён/);
+    assert.match(reading({...context,status:"breach"}),/Расхождение в расчёте/);
+    assert.match(reading({...context,status:"unknown"}),/Расчёт не подтверждён/);
+    assert.doesNotMatch(reading({...context,status:"breach"}),/нарушение/i);
+  }
+});
+
 test("warehouse setup asks only for metadata and never falls back to sampling", async () => {
   const calls = [], source = {id: 42, table: "loans"}, columns = [{name: "dt", type: "DATE"}];
   const api = async (path, body) => { calls.push([path, body]); return {columns, limited: true}; };

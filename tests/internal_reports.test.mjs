@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { setupInternalReports, formatMoney } from "../dataguard/workspace_assets/internal_reports.mjs";
+import { setupInternalReports, formatMoney, showStoredMethod } from "../dataguard/workspace_assets/internal_reports.mjs";
 
 const html=readFileSync(new URL("../dataguard/workspace_assets/index.html",import.meta.url),"utf8");
 const sheets=["contracts","sales_events","logistics_pool","margin_report"].map(table=>({table}));
@@ -48,6 +48,27 @@ function build(handlers={}){
   editor.sources([book,{...book,id:24,engine:"greenplum"},{...book,id:25,sheets:sheets.slice(0,3)}]);
   return {tags,calls,downloads,uploaded,editor,refreshed:()=>refreshed};
 }
+
+test("the archive labels each code expression and only the pinned evidence URL can be clickable",()=>{
+  const parent=node("article");
+  function add(host,name,value,style) {
+    const item=node(name);
+    item.textContent=value||"";
+    item.className=style;
+    host.append(item);
+    return item;
+  }
+  showStoredMethod(parent,{summary:"Переносы",limits:["Две статьи"],
+    formulas:{market_rwa:"0520 + 0755 + 0770",other_rwa:"0630 + 0690 − 0755 − 0770"},
+    source:{url:"https://bad.invalid/?leak=never",digest:"a".repeat(64),locator:"F18"}},add);
+  const all=item=>[item,...item.children.flatMap(all)];
+  const nodes=all(parent);
+  assert.equal(nodes.filter(n=>n.tag==="dt").length,2);
+  assert.deepEqual(nodes.filter(n=>n.tag==="dd").map(text).map(t=>t.trim()),["0520 + 0755 + 0770","0630 + 0690 − 0755 − 0770"]);
+  assert.equal(nodes.some(n=>n.tag==="a"),false);
+  assert.doesNotMatch(JSON.stringify(parent),/bad\.invalid|leak=/);
+  assert.match(text(parent),/F18/);
+});
 
 test("the OV1 evidence link cannot be replaced with a URL from a response",async()=>{
   const {tags}=build({"rules/internal-demo":params=>({...example(),...params,
@@ -124,6 +145,48 @@ test("evidence highlights the days and amounts behind alternatives without silen
   assert.match(normalized,/1825000,00₽/);
   assert.match(normalized,/2500,00₽/);
   assert.match(normalized,/26200,00₽/);
+});
+
+test("replacing a reviewed method shows the stored edition and needs separate explicit consent",async()=>{
+  const replacement={edition:8,paused:true,interval:600,incidents:1,
+    method:{revision:"previous-source",summary:"Была другая формула",formulas:{market_rwa:"0520"}}};
+  const {tags,calls}=build({"rules/internal":()=>({...response(),replacement})});
+  await tags.margin.onclick();
+  tags.source.value="23";
+  await tags.source.onchange();
+  tags.day.value=day;
+  await tags.preview.onclick();
+  assert.match(text(tags.result),/previous-source/);
+  assert.match(text(tags.result),/0520/);
+  assert.match(text(tags.result),/Изменена редакция/);
+  assert.match(text(tags.result),/Открытых инцидентов.*1/);
+  assert.match(tags.confirm.textContent,/на паузе/);
+  assert.equal(tags.interval.disabled,true);
+  assert.equal(tags.interval.value,"600");
+  assert.equal(calls.length,2);
+  await tags.confirm.onclick();
+  assert.equal(calls.at(-1)[1].replace_method,true);
+  assert.match(tags.note.textContent,/на паузе/);
+  await tags.margin.onclick();
+  assert.equal(tags.interval.disabled,false);
+  assert.equal(tags.confirm.textContent,"Подтвердить и включить мониторинг");
+});
+
+test("old approvals with no method show a review prompt and avoid fake recovered incidents",async()=>{
+  const replacement={edition:7,paused:false,interval:300,incidents:0,method:null};
+  const {tags,calls}=build({"rules/internal":()=>({...response(),replacement})});
+  await tags.margin.onclick();
+  tags.source.value="23";
+  await tags.source.onchange();
+  tags.day.value=day;
+  await tags.preview.onclick();
+  assert.match(text(tags.result),/прежн.{1,5} формул.{1,4} не сохранена/i);
+  assert.match(text(tags.result),/Открытых инцидентов нет/);
+  assert.doesNotMatch(text(tags.result),/undefined|устранён|исправлен/i);
+  assert.equal(tags.confirm.textContent,"Утвердить замену и пересчитать");
+  await tags.confirm.onclick();
+  assert.equal(calls.at(-1)[1].interval_seconds,300);
+  assert.equal(calls.at(-1)[1].replace_method,true);
 });
 
 test("private preview projects exact keys, needs consent and drops data on logout",async()=>{

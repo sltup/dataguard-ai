@@ -86,6 +86,34 @@ def conflict_text(spec,others):
     return None
 
 
+def method_plan(db,connection,table,spec,version,*,confirming=False):
+    """Match exactly one previously approved calculation on this ledger and date."""
+    if not spec.get("method"):
+        return []
+    rows=db.execute("""SELECT r.rowid, r.spec, r.enabled, r.issues, r.interval_seconds, e.id, e.method
+        FROM custom_rules r JOIN rule_editions e ON r.rowid=e.rule_id AND e.connection_id=r.connection_id
+        WHERE r.connection_id=? AND r.table_name=? AND r.interval_seconds IS NOT NULL
+          AND e.superseded_at IS NULL AND (r.enabled OR r.status='paused')
+          AND json_extract(r.spec,'$.engine')='finance' AND json_extract(r.spec,'$.form')='internal'
+          AND json_extract(r.spec,'$.link')=? AND e.report_date=?""",
+        (connection,table,spec["link"],spec["day"])).fetchall()
+    if not rows:
+        return []
+    if len(rows)!=1:
+        raise ValueError("Есть несколько расчётов на одну дату. Сверьте их по отдельности.")
+    i,raw,enabled,issues,interval,eid,recorded=rows[0]
+    previous=json.loads(raw)
+    if not version or previous.get("method")!=(json.loads(recorded) if recorded else None):
+        raise ValueError("Не удалось подтвердить версию книги или методики. Повторите предпросмотр.")
+    if previous.get("method")==spec["method"]:
+        if confirming:
+            raise ValueError("Этот расчёт уже включён." if enabled else "Расчёт на паузе. Возобновите его в списке правил.")
+        return []
+    return [dict(id=i,day=spec["day"],revision=fingerprint(previous),edition=eid,paused=not enabled,
+                 interval=interval,incidents=len(json.loads(issues)),issues=fingerprint(issues),
+                 version=version,method=previous.get("method"))]
+
+
 def replacement(db, connection, table, spec):
     rule_id = spec["replaces"]
     rules, versions = {}, {}
@@ -129,7 +157,7 @@ def for_slice(spec,day):
 def migrate(db):
     """Snapshot only the approved condition and its public citation, never client cells."""
     columns = {r[1] for r in db.execute("PRAGMA table_info(rule_editions)")}
-    for name in ("standard", "kind", "evidence", "archive_reason", "effective_on", "notice", "successor_id", "family"):
+    for name in ("standard", "kind", "evidence", "archive_reason", "effective_on", "notice", "successor_id", "family","method"):
         if name not in columns:
             db.execute(f"ALTER TABLE rule_editions ADD COLUMN {name} " + ("INTEGER" if name == "successor_id" else "TEXT"))
     if "evidence" not in columns:
@@ -195,10 +223,11 @@ def edition(db, connection, i, spec, now=None):
         effective_on=?,notice=? WHERE connection_id=? AND rule_id=? AND superseded_at IS NULL
         RETURNING id""", (now, spec.get("valid_from"), source, connection, i)).fetchone()
     new_id = db.execute("""INSERT INTO rule_editions(connection_id,rule_id,recorded_at,revision,report_date,
-        valid_from,valid_to,candidate,op,threshold,standard,kind,evidence,family) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        valid_from,valid_to,candidate,op,threshold,standard,kind,evidence,family,method) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (connection, i, now, fingerprint(spec), spec.get("report_date") or spec.get("day"),
          spec.get("valid_from"), spec.get("valid_to"), spec.get("evidence", {}).get("id"),
-         spec.get("op"), spec.get("limit"), spec.get("standard"), spec.get("kind"), source, family(table,spec))).lastrowid
+         spec.get("op"), spec.get("limit"), spec.get("standard"), spec.get("kind"), source, family(table,spec),
+         _reference(spec.get("method")))).lastrowid
     if prior:
         db.execute("UPDATE rule_editions SET successor_id=? WHERE id=?", (new_id, prior[0]))
 
@@ -222,7 +251,7 @@ def history(db, user, day=None, known_at=None, archived=False, cursor=None):
         raise ValueError("Проверьте отчётную дату, время с часовым поясом и страницу истории.") from None
     rows = db.execute("""SELECT e.id AS edition_id, e.rule_id, e.report_date, e.valid_from, e.valid_to,
         e.recorded_at, e.superseded_at, e.revision, e.op, e.threshold, e.standard, e.kind, e.candidate,
-        e.evidence, e.archive_reason, e.effective_on, e.notice, e.successor_id,
+        e.evidence, e.archive_reason, e.effective_on, e.notice, e.successor_id, e.method,
         x.status, x.checked_at, coalesce(x.rowid,0) AS result_id,
         (SELECT json_object('effective_on',r.effective_on,'recorded_at',r.recorded_at,'notice',json(r.notice))
          FROM rule_repeals r WHERE r.connection_id=e.connection_id AND r.family=e.family
@@ -242,7 +271,7 @@ def history(db, user, day=None, known_at=None, archived=False, cursor=None):
         if known_at and (item["superseded_at"] or "") > known_at:
             for field in ("superseded_at", "archive_reason", "effective_on", "notice", "successor_id"):
                 item[field] = None
-        for field in ("evidence", "notice", "repeal"):
+        for field in ("evidence", "notice", "repeal", "method"):
             if item[field]:
                 item[field] = json.loads(item[field])
         items.append(item)

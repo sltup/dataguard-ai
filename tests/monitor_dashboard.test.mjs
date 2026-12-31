@@ -2,6 +2,32 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { overviewStats, groupHours, historyLabel } from "../dataguard/workspace_assets/monitor_dashboard.mjs";
 
+test("logout aborts history, never reloads a closed account and stops stale support lookups", async t => {
+  const {setupRules}=await import("../dataguard/workspace_assets/custom_rules.mjs");
+  const elements={}, calls=[];
+  const item=id=>elements[id]??={value:"",open:false,addEventListener(){},reset(){},
+    replaceChildren(){},querySelector(){return {};},classList:{toggle(){}}};
+  const old=globalThis.document;
+  t.after(()=>{globalThis.document=old;});
+  globalThis.document={getElementById:item};
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const rules=setupRules({api:async(path,body,signal)=>{
+    calls.push({path,signal});
+    await gate;
+    return {staff:true,items:[]};
+  }});
+  const archive=item("rule-archive");
+  archive.open=true;
+  const pending=[archive.ontoggle(),rules.tickets()];
+  rules.clear();
+  release();
+  await Promise.all(pending);
+  assert.deepEqual(calls.map(x=>x.path),["rules/history?","support/access"]);
+  assert.equal(archive.open,false);
+  assert.ok(calls.every(x=>x.signal?.aborted));
+});
+
 test("withdrawal and amendment are never counted as a data recovery", async () => {
   const {incidentStatus} = await import("../dataguard/workspace_assets/monitor_dashboard.mjs");
   const bars = groupHours([{at:0,opened:2,resolved:1,withdrawn:1},{at:1,opened:1,resolved:0,amended:1}]);

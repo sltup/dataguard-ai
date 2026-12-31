@@ -715,6 +715,17 @@ body:has(#signed-in:not([hidden])) .workspace { max-width: 1800px; padding: 26px
 .edition header span { padding:3px 9px; border-radius:8px; font-size:12px; font-weight:650; }
 .edition .retired { background:#edf0fb; }
 .edition-current { background:#def6eb; color:#116446; }
+.stored-method { margin-top:9px; overflow-wrap:anywhere; }
+.stored-method[open] { background:#f4f9f6; border-radius:14px; padding:10px 14px 14px; }
+.stored-method dl {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));
+  gap:8px; margin:9px 0;
+}
+.stored-method dl div { background:#fff; border:1px solid var(--edge); border-radius:10px; padding:11px 12px; }
+.stored-method dt { color:var(--muted); font-size:12px; line-height:1.35; }
+.stored-method dd { margin:6px 0 0; font:600 13px/1.5 var(--mono); color:#12563d; }
+.stored-method ul { margin:10px 0; padding-left:20px; font-size:13px; }
+.stored-method .edition-links small { font:11px/1.5 var(--mono); }
 .edition-links { gap:6px; margin-top:9px; font-size:13px; overflow-wrap:anywhere; }
 .edition-links a, #repeal-notices a { color:var(--accent); text-underline-offset:3px; }
 .retired { color:#435585; }

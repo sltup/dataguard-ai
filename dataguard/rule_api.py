@@ -156,6 +156,7 @@ class Confirmation(Token):
     confirmed: bool
     boundary_ok: bool
     interval_seconds: int = Field(ge=MIN_INTERVAL, le=MAX_INTERVAL)
+    replace_method: bool = False
 
 
 class BaselSearch(Body):
@@ -463,6 +464,14 @@ def install_rule_routes(app, server, owner, error):
                 raise error(409, "Версия выгрузки изменилась или не подтверждена. Сверьте срезы и повторите проверку.")
             entry["input_version"] = version
 
+    def method_plan(db,user,connection,table,profile,spec,*,confirming=False):
+        from .monitoring import confirmed_import
+        version=confirmed_import(state.source_profile(user,profile))
+        try:
+            return timeline.method_plan(db,connection,table,spec,version,confirming=confirming)
+        except ValueError as exc:
+            raise error(409,str(exc)) from None
+
     def create_draft(user, body, stored, spec, key=None):
         profile = json.loads(stored)
         token = uuid4().hex
@@ -479,6 +488,11 @@ def install_rule_routes(app, server, owner, error):
             if timeline.barred(db,body.id,body.table,spec):
                 raise error(409,"Редакция отменена или заменена для этого среза. Выберите действующую.")
             others=timeline.active(db,body.id,body.table)
+            if spec.get("method"):
+                plan=method_plan(db,user,body.id,body.table,profile,spec)
+                if plan:
+                    spec["plan"]=plan
+                    others.pop(plan[0]["id"],None)
             if getattr(body,"replaces",None):
                 spec["replaces"]=body.replaces
                 spec["plan"]=timeline.replacement(db,body.id,body.table,spec)
@@ -492,7 +506,10 @@ def install_rule_routes(app, server, owner, error):
             if not saved.rowcount:
                 raise error(409, "Источник изменился. Открой профиль ещё раз.")
         plan = spec.pop("plan", [])
+        replacement=({k:plan[0][k] for k in ("edition","interval","paused","incidents","method")}
+                     if spec.get("method") and plan else None)
         return {**spec, "token": token, "affected":[x["day"] for x in plan],
+                **({"replacement":replacement} if replacement else {}),
                 "paused":[x["day"] for x in plan if x["paused"]],
                 "conflict":conflict, "source": f'{profile["label"]} · {profile["schema"]}.{body.table}',
                 "credential_env": key if key and not os.getenv(key) else None}
@@ -553,19 +570,21 @@ def install_rule_routes(app, server, owner, error):
         user,stored,profile=finance_source(request,body)
         spec=dict(engine="finance",form="internal",link=body.case,day_column="date",day=body.day,
                   report_date=body.day,boundary_ok=True,summary=ic.TITLES[body.case],
+                  method=ic.method_snapshot(body.case,body.day),
                   scope=f"Внутренняя методика · {body.day} · {ic.revision(body.case,body.day)}")
         with server.jobs.monitor_slot(user,profile,body.id) as acquired:
             if not acquired:
                 raise error(409,"Подключение занято. Повторите проверку позже.")
             result=ic.run(profile,body.table,spec,include_rows=True)
         check_finance_source(request,user,body,stored)
-        spec.update(baseline=result.pop("baseline"),valid_from=body.day[:7]+"-01",
+        start=body.day if body.case=="ov1" else body.day[:7]+"-01"
+        spec.update(baseline=result.pop("baseline"),valid_from=start,
                     valid_to=(date.fromisoformat(body.day)+timedelta(days=1)).isoformat())
         draft={}
         if result["checks"] and not result["incomplete"]:
             draft=create_draft(user,body,stored,spec)
         return dict(result=result,policy=ic.policy(body.case,body.day),summary=spec["summary"],
-                    scope=spec["scope"],token=draft.get("token"))
+                    scope=spec["scope"],token=draft.get("token"),replacement=draft.get("replacement"))
 
     @app.get("/api/rules/finance-map-fields")
     def finance_map_fields(request: Request):
@@ -734,9 +753,22 @@ def install_rule_routes(app, server, owner, error):
                 if key and not os.getenv(key):
                     raise error(409, "Для фоновой проверки задай переменную сервера " + key)
                 connection,table=rule["connection_id"],rule["table_name"]
+                if spec.get("engine")=="finance" and spec.get("form")=="internal":
+                    from .internal_calculations import method_current
+                    if not method_current(spec):
+                        raise error(409,"Методика изменилась. Сравните редакции перед подтверждением.")
+                    if action=="confirm":
+                        plan=method_plan(db,user,connection,table,json.loads(rule["profile"]),spec,confirming=True)
+                        if plan!=spec.get("plan",[]) or bool(plan)!=body.replace_method:
+                            raise error(409,"Сверьте предыдущую редакцию и явно подтвердите замену.")
+                        if plan:
+                            interval=plan[0]["interval"]
+                elif action=="confirm" and body.replace_method:
+                    raise error(409,"В предпросмотре нет замены методики.")
                 if action=="confirm" and spec.get("plan"):
-                    plan=timeline.replacement(db,connection,table,spec)
-                    verify_import(db,user,json.loads(rule["profile"]),connection,plan)
+                    if not spec.get("method"):
+                        plan=timeline.replacement(db,connection,table,spec)
+                        verify_import(db,user,json.loads(rule["profile"]),connection,plan)
                     if plan!=spec["plan"]:
                         raise error(409,"Набор срезов изменился. Повторите предпросмотр.")
                     accepted = datetime.now(timezone.utc).isoformat()
