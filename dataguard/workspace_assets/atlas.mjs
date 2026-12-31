@@ -357,6 +357,7 @@ export function setupAtlas({api,message}) {
   function refresh() {
     if (!book) return;
     gate.cancel("case");
+    gate.cancel("archive");
     all=eligible(book,filters());
     visible=eligible(book,{...filters(),section,query:ui("query").value,ranked});
     if(!visible.includes(active)) active=visible[0];
@@ -377,6 +378,7 @@ export function setupAtlas({api,message}) {
       "Периоды относятся к настройкам проверок. Сроки действия актов сверяй с источниками.");
     if (!r&&!queue) {
       blank("Нет проверок для выбранных условий");
+      panel.append(versionHistory());
       panel.append(make("h3","","Уточни выбор"),make("p","dg-note","Попробуй другую дату, формулировку или периметр. За пределами проверенных периодов результаты не переносятся."));
       return;
     }
@@ -469,6 +471,58 @@ export function setupAtlas({api,message}) {
     });
     world.replaceChildren(layer,...elements);connectors();camera.fit();
   }
+  function versionHistory(key){
+    const root=fold(key?"Архив этой проверки":"Архив встроенных проверок");
+    root.dataset.section="archive";
+    const body=make("div","atlas-archive");
+    const note=make("p","dg-note","Версии программы. Юридический срок действия проверяй по самому акту.");
+    const more=button("Показать ещё","dg-alt",load);
+    more.hidden=true;
+    root.append(note,body,more);
+    let before;
+    function load(){
+      const params=new URLSearchParams();
+      if(key) params.set("key",key);
+      if(book.day) params.set("day",book.day);
+      if(before) params.set("before",before);
+      more.hidden=true;
+      const progress=make("p","dg-note","Загрузка…");
+      body.append(progress);
+      gate.request("archive","support/atlas/archive?"+params,undefined,result=>{
+        progress.remove();
+        if(!root.open||!root.isConnected) return;
+        if(!result.items.length&&!before) body.append(make("p","dg-note","Для этого выбора пока нет прежних версий."));
+        for(const v of result.items){
+          const item=make("article");
+          const cause=v.reason==="revised"?"Есть новая версия":"Исключена из прежней сборки";
+          item.append(caption(cause),make("strong","",v.title),
+            link(v.document+" · "+v.clause,v.url),make("p","",v.statement),
+            labelled("Период",periodText(v)),
+            labelled("В архиве с",new Date(v.archived_at).toLocaleDateString("ru")),
+            make("p","dg-note","Поля · "+v.fields.join(", ")),
+            make("p","dg-note","Проверки · "+v.checks.map(k=>methodNames[k]||k).join(", ")));
+          if(v.expression) item.append(make("p","",v.expression));
+          if(v.bound!=null) item.append(labelled("Граница",String(v.bound)+"%"));
+          const chain=make("p","dg-note","Версия · "+v.revision.slice(0,12)+
+            (v.successor?" → "+v.successor.slice(0,12):""));
+          chain.title=v.revision+(v.successor?" → "+v.successor:"");
+          item.append(chain);
+          body.append(item);
+        }
+        before=result.before;
+        more.hidden=!before;
+      },()=>{
+        progress.textContent="Не удалось загрузить версии. Открой раздел заново.";
+      });
+    }
+    root.ontoggle=()=>{
+      if(!root.isConnected) return;
+      gate.cancel("archive");
+      body.replaceChildren();more.hidden=true;before=null;
+      if(root.open) load();
+    };
+    return root;
+  }
   function summary(){
     const header=make("div","atlas-summary");
     header.append(caption("Встроенный каталог"),make("h3","","От требования к проверке"),
@@ -490,6 +544,7 @@ export function setupAtlas({api,message}) {
       make("p","","Показаны варианты, для которых в DataGuard есть методика и пример. Каталог не подтверждает полноту законодательства."),
       make("p","","Для российского периметра сверяй требования ЦБ отдельно. Basel показан как ориентир."));
     panel.append(help);
+    panel.append(versionHistory());
     const key=visible.find(k=>book.rules[k].property_id==="profits.net");
     if(key) panel.append(button("Разобрать чистую прибыль →","dg-alt",()=>choose(key,"deps")));
   }
@@ -535,7 +590,7 @@ export function setupAtlas({api,message}) {
     fields.append(make("p","",p.grain),make("p","dg-note",r.checks.map(k=>methodNames[k]||k).join(" · ")));
     for (const [k,v] of Object.entries(r.mapping)) fields.append(labelled(k,v.join(", ")));
     fields.append(make("p","dg-note","Версия · "+r.revision.slice(0,12)));
-    panel.append(ref,fields);
+    panel.append(ref,fields,versionHistory(active));
     const reasoning=fold("Как проверить причину");
     reasoning.append(make("p","",r.review));
     const related=all.filter(k=>k!==active&&book.rules[k].property_id===r.property_id);

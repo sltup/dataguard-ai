@@ -34,6 +34,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y poppler-utils
       - run: python -m unittest discover -s tests -p test_custom_rules.py
       - run: python -m unittest discover -s tests -p test_rule_archive.py
+      - run: python -m unittest discover -s tests -p test_catalog_archive.py
       - run: python -m unittest discover -s tests -p test_knowledge.py
       - run: python -m unittest discover -s tests -p test_minfin_archive.py
       - run: python -m unittest discover -s tests -p test_relations.py

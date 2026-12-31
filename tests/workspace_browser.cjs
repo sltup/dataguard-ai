@@ -17,6 +17,16 @@ with tempfile.TemporaryDirectory() as root:
     try:
         print(server.server_port,flush=True)
         for line in sys.stdin:
+            if line.strip()=="catalog-fixture":
+                sys.path.insert(0,"tests")
+                from test_catalog_archive import versions
+                from dataguard import catalog_archive
+                with server.state.transaction() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    for graph in versions()[1:]:
+                        catalog_archive.record(db,graph)
+                    catalog_archive.record(db,versions()[0])
+                print("ok",flush=True)
             if line.strip()=="archive-fixture":
                 from dataguard import regulatory_corpus as corpus
                 from dataguard.source_markdown import markdown

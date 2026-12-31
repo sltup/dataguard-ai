@@ -6,7 +6,7 @@ from functools import lru_cache
 from fastapi import Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import casebook, rule_graph
+from . import casebook, catalog_archive, rule_graph
 
 VIEW = ("title", "kind", "property_id", "authority", "product", "scope", "scope_label", "standard",
         "period_kind", "valid_from", "valid_to", "report_dates", "edition", "code", "revision",
@@ -96,6 +96,10 @@ def probe(key, number):
 
 
 def install(app, state, owner, error, staff):
+    with state.transaction() as db:
+        db.execute("BEGIN IMMEDIATE")
+        catalog_archive.record(db, rule_graph.graph())
+
     def authorize(request):
         user = owner(request)
         with state.transaction() as db:
@@ -112,6 +116,13 @@ def install(app, state, owner, error, staff):
     def catalog(request: Request, day: str | None = None):
         user = authorize(request)
         return checked(request, user, atlas(day))
+
+    @app.get("/api/support/atlas/archive")
+    def previous(request: Request, key: str | None = None, day: str | None = None, before: int | None = None):
+        user = authorize(request)
+        with state.transaction() as db:
+            result = catalog_archive.history(db,key,day,before)
+        return checked(request,user,result)
 
     @app.post("/api/support/atlas/probe")
     def run_case(request: Request, body: Case):

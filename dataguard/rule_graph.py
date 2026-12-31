@@ -306,6 +306,7 @@ def product_status(spec,day,data):
 
 def export(folder):
     """Portable graph of the built-in catalog only. No account data or network requests."""
+    from . import catalog_archive
     import base64
     import os
     import sqlite3
@@ -321,6 +322,8 @@ def export(folder):
                 CREATE TABLE edges(origin TEXT,relation TEXT,target TEXT,PRIMARY KEY(origin,relation,target));
                 CREATE INDEX inbound ON edges(target,relation);
             """)
+            catalog_archive.previous(db, folder/path.name)
+            catalog_archive.record(db,data)
             db.executemany("INSERT INTO nodes VALUES(?,?,?)",
                 [(n["id"],n["kind"],json.dumps(n,ensure_ascii=False)) for n in data["nodes"]])
             db.executemany("INSERT INTO edges VALUES(:from,:type,:to)",data["edges"])

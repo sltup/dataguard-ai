@@ -97,6 +97,10 @@
 .atlas-fold>*:not(summary) { margin-top:8px; }
 .atlas-fold>a { display:block; }
 .atlas-fold button { text-align:left; width:100%; }
+.atlas-archive { display:grid; gap:10px; }
+.atlas-archive article { display:grid; gap:8px; padding:12px; border-radius:12px; background:#f0f4fc; overflow-wrap:anywhere; }
+.atlas-archive .dg-eyebrow { color:#435585; }
+.atlas-archive .atlas-row { font-size:12px; }
 .atlas-case { padding-top:12px; border-top:1px solid var(--hair); }
 .atlas-case small { font-size:12px; color:var(--slate); }
 .atlas-case-result { font-size:13px; }

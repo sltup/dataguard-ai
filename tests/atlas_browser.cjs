@@ -3,6 +3,7 @@ const run=require("./workspace_browser.cjs");
 run(async(page,role)=>{
   assert.equal(await page.locator("#rule-support").isVisible(),false);
   await role("grant-case");
+  await role("catalog-fixture");
   await page.reload({waitUntil:"domcontentloaded"});
   await page.locator("#rule-support").waitFor();
   await page.click("#atlas-open",{timeout:3000});
@@ -14,6 +15,15 @@ run(async(page,role)=>{
   assert.match(await root.innerText(),/206/);
   assert.match(await root.innerText(),/72/);
   await snap("atlas-overview");
+  const archive = info.locator('[data-section="archive"]');
+  await archive.locator("summary").click({timeout:2600});
+  await archive.getByText(/Тестовая редакция пункта/).waitFor();
+  assert.equal(await archive.locator("article").count(),2);
+  assert.match(await archive.innerText(),/Исключена из прежней сборки/i);
+  assert.match(await archive.innerText(),/Есть новая версия/i);
+  assert.equal(await archive.locator("button:visible").count(),0);
+  assert.doesNotMatch(await archive.innerText(),/отмен[её]н|private-test|private\.csv/i);
+  await archive.locator("summary").click();
   await scene.locator(".atlas-section").filter({hasText:"Финансовые результаты"}).click();
   await page.locator("#atlas-list button[data-pid]").first().waitFor();
   await page.fill("#atlas-query","2400");
@@ -33,6 +43,12 @@ run(async(page,role)=>{
   assert.match(await info.innerText(),/221-И/);
   assert.ok((await info.locator('a[href^="https://www.cbr.ru"]').count())>=1);
   await snap("atlas-property");
+  await archive.locator("summary").click();
+  await archive.getByText(/Тестовая редакция пункта/).waitFor();
+  assert.match(await archive.innerText(),/221-И/);
+  await archive.locator("article").first().scrollIntoViewIfNeeded();
+  await snap("atlas-archive");
+  await archive.locator("summary").click();
   await page.click("#atlas-probe");
   await info.locator("tbody tr").first().waitFor();
   assert.match(await info.innerText(),/Исходно|До изменения/);
