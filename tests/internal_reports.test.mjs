@@ -49,10 +49,46 @@ function build(handlers={}){
   return {tags,calls,downloads,uploaded,editor,refreshed:()=>refreshed};
 }
 
-test("all three investigations are lazy and their examples have no side effects",async()=>{
+test("the OV1 evidence link cannot be replaced with a URL from a response",async()=>{
+  const {tags}=build({"rules/internal-demo":params=>({...example(),...params,
+    policy:{...policy,source:{url:"https://untrusted.invalid/?data=not-public",locator:"RWA OV1"}}})});
+  await tags.ov1.onclick();
+  assert.doesNotMatch(JSON.stringify(tags.result),/untrusted|not-public/);
+});
+
+test("the OV1 comparison shows both editions and keeps the selected one explicit",async()=>{
+  const {tags}=build({"rules/internal-demo":params=>({...example(),...params,
+    policy:{...policy,mappings:[
+      {form:"C 02.00",dates:["2024-09-30","2024-12-31"],selected:false,formulas:{market_rwa:"0520"}},
+      {form:"C 02.00.a",dates:["2025-03-31","2025-06-30"],selected:true,formulas:{market_rwa:"0520 + 0755 + 0770"}}
+    ]}})});
+  await tags.ov1.onclick();
+  const report=text(tags.result);
+  assert.match(report,/Сумма сходится/);
+  assert.match(report,/C 02.00.a · выбрано/);
+  assert.doesNotMatch(report,/C 02.00 · выбрано/);
+  assert.match(report,/0520 \+ 0755 \+ 0770/);
+});
+
+test("the OV1 summary states both directions but never invents a transfer for a method-only error",async()=>{
+  const data={...example(),case:"ov1"};
+  data.result.total=1;
+  const row=data.result.rows[0];
+  row.bridge=[{field:"market_rwa",reported:"90",expected:"100",gap:"-10.00"}];
+  Object.assign(row,{gap:"-10.00",currency:"EUR"});
+  const {tags}=build({"rules/internal-demo":()=>data});
+  await tags.ov1.onclick();
+  assert.match(text(tags.result),/рыночный риск ниже на 10,00 €, а прочие риски выше/);
+  row.gap="0.00";
+  await tags.ov1.onclick();
+  assert.match(text(tags.result),/разбивке по подходам/);
+  assert.doesNotMatch(text(tags.result),/ниже на/);
+});
+
+test("all four investigations are lazy and their examples have no side effects",async()=>{
   const {tags,calls,downloads}=build();
   assert.equal(calls.length,0);
-  for(const key of ["credit","treasury","margin"]){
+  for(const key of ["ov1","credit","treasury","margin"]){
     await tags[key].onclick();
     assert.deepEqual(calls.at(-1),["rules/internal-demo",{case:key,version:"fault"}]);
     assert.equal(tags[key]["aria-pressed"],"true");
@@ -71,7 +107,7 @@ test("all three investigations are lazy and their examples have no side effects"
   await tags.download.onclick();
   assert.equal(downloads[0].name,"dataguard-margin-normal.xlsx");
   assert.equal(downloads[0].size,4);
-  assert.equal(calls.length,5);
+  assert.equal(calls.length,6);
 });
 
 test("evidence highlights the days and amounts behind alternatives without silently changing a register",async()=>{
@@ -133,6 +169,23 @@ test("only explicit sandbox load persists workbook and preview never starts moni
   await tags.confirm.onclick();
   assert.equal(calls.length,3);
   assert.doesNotMatch(text(tags.result),/onerror/);
+});
+
+test("the first connections response during signup refreshes choices without cancelling a pending public demo",async()=>{
+  let finish;
+  const {tags,editor}=build({"rules/internal-demo":()=>new Promise(resolve=>{finish=resolve;})});
+  const pending=tags.margin.onclick();
+  editor.sources([{...book,id:24}]);
+  finish(example());
+  await pending;
+  assert.match(text(tags.result),/Завышенная масса/);
+  assert.deepEqual(tags.source.children.map(x=>x.value),["","24"]);
+  assert.equal(tags.confirm.disabled,true);
+  const next=tags.margin.onclick();
+  editor.clear();
+  finish(example());
+  await next;
+  assert.equal(tags.result.children.length,0);
 });
 
 test("late replies, replaced workbooks, partial evidence and error messages never revive an old draft",async()=>{

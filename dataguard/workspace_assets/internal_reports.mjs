@@ -4,16 +4,24 @@ const roles = {
   margin: ["contracts", "sales_events", "logistics_pool", "margin_report"],
   treasury: ["tranches", "rates", "treasury_events", "interest_report"],
   credit: ["facilities", "scenario_weights", "risk_curves", "loss_report"],
+  ov1: ["risk_market", "risk_methods", "risk_other", "ov1_report"],
 };
 const versions = ["fault", "normal", "partial"];
-const units = { RUB: "₽" };
+const units = { RUB: "₽", EUR: "€" };
+const ov1Source="https://www.eba.europa.eu/assets/TE2025/Full_database/883401/2025_EU-wide_Transparency_exercise_Mapped_templates.xlsx";
 const labels = {
   net_sales: "Выручка за вычетом возвратов", goods_cost: "Себестоимость", rebate: "Ретробонус",
   logistics: "Расчётная логистика", interest_close: "Проценты к уплате", principal_close: "Основной долг",
   paid: "Уплачено процентов", gross_exposure: "Долг", present_recoveries: "Ожидаемые возвраты с дисконтом",
   without_survival: "Альтернатива без учёта выживания", stage: "Стадия риска", target: "Итог",
+  market_rwa: "Рыночный риск", standardised_rwa: "Из него по стандартному подходу",
+  ima_rwa: "Из него по внутренним моделям", other_rwa: "Прочие риски", combined: "Общий итог двух статей",
+  r0520: "0520 · база рыночного риска", r0530: "0530 · стандартный подход",
+  r0580: "0580 · внутренние модели", r0630: "0630 · первая часть прочих рисков",
+  r0690: "0690 · вторая часть прочих рисков", r0755: "0755 · перенос с учётом во внутренних моделях",
+  r0770: "0770 · перенос только в рыночный риск",
 };
-const measures = {margin:"Маржа",treasury:"Начислено процентов",credit:"Резерв"};
+const measures = {margin:"Маржа",treasury:"Начислено процентов",credit:"Резерв",ov1:"Рыночный риск"};
 const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 export function formatMoney(value,currency) {
@@ -46,7 +54,7 @@ function renderer(view) {
     node.open=open;
     return node;
   }
-  function grid(labels,values,source=false) {
+  function grid(labels,values,source=false,highlightDifference=false) {
     const scroll=tag("div",undefined,source?"table-wrap":"table-wrap calc-compact");
     const table=tag("table"),head=tag("thead"),tr=tag("tr"),body=tag("tbody");
     for (const label of labels) {
@@ -60,6 +68,7 @@ function renderer(view) {
       for (const [i,cell] of row.entries()) {
         const td=tag("td",cell==null||cell===""?"—":cell);
         td.setAttribute("data-column",labels[i]);
+        if (highlightDifference && i===3 && /^[+−]/.test(cell)) td.className="calc-delta";
         tr.append(td);
       }
       body.append(tr);
@@ -82,12 +91,20 @@ function renderer(view) {
     const money=n=>formatMoney(n,row.currency);
     const title=[row.object,row.entity,row.version,row.different?"Отклонение":"Совпало"].join(" · ");
     const card=fold(title,open);
-    const values=tag("div",undefined,"calc-values");
-    values.append(metric(measures[caseId]+" в отчёте",money(row.reported)),
-                  metric("Пересчитано",money(row.expected)),metric("Отчёт минус расчёт",money(row.gap)));
-    card.append(values);
+    if (caseId==="ov1" && row.bridge) {
+      const amounts=grid(["Статья","В отчёте","Пересчитано","Разница"],row.bridge.map(line=>[
+        labels[line.field],money(line.reported),money(line.expected),
+        (line.gap!=="0.00"&&!line.gap.startsWith("-")?"+":"")+money(line.gap)]),false,true);
+      amounts.className+=" ov1-breakdown";
+      card.append(amounts,tag("small","Разница — сумма в отчёте за вычетом расчётной. Две строки «Из него» уже входят в рыночный риск."));
+    } else {
+      const values=tag("div",undefined,"calc-values");
+      values.append(metric(measures[caseId]+" в отчёте",money(row.reported)),
+                    metric("Пересчитано",money(row.expected)),metric("Отчёт минус расчёт",money(row.gap)));
+      card.append(values);
+    }
     if (!row.visible) card.append(tag("p","Не сходится движение или контрольный итог. Проверьте первичные регистры.","calc-warning"));
-    if (row.deviations?.some(k=>k!=="target")) {
+    if (!row.bridge && row.deviations?.some(k=>k!=="target")) {
       card.append(tag("p","Связанные расхождения в полях «"+row.deviations.filter(k=>k!=="target")
         .map(k=>labels[k]||k).join("», «")+"»."));
     }
@@ -139,7 +156,7 @@ function renderer(view) {
       labels[k]||(k.startsWith("year_")?"Год "+k.slice(5)+(row.stage===1&&k!=="year_1"?" · вне горизонта":""):k),money(v)]);
     parts.append(grid(["Показатель","Значение"],metrics));
     const variants=Object.entries(row.alternative_totals||{});
-    if (variants.length) parts.append(grid(["Другая методика","Какой итог получится"],
+    if (variants.length) parts.append(grid(["Другая методика",row.bridge?"Рыночный риск":"Какой итог получится"],
       variants.map(([k,v])=>[policy.causes[k],money(v)])));
     card.append(parts);
     return card;
@@ -147,10 +164,41 @@ function renderer(view) {
   return function render(target,data,caseId,isDemo) {
     const {policy,result:r}=data;
     const header=tag("div",undefined,"calc-conclusion "+r.status);
-    const status=r.status==="breach"?"Есть расхождения":r.status==="pass"?"Расчёт подтверждён":"Данных недостаточно";
+    const hiddenGap=caseId==="ov1" && !r.incomplete && r.status==="breach" && r.visible_totals==="match";
+    const status=hiddenGap?"Сумма сходится. Проверьте состав статей":
+      r.status==="breach"?"Есть расхождения":r.status==="pass"?"Расчёт подтверждён":"Данных недостаточно";
     header.append(tag("small",isDemo?"Синтетические регистры · "+data.day:data.scope),
-      tag("h3",status),tag("p",policy.summary),tag("p",r.detail));
+      tag("h3",status));
+    if (hiddenGap && r.total===1 && r.rows[0]?.bridge) {
+      const {gap,currency}=r.rows[0];
+      const [market,other]=gap.startsWith("-")?["ниже","выше"]:["выше","ниже"];
+      header.append(tag("p",gap==="0.00"?"Разница только в разбивке по подходам. Обе основные статьи совпали.":
+        "В отчёте рыночный риск "+market+" на "+formatMoney(gap.replace(/^-/,""),currency)+
+        ", а прочие риски "+other+" на ту же сумму."));
+    } else if (hiddenGap) {
+      header.append(tag("p","Проверено периметров — "+r.total+". С расхождениями по строкам — "+r.differences+"."));
+    } else {
+      header.append(tag("p",policy.summary),tag("p",r.detail));
+    }
+    if (caseId==="ov1" && policy.source?.url===ov1Source) {
+      const source=tag("a",policy.source.locator+" ↗","ov1-source");
+      source.href=ov1Source;
+      source.target="_blank";
+      source.rel="noopener noreferrer";
+      header.append(tag("small",isDemo?policy.revision+" · ":"Источник · "),source);
+    }
     target.replaceChildren(header);
+    if (caseId==="ov1" && policy.mappings?.length) {
+      const versions=fold("Как изменился расчёт");
+      const names=policy.mappings.map(m=>m.form+(m.selected?" · выбрано":""));
+      for (const m of policy.mappings) {
+        versions.append(tag("p",m.form+" · "+m.dates.map(day=>day.split("-").reverse().join(".")).join(" и ")));
+      }
+      versions.append(grid(["Статья",...names],Object.keys(policy.mappings[0].formulas).map(k=>
+        [labels[k],...policy.mappings.map(m=>m.formulas[k])])));
+      versions.append(tag("p","Числа с ведущими нулями обозначают коды строк. По другим датам этого выпуска данных нет."));
+      target.append(versions);
+    }
     if (r.truncated) target.append(tag("p","Показаны первые 50 объектов, начиная с расхождений. Итог учитывает всю выборку."));
     for (const [i,row] of r.rows.entries()) target.append(entry(row,policy,caseId,i===0));
     const method=fold("Как устроена эта методика");
@@ -223,7 +271,12 @@ export function setupInternalReports({view,api,refresh,imported,selectBook,downl
   function sources(profiles,preferred) {
     books=profiles;
     if (!key) return;
-    if (!source.value&&example&&!preferred) return;
+    // The initial connection list can arrive after a user has started a demo.
+    // Only a private preview or a selected replacement depends on that list.
+    if (!source.value&&!preferred) {
+      choices(null);
+      return;
+    }
     const prev=preferred??Number(source.value);
     reset();
     choices(prev);

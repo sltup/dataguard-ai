@@ -15,13 +15,13 @@ from dataguard.workspace import file_revision
 
 
 class ExcelInputs(unittest.TestCase):
-    def test_offline_bundle_has_nine_independent_workbooks_and_no_other_local_files(self):
+    def test_offline_bundle_has_twelve_independent_workbooks_and_no_other_local_files(self):
         with TemporaryDirectory() as temp:
             dest=Path(temp)
             (dest/"private").write_text("never copy")
             output=demo.export(dest)
             self.assertEqual(output,dest/"internal-examples.zip")
-            self.assertEqual(len(list((dest/"internal-examples").glob("*.xlsx"))),9)
+            self.assertEqual(len(list((dest/"internal-examples").glob("*.xlsx"))),12)
             with ZipFile(output) as archive:
                 self.assertEqual(set(archive.namelist()),
                                  {f"{c}-{v}.xlsx" for c in ic.SOURCES for v in demo.VERSIONS})
@@ -60,12 +60,12 @@ class InternalApi(unittest.TestCase):
         self.assertTrue(data["synthetic"])
         self.assertEqual(data["policy"]["summary"],ic.TITLES[case])
         self.assertEqual(data["result"]["status"],{"normal":"pass","fault":"breach","partial":"unknown"}[version])
-        self.assertEqual(data["day"],demo.DAY)
+        self.assertEqual(data["day"],"2025-06-30" if case=="ov1" else demo.DAY)
         self.assertGreaterEqual(len(data["policy"]["limits"]),2)
         self.assertEqual([x["table"] for x in data["sources"]],list(ic.SOURCES[case]))
         params={"replace":f"{replace}:{file_revision(state.connection(1,replace))}"} if replace else {}
         book=state.import_excel(1,case+".xlsx",base64.b64decode(data["xlsx"],validate=True),**params)
-        return dict(id=book["id"],table=ic.SOURCES[case][-1],day=demo.DAY,case=case)
+        return dict(id=book["id"],table=ic.SOURCES[case][-1],day=data["day"],case=case)
 
     def test_demo_requires_login_and_has_no_side_effects_or_arbitrary_upload_target(self):
         demo_url="rules/internal-demo"
@@ -80,7 +80,25 @@ class InternalApi(unittest.TestCase):
         for path in ("connections","rules","monitor/incidents"):
             self.assertEqual(self.call(path,cookie=self.owner)[2],[])
 
-    def test_three_workbook_previews_require_consent_and_do_not_leak_into_the_monitor_history(self):
+    def test_ov1_mapping_source_and_unconfirmed_dates_cannot_be_submitted_by_the_browser(self):
+        source=self.load("ov1")
+        status,_,data=self.call("rules/internal",source,self.owner)
+        self.assertEqual(status,200)
+        self.assertIn("EBA",data["scope"])
+        self.assertIn("C 02.00.a",data["scope"])
+        self.assertTrue(data["policy"]["source"]["url"].startswith("https://www.eba.europa.eu/assets/TE2025/"))
+        self.assertEqual(self.call("rules/internal",{**source,"source":"unknown"},self.owner)[0],400)
+        status,_,missing=self.call("rules/internal",{**source,"day":"2025-12-31"},self.owner)
+        self.assertEqual(status,200)
+        self.assertIsNone(missing["token"])
+        self.assertEqual(missing["result"]["status"],"unknown")
+        self.assertFalse(missing["result"]["rows"])
+        partial=self.load("ov1","partial")
+        body=self.call("rules/internal",partial,self.owner)[2]
+        self.assertIsNone(body["token"])
+        self.assertIn("0770",body["result"]["detail"])
+
+    def test_four_workbook_previews_require_consent_and_do_not_leak_into_the_monitor_history(self):
         self.stop()
         seen=lambda:self.call("monitor/incidents",cookie=self.owner)[2]
         sources=[]
@@ -108,7 +126,7 @@ class InternalApi(unittest.TestCase):
         self.assertFalse(self.call("monitor/incidents",cookie=self.other)[2])
         for path in ("monitor/incidents","rules","rules/history"):
             text=json.dumps(self.call(path,cookie=self.owner)[2])
-            for marker in ["M-01","F-01","T-01","1500.00","3200.00","26200.00","3650000"]:
+            for marker in ["M-01","F-01","T-01","OV-01","90000000.00","1500.00","3200.00","26200.00","3650000"]:
                 self.assertNotIn(marker,text)
         def run(book,version):
             self.load(book["case"],version,book["id"])
@@ -121,8 +139,8 @@ class InternalApi(unittest.TestCase):
         for i,book in enumerate(sources):
             run(book,"normal")
             latest={x["code"]:x["status"] for x in sorted(seen(),key=lambda x:x["id"])}
-            self.assertEqual(sum(status=="opened" for status in latest.values()),2-i)
-        self.assertEqual(len(seen()),8)
+            self.assertEqual(sum(status=="opened" for status in latest.values()),3-i)
+        self.assertEqual(len(seen()),10)
         for key in latest:
             self.assertEqual([x["status"] for x in sorted(seen(),key=lambda x:x["id"]) if x["code"]==key],
                              ["opened","resolved"])

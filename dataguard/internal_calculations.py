@@ -16,16 +16,18 @@ CENT=Decimal("0.01")
 ZERO=Decimal(0)
 ONE=Decimal(1)
 BASE=("entity_id","date","currency","unit","version")
-OBJECT={"margin":"contract_id","treasury":"tranche_id","credit":"facility_id"}
+OBJECT={"margin":"contract_id","treasury":"tranche_id","credit":"facility_id","ov1":"scope_id"}
 SOURCES={
     "margin":("contracts","sales_events","logistics_pool","margin_report"),
     "treasury":("tranches","rates","treasury_events","interest_report"),
     "credit":("facilities","scenario_weights","risk_curves","loss_report"),
+    "ov1":("risk_market","risk_methods","risk_other","ov1_report"),
 }
 TITLES={
     "margin":"Маржа договора после возвратов, ретробонусов и логистики",
     "treasury":"Начисление процентов по траншу с изменением ставки и остатка",
     "credit":"Ожидаемые потери после изменения стадии риска",
+    "ov1":"Рыночный и прочие риски при смене формы EBA",
 }
 CAUSES={
     "gross_weight":"Распределение логистики до вычета возвратов",
@@ -41,13 +43,34 @@ CAUSES={
     "no_survival":"Не учтена вероятность дожить до начала интервала без дефолта",
     "no_discount":"Пропущено дисконтирование",
     "equal_weights":"Вес каждого сценария принят одинаковым",
+    "ov1_previous":"Применена предыдущая схема распределения рисков",
+    "ov1_without_0755":"Пропущен перенос по строке 0755",
+    "ov1_without_0770":"Пропущен перенос по строке 0770",
 }
 REVISION="internal-policies-v1"
+# The publisher maps four reference dates only. Never extrapolate either
+# column to an unreviewed date, even if a newer date has already been seen.
+OV1_DATES={"2024-09-30":"C","2024-12-31":"D","2025-03-31":"E","2025-06-30":"F"}
+OV1_DIGEST="02e317c9943af2bbea0d11a1b854f99c042dad2567e022568b02e37fe7f359b9"
+OV1_SOURCE=("https://www.eba.europa.eu/assets/TE2025/Full_database/883401/"
+            "2025_EU-wide_Transparency_exercise_Mapped_templates.xlsx")
+# Signed line identifiers build both the displayed formula and its calculation.
+# Only the four reviewed reference dates select a mapping.
+OV1_FORMS={
+    "C 02.00":{"market_rwa":(520,), "standardised_rwa":(530,), "ima_rwa":(580,),
+               "other_rwa":(630,690)},
+    "C 02.00.a":{"market_rwa":(520,755,770), "standardised_rwa":(530,), "ima_rwa":(580,755),
+                 "other_rwa":(630,690,-755,-770)},
+}
+OV1_BY_DATE={day:("C 02.00.a" if column in ("E","F") else "C 02.00")
+             for day,column in OV1_DATES.items()}
 LIMIT=50000
 REGISTERS={
     "margin":("Договоры и условия бонуса","Продажи и возвраты","Расходы на логистику","Маржа по договорам"),
     "treasury":("Транши и условия начисления","История индекса","Движение денег","Начисления и остатки"),
     "credit":("Договоры и признаки риска","Веса сценариев","Годовые траектории","Движение резерва"),
+    "ov1":("База рыночного риска и суммы переноса","Разбивка по подходам",
+           "Исходные суммы прочих рисков","Четыре строки сводной формы"),
 }
 LIMITS={
     "margin":(
@@ -62,12 +85,40 @@ LIMITS={
         "Дефолт задаёт стадию 3. Иначе 30 дней просрочки, наблюдение или удвоение положительной исходной PD задают стадию 2.",
         "Стадия 1 охватывает первый год, стадия 2 — весь срок. Годовые PD условные, потери дисконтируем на конец года по эффективной ставке.",
         "При дефолте берём остаток долга за вычетом приведённой стоимости ожидаемых возвратов с нижней границей ноль. Сумма весов равна единице."),
+    "ov1":(
+        "Один периметр консолидации на ключ scope_id в каждом регистре. Суммы в единицах одной валюты, до двух знаков после запятой.",
+        "Выпуск EBA 2025 охватывает 30.09 и 31.12.2024, 31.03 и 30.06.2025. Для каждой даты берём её столбец на листе RWA OV1.",
+        "Рыночный и прочие риски сверяются отдельно. Строки по подходам входят в раскрытие и не прибавляются к общему итогу."),
 }
 
 
-def policy(case):
-    return dict(summary=TITLES[case],revision=REVISION,limits=LIMITS[case],causes=CAUSES,
-                registers=dict(zip(SOURCES[case],REGISTERS[case],strict=True)))
+def revision(case,day):
+    if case!="ov1":
+        return REVISION
+    form=OV1_BY_DATE.get(day)
+    if not form:
+        return "EBA TE2025 · дата вне выпуска"
+    return f"EBA TE2025 · {form} · v1"
+
+
+def _ov1_formula(lines):
+    return "".join((" − " if n<0 else " + " if i else "")+f"{abs(n):04d}" for i,n in enumerate(lines))
+
+
+def policy(case,day=None):
+    data=dict(summary=TITLES[case],revision=revision(case,day),limits=LIMITS[case],
+              causes={k:v for k,v in CAUSES.items() if k.startswith("ov1_")==(case=="ov1")},
+              registers=dict(zip(SOURCES[case],REGISTERS[case],strict=True)))
+    if case=="ov1":
+        data["mappings"]=[dict(form=form,selected=form==OV1_BY_DATE.get(day),
+            dates=[d for d,active in OV1_BY_DATE.items() if form==active],
+            formulas={key:_ov1_formula(lines) for key,lines in mapping.items()})
+            for form,mapping in OV1_FORMS.items()]
+    if case=="ov1" and day in OV1_DATES:
+        column=OV1_DATES[day]
+        data["source"]=dict(url=OV1_SOURCE,digest=OV1_DIGEST,
+                            locator=f"RWA OV1 · {column}18–{column}20, {column}27 · примечание B33")
+    return data
 
 
 class Incomplete(ValueError):
@@ -440,6 +491,49 @@ def _credit(rows,start,end):
     return output
 
 
+def _ov1(rows,start,end):
+    """Reconstruct RWA OV1 lines 18, 19, 20, 27, not a limit or a legal conclusion."""
+    market,methods,other,report=(rows[role][0] for role in SOURCES["ov1"])
+    form=OV1_BY_DATE[stamp(report,"date").isoformat()]
+    revised=form=="C 02.00.a"
+    values={520:recorded(market,"r0520"),530:recorded(methods,"r0530"),580:recorded(methods,"r0580"),
+            630:recorded(other,"r0630"),690:recorded(other,"r0690")}
+    base,rest=values[520],values[630]+values[690]
+
+    def transfer(key):
+        note=f"Проверьте строку {key[1:]} в risk_market. Нужна сумма с точностью до двух знаков. Пропуск нельзя заменить нулём."
+        value=num(market,key,note=note)
+        need(money(value)==value,note)
+        return value
+
+    if revised:
+        values[755],values[770]=transfer("r0755"),transfer("r0770")
+    fields=tuple(OV1_FORMS[form])
+    actual=tuple(recorded(report,key) for key in fields)
+    def project(mapping,exclude=None):
+        return tuple(sum((values[n] if n>0 else -values[-n]) for n in OV1_FORMS[mapping][key]
+                         if abs(n)!=exclude) for key in fields)
+    expected=project(form)
+    # A match on market RWA alone cannot explain a compensating movement.
+    # Compare every figure, including the independent breakdown by approach.
+    candidates={"ov1_previous":project("C 02.00"),"ov1_without_0755":project(form,755),
+                "ov1_without_0770":project(form,770)} if revised else {}
+    matches={name:v[0] for name,v in candidates.items() if v==actual and v!=expected}
+    pairs=list(zip(fields,actual,expected,strict=True))
+    combined=actual[0]+actual[3]
+    bridge=[dict(field=k,reported=fmt(v),expected=fmt(w),gap=fmt(v-w))
+            for k,v,w in [*pairs,("combined",combined,base+rest)]]
+    steps=(["К 0520 прибавить 0755 и 0770. По внутренним моделям к 0580 прибавить только 0755.",
+            "Из суммы 0630 и 0690 вычесть 0755 и 0770."] if revised else
+           ["Берём 0520 и 0580 без переноса. Прочие риски равны сумме 0630 и 0690."])
+    steps.append("Для стандартного подхода берём 0530. Строки по подходам повторно к риску не прибавляем.")
+    components={f"r{n:04d}":value for n,value in values.items()}
+    review=("Сверьте перенос 0755 и 0770 и формулу внутренних моделей. Проверьте столбец отчётной даты в RWA OV1."
+            if revised else "Сверьте 0520, 0530, 0580 и сумму 0630 с 0690 по форме за 2024 год.")
+    return [finding(code(report,"scope_id"),actual[0],expected[0],matches,components,steps,review,
+                    visible=combined==base+rest,extra=[k for k,v,w in pairs[1:] if v!=w],bridge=bridge)]
+
+
 def _partitions(case,rows,start,end):
     """Partition only after verifying ownership of every child in the whole ledger.
 
@@ -456,6 +550,13 @@ def _partitions(case,rows,start,end):
     for k,bucket in sorted(membership.items()):
         groups[bucket][main].append(master[k])
         groups[bucket][report].append(booked[k])
+    if case=="ov1":
+        for role in (second,third):
+            registers=unique(rows[role],key)
+            need(registers.keys()==master.keys(),"Сверьте ключи периметра во всех регистрах риска.")
+            for k,r in registers.items():
+                groups[k][role].append(r)
+        return groups.values()
     related=second if case=="margin" else third
     if case!="credit":
         unique(rows[related],"event_id")
@@ -510,6 +611,8 @@ def evaluate(case,tables,day,*,include_rows=False,baseline=None):
         if note not in notes:
             notes.append(note)
     try:
+        need(case!="ov1" or day in OV1_DATES,
+             "В выпуске EBA есть только четыре даты. Выберите 30.09 или 31.12.2024, 31.03 или 30.06.2025.")
         need(all(role in tables for role in roles),"Для расчёта нужны все четыре регистра выбранной методики.")
         need(sum(len(tables[role]) for role in roles)<=LIMIT,"Слишком много строк для одного среза.")
         for role in roles:
@@ -524,7 +627,7 @@ def evaluate(case,tables,day,*,include_rows=False,baseline=None):
     except Incomplete as exc:
         record(str(exc))
         groups.clear()
-    method={"margin":_margin,"treasury":_treasury,"credit":_credit}[case]
+    method={"margin":_margin,"treasury":_treasury,"credit":_credit,"ov1":_ov1}[case]
     with localcontext() as ctx:
         ctx.prec=96
         for dims,rows in sorted(groups.items()):
@@ -544,7 +647,8 @@ def evaluate(case,tables,day,*,include_rows=False,baseline=None):
                         result.append({k:row[k] for k in ("different","visible","causes","ambiguous")})
             except Incomplete as exc:
                 record(str(exc))
-    digest=hashlib.sha256(json.dumps([REVISION,case,day,sorted(identity)],ensure_ascii=False).encode()).hexdigest()
+    procedure=[revision(case,day),OV1_DIGEST,OV1_FORMS.get(OV1_BY_DATE.get(day))] if case=="ov1" else REVISION
+    digest=hashlib.sha256(json.dumps([procedure,case,day,sorted(identity)],ensure_ascii=False).encode()).hexdigest()
     if baseline is not None and digest!=baseline:
         record("Изменился состав объектов, версия, период или методика. Проверьте состав и подтвердите новый срез.")
         result=[]

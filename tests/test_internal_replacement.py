@@ -19,7 +19,7 @@ class Replacement(unittest.TestCase):
         for thread in self.server.rule_worker.threads:thread.join()
         self.server.monitor_worker.join()
         book=self.upload(demo.workbook(case,"fault"),label="private-identity.xlsx")
-        self.request=dict(id=book["id"],case=case,day=demo.DAY,table=ic.SOURCES[case][-1])
+        self.request=dict(id=book["id"],case=case,day=demo.day_for(case),table=ic.SOURCES[case][-1])
         self.headers={"Content-Type":EXCEL_MIME,"X-DataGuard-Filename":"do-not-log.xlsx",
                       "X-DataGuard-Replace":f'{book["id"]}:{book["revision"]}'}
         draft=self.client.post("/api/rules/internal",json=self.request).json()
@@ -45,12 +45,12 @@ class Replacement(unittest.TestCase):
                     predictions=trial.json()["internal"]
                     self.assertEqual(len(predictions),1)
                     forecast=predictions[0]
-                    self.assertEqual((forecast["case"],forecast["day"]),(case,demo.DAY))
+                    self.assertEqual((forecast["case"],forecast["day"]),(case,self.request["day"]))
                     self.assertEqual(forecast["status"],status)
                     self.assertEqual(forecast["incomplete"],version=="partial")
                     self.assertEqual(forecast["differences"],(2 if case=="margin" else 1) if version=="fault" else 0)
                     self.assertNotIn("rows",forecast)
-                    for text in ["M-01","F-01","allowance_open","T-01","3200.00","3650000",
+                    for text in ["M-01","F-01","allowance_open","T-01","OV-01","90000000.00","3200.00","3650000",
                                  "private-identity","do-not-log","_sandbox","token","baseline"]:
                         self.assertNotIn(text,trial.text)
                     self.assertEqual(self.client.get("/api/monitor/incidents").json(),before)

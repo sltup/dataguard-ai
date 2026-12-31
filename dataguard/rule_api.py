@@ -74,7 +74,7 @@ class Source(Body):
     table: str = Field(min_length=1, max_length=256)
 
 
-Calculation=Literal["margin","treasury","credit"]
+Calculation=Literal["margin","treasury","credit","ov1"]
 
 
 class InternalReport(Source):
@@ -537,12 +537,13 @@ def install_rule_routes(app, server, owner, error):
         from . import internal_calculations as ic,internal_examples as examples
         user=owner(request)
         data=examples.tables(body.case,body.version)
-        result=ic.evaluate(body.case,data,examples.DAY,include_rows=True)
+        day=examples.day_for(body.case)
+        result=ic.evaluate(body.case,data,day,include_rows=True)
         result.pop("baseline")
         xlsx=examples.workbook(body.case,body.version)
         if owner(request)!=user:
             raise error(403,"Доступ изменился.")
-        return dict(case=body.case,version=body.version,day=examples.DAY,synthetic=True,policy=ic.policy(body.case),
+        return dict(case=body.case,version=body.version,day=day,synthetic=True,policy=ic.policy(body.case,day),
                     result=result,xlsx=base64.b64encode(xlsx).decode("ascii"),
                     sources=[dict(table=name,columns=list(rows[0]),rows=rows) for name,rows in data.items()])
 
@@ -552,7 +553,7 @@ def install_rule_routes(app, server, owner, error):
         user,stored,profile=finance_source(request,body)
         spec=dict(engine="finance",form="internal",link=body.case,day_column="date",day=body.day,
                   report_date=body.day,boundary_ok=True,summary=ic.TITLES[body.case],
-                  scope=f"Внутренняя методика · {body.day} · {ic.REVISION}")
+                  scope=f"Внутренняя методика · {body.day} · {ic.revision(body.case,body.day)}")
         with server.jobs.monitor_slot(user,profile,body.id) as acquired:
             if not acquired:
                 raise error(409,"Подключение занято. Повторите проверку позже.")
@@ -563,7 +564,7 @@ def install_rule_routes(app, server, owner, error):
         draft={}
         if result["checks"] and not result["incomplete"]:
             draft=create_draft(user,body,stored,spec)
-        return dict(result=result,policy=ic.policy(body.case),summary=spec["summary"],
+        return dict(result=result,policy=ic.policy(body.case,body.day),summary=spec["summary"],
                     scope=spec["scope"],token=draft.get("token"))
 
     @app.get("/api/rules/finance-map-fields")

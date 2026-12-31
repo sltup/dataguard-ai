@@ -9,6 +9,10 @@ DAY="2025-12-31"
 VERSIONS=("normal","fault","partial")
 
 
+def day_for(case):
+    return "2025-06-30" if case=="ov1" else DAY
+
+
 def _rows(fields,entries):
     return [dict(entity_id="demo",date=DAY,currency="RUB",unit="rubles",version="close-1",
                  **dict(zip(fields.split(),map(str,entry),strict=True))) for entry in entries]
@@ -74,7 +78,21 @@ def credit(version):
     }
 
 
-_FACTORIES={"margin":margin,"treasury":treasury,"credit":credit}
+def ov1(version):
+    """One synthetic consolidation scope. All amounts are in euros, not millions."""
+    fault=version=="fault"
+    base=dict(entity_id="demo",date=day_for("ov1"),currency="EUR",unit="units",version="close-1",scope_id="OV-01")
+    return {
+        "risk_market":[dict(base,r0520="900000000",r0755="30000000",r0770="" if version=="partial" else "60000000")],
+        "risk_methods":[dict(base,r0530="500000000",r0580="400000000")],
+        "risk_other":[dict(base,r0630="100000000",r0690="200000000")],
+        "ov1_report":[dict(base,market_rwa="900000000" if fault else "990000000",
+            standardised_rwa="500000000",ima_rwa="400000000" if fault else "430000000",
+            other_rwa="300000000" if fault else "210000000")],
+    }
+
+
+_FACTORIES={"margin":margin,"treasury":treasury,"credit":credit,"ov1":ov1}
 
 
 def tables(case,version):

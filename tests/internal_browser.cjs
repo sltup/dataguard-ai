@@ -56,12 +56,28 @@ async function main(){
     for (const [key,label,amount] of [
       ["margin","Распределение логистики","80,00"],
       ["treasury","Использована дата проводки","2 500,00"],
-      ["credit","Сохранился горизонт","1 005,00"]
+      ["credit","Сохранился горизонт","1 005,00"],
+      ["ov1","Применена предыдущая схема","90 000 000,00"]
     ]){
       await page.click("#internal-"+key);
       await output.getByText(label,{exact:false}).first().waitFor();
       const report=await output.innerText();
       assert.ok(report.replace(/\s/g," ").includes(amount),key+" gap");
+      if (key==="ov1") {
+        assert.match(report,/2025-06-30/);
+        assert.match(report,/Общий итог/);
+        assert.match(report,/Прочие риски/);
+        assert.match(report,/Сумма сходится/);
+        assert.match(report.replace(/\s/g," "),/30 000 000,00/);
+        const source=output.getByRole("link",{name:/RWA OV1/});
+        assert.match(await source.getAttribute("href"),/^https:\/\/www\.eba\.europa\.eu\/assets\/TE2025\//);
+        assert.match(await source.getAttribute("rel"),/noreferrer/);
+        const revisions=output.getByText("Как изменился расчёт",{exact:true});
+        await revisions.click();
+        await output.getByText("0630 + 0690 − 0755 − 0770",{exact:true}).waitFor();
+        await output.getByText("C 02.00.a · выбрано",{exact:false}).first().waitFor();
+        await revisions.click();
+      }
       const capture=async (name,quality)=>{
         // Capture the example panel alone. Fixed chat controls are outside it.
         const launcher=page.locator("#agent-launcher");
@@ -112,7 +128,7 @@ async function main(){
       await page.locator("#dismiss-incident").click({timeout:2000}).catch(()=>{});
       console.log(key,"loaded, opened, replaced and resolved");
     }
-    assert.equal(await incidents.locator("tr").count(),6);
+    assert.equal(await incidents.locator("tr").count(),8);
     await page.click("#report-map > summary");
     const map=page.locator("#report-map");
     await page.click("#map-demo");
@@ -140,7 +156,7 @@ async function main(){
     assert.match(await page.locator("#map-metrics").textContent(),/расхождений 1/);
     await page.selectOption("#map-standard","ifrs_ru");
     assert.equal(await page.locator("#map-insights").textContent(),"");
-    assert.equal(await incidents.locator("tr").count(),6);
+    assert.equal(await incidents.locator("tr").count(),8);
     await page.setViewportSize({width:1360,height:940});
     console.log("summary, evidence, pagination and regime isolation checked");
     await page.click("#logout");
