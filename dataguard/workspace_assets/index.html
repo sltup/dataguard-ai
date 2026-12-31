@@ -90,6 +90,32 @@
     </div>
     <footer id="atlas-footer"><span id="atlas-note" role="status"></span><span>Только просмотр · мониторинг не меняется</span></footer>
   </dialog>
+  <dialog id="rule-repeal" aria-labelledby="repeal-title">
+    <header>
+      <div><small>Редакции правил</small><h2 id="repeal-title">Отмена по акту</h2></div>
+      <button id="repeal-close" type="button" aria-label="Закрыть окно">×</button>
+    </header>
+    <div class="repeal-body">
+      <p id="repeal-rule"></p>
+      <form id="repeal-search">
+        <label for="repeal-query">Номер акта или слова из пункта об отмене</label>
+        <div><input id="repeal-query" type="search" maxlength="160" placeholder="Например, номер положения">
+        <button type="submit" class="secondary">Найти</button></div>
+      </form>
+      <div id="repeal-notices"></div>
+      <form id="repeal-preview" hidden>
+        <label>Первый день без требования<input type="date" id="repeal-date" required></label>
+        <button type="submit" class="secondary">Показать последствия</button>
+      </form>
+      <p id="repeal-state" role="status"></p>
+      <form id="repeal-approval" hidden>
+        <div id="repeal-impact"></div>
+        <label><input id="repeal-verified" type="checkbox" required>
+          Сверил пункт, дату и применимость к выбранным срезам</label>
+        <button type="submit" class="primary" id="repeal-confirm" disabled>Подтвердить отмену</button>
+      </form>
+    </div>
+  </dialog>
   <dialog id="basel-dialog" class="dg-dialog" aria-labelledby="basel-title">
     <header class="dg-bar">
       <div class="dg-logo"><svg class="dg-icon" aria-hidden="true"><use href="#i-sigma"/></svg></div>
@@ -258,6 +284,7 @@
                   <div class="activity-totals">
                     <span>Открыто <b id="monitor-opened">0</b></span>
                     <span>Устранено <b id="monitor-resolved">0</b></span>
+                    <span class="retired" hidden>Снято с контроля <b id="monitor-retired">0</b></span>
                   </div>
                 </div>
                 <div id="monitor-activity"></div>
@@ -290,9 +317,17 @@
                 <thead><tr><th>Источник</th><th>Условие</th><th>Результат</th><th>Расписание</th><th>Действие</th></tr></thead>
                 <tbody id="rule-list"></tbody>
               </table></div>
-              <details id="rule-archive"><summary>История редакций и проверок</summary>
-                <div id="rule-history" class="hint"></div></details>
             </article>
+            <details id="rule-archive">
+              <summary>Архив правил и история проверок</summary>
+              <div id="rule-filters">
+                <label>Отчётная дата<input type="date" id="rule-archive-day"></label>
+                <label>Что было известно на<input type="datetime-local" step="1" id="rule-known-at"></label>
+                <label><input type="checkbox" id="rule-archived-only"> Только архив</label>
+              </div>
+              <div id="rule-history" aria-live="polite"></div>
+              <button type="button" id="rule-history-more" class="secondary" hidden>Показать ещё</button>
+            </details>
           </section>
 
           <section id="rule-support" class="card table-panel" hidden>

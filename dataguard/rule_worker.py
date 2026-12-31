@@ -51,8 +51,8 @@ class RuleWorker:
     @staticmethod
     def current(db, task):
         return db.execute("""SELECT 1 FROM custom_rules r JOIN connections c ON c.id=r.connection_id
-            WHERE token=? AND r.enabled=1 AND r.next_at=? AND c.user_id=? AND c.profile=?""",
-            (task["token"], task["next_at"], task["user_id"], task["profile"])).fetchone()
+            WHERE token=? AND r.enabled=1 AND r.next_at=? AND r.spec=? AND c.user_id=? AND c.profile=?""",
+            (task["token"], task["next_at"], task["spec"], task["user_id"], task["profile"])).fetchone()
 
     def check(self, group, profile):
         with self.state.transaction() as db:

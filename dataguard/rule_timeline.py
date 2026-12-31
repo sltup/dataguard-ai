@@ -86,12 +86,22 @@ def conflict_text(spec,others):
     return None
 
 
-def replacement(spec,rule_id,rules):
+def replacement(db, connection, table, spec):
+    rule_id = spec["replaces"]
+    rules, versions = {}, {}
+    for i, raw, enabled, version in db.execute("""SELECT r.rowid,r.spec,r.enabled,e.id
+            FROM custom_rules r JOIN rule_editions e ON r.rowid=e.rule_id AND e.connection_id=r.connection_id
+            WHERE r.connection_id=? AND r.table_name=? AND r.interval_seconds IS NOT NULL
+            AND e.superseded_at IS NULL AND (r.enabled OR r.status='paused')""", (connection,table)):
+        rules[i] = json.loads(raw)
+        versions[i] = dict(paused=not enabled, edition=version)
     old=rules.get(rule_id)
     if not old or not old.get("report_date") or old["report_date"]!=spec["report_date"]:
         raise ValueError("Выберите действующее правило на ту же дату и витрину.")
     if any(old.get(k)!=spec.get(k) for k in ("day_column","kind","field","second")):
         raise ValueError("Для замены сохраните показатель и поле отчётной даты.")
+    if old.get("evidence") and old["evidence"]["authority"] != spec.get("evidence", {}).get("authority"):
+        raise ValueError("Для изменения нормативной проверки выберите источник того же ведомства.")
     def identity(s):
         return {k:s.get(k) for k in ("kind","field","second","day_column","op","limit","valid_from","valid_to","evidence")}
     affected=[]
@@ -103,8 +113,8 @@ def replacement(spec,rule_id,rules):
             continue
         if not old.get("day_column") and i!=rule_id:
             continue
-        affected.append(dict(id=i,day=day,revision=fingerprint(previous)))
-    return sorted(affected,key=lambda x:x["id"])
+        affected.append(dict(id=i,day=day,revision=fingerprint(previous),**versions[i]))
+    return sorted(affected,key=lambda x:(x["day"],x["id"]))
 
 
 def for_slice(spec,day):
@@ -116,11 +126,125 @@ def for_slice(spec,day):
     return item
 
 
-def edition(db,connection,i,spec):
-    now=datetime.now(timezone.utc).isoformat()
-    db.execute("""UPDATE rule_editions SET superseded_at=? WHERE connection_id=? AND rule_id=?
-                  AND superseded_at IS NULL""",(now,connection,i))
-    db.execute("""INSERT INTO rule_editions(connection_id,rule_id,recorded_at,revision,report_date,
-        valid_from,valid_to,candidate,op,threshold,standard) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-        (connection,i,now,fingerprint(spec),spec.get("report_date") or spec.get("day"),spec.get("valid_from"),
-         spec.get("valid_to"),spec.get("evidence",{}).get("id"),spec.get("op"),spec.get("limit"),spec.get("standard")))
+def migrate(db):
+    """Snapshot only the approved condition and its public citation, never client cells."""
+    columns = {r[1] for r in db.execute("PRAGMA table_info(rule_editions)")}
+    for name in ("standard", "kind", "evidence", "archive_reason", "effective_on", "notice", "successor_id", "family"):
+        if name not in columns:
+            db.execute(f"ALTER TABLE rule_editions ADD COLUMN {name} " + ("INTEGER" if name == "successor_id" else "TEXT"))
+    if "evidence" not in columns:
+        # A previous release kept the full source only on the current rule. Never attribute
+        # a newer source to an older approval, even when their thresholds happen to match.
+        db.execute("""UPDATE rule_editions AS e SET evidence=json_extract(r.spec,'$.evidence'),
+                      kind=json_extract(r.spec,'$.kind') FROM custom_rules AS r
+                      WHERE r.rowid=e.rule_id AND r.connection_id=e.connection_id
+                      AND e.superseded_at IS NULL AND e.candidate IS json_extract(r.spec,'$.evidence.id')""")
+        db.execute("""UPDATE rule_editions AS e SET archive_reason='amended',
+                      successor_id=n.id,effective_on=n.valid_from,notice=n.evidence
+                      FROM rule_editions AS n WHERE e.connection_id=n.connection_id
+                      AND e.rule_id=n.rule_id AND e.superseded_at=n.recorded_at""")
+    if "family" not in columns:
+        for eid, table, spec in db.execute("""SELECT e.id,r.table_name,r.spec FROM rule_editions e
+                JOIN custom_rules r ON r.rowid=e.rule_id AND e.connection_id=r.connection_id
+                WHERE e.candidate IS NOT NULL AND e.superseded_at IS NULL""").fetchall():
+            db.execute("UPDATE rule_editions SET family=? WHERE id=?", (family(table, json.loads(spec)), eid))
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS repeal_previews(
+            token TEXT PRIMARY KEY, connection_id INTEGER NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+            rule_id INTEGER NOT NULL, notice_id TEXT NOT NULL, effective_on TEXT NOT NULL,
+            plan_hash TEXT NOT NULL, expires REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS rule_repeals(
+            id INTEGER PRIMARY KEY, connection_id INTEGER NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+            family TEXT NOT NULL, rule_id INTEGER NOT NULL, effective_on TEXT NOT NULL, recorded_at TEXT NOT NULL,
+            notice TEXT NOT NULL, affected INTEGER NOT NULL, incidents INTEGER NOT NULL,
+            UNIQUE(connection_id,family,effective_on));
+    """)
+
+
+def family(table, spec):
+    # Keep a scope for this condition on this mart, not for an entire act, issuer or client.
+    ref = spec.get("evidence")
+    if not ref:
+        return None
+    parts = {k: spec.get(k) for k in ("engine", "kind", "day_column", "field", "second", "op", "limit")}
+    if parts["limit"] is not None:
+        parts["limit"] = format(Decimal(parts["limit"]).normalize() or Decimal(0), "f")
+    return fingerprint([table, ref["id"], parts])
+
+
+def barred(db, connection, table, spec):
+    key = family(table, spec)
+    return bool(key and db.execute("""SELECT 1 FROM rule_repeals
+        WHERE connection_id=:conn AND family=:key AND effective_on<=:day
+        UNION ALL
+        SELECT 1 FROM rule_editions old JOIN rule_editions replacement ON replacement.id=old.successor_id
+        WHERE old.connection_id=:conn AND old.family=:key AND replacement.family<>old.family
+        AND replacement.valid_from<=:day AND (replacement.valid_to IS NULL OR :day<replacement.valid_to)
+        LIMIT 1""", dict(conn=connection, key=key, day=spec["report_date"])).fetchone())
+
+
+def _reference(ref):
+    return json.dumps(ref, ensure_ascii=False) if ref else None
+
+
+def edition(db, connection, i, spec, now=None):
+    now = now or datetime.now(timezone.utc).isoformat()
+    source = _reference(spec.get("evidence"))
+    table = db.execute("SELECT table_name FROM custom_rules WHERE connection_id=? AND rowid=?", (connection,i)).fetchone()[0]
+    prior = db.execute("""UPDATE rule_editions SET superseded_at=?,archive_reason='amended',
+        effective_on=?,notice=? WHERE connection_id=? AND rule_id=? AND superseded_at IS NULL
+        RETURNING id""", (now, spec.get("valid_from"), source, connection, i)).fetchone()
+    new_id = db.execute("""INSERT INTO rule_editions(connection_id,rule_id,recorded_at,revision,report_date,
+        valid_from,valid_to,candidate,op,threshold,standard,kind,evidence,family) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (connection, i, now, fingerprint(spec), spec.get("report_date") or spec.get("day"),
+         spec.get("valid_from"), spec.get("valid_to"), spec.get("evidence", {}).get("id"),
+         spec.get("op"), spec.get("limit"), spec.get("standard"), spec.get("kind"), source, family(table,spec))).lastrowid
+    if prior:
+        db.execute("UPDATE rule_editions SET successor_id=? WHERE id=?", (new_id, prior[0]))
+
+
+def history(db, user, day=None, known_at=None, archived=False, cursor=None):
+    """Business day and timestamp of knowledge are independent. Limit is per page, not retention."""
+    try:
+        if day is not None and date.fromisoformat(day).isoformat() != day:
+            raise ValueError
+        if known_at is not None:
+            instant = datetime.fromisoformat(known_at)
+            if instant.tzinfo is None:
+                raise ValueError
+            known_at = instant.astimezone(timezone.utc).isoformat()
+        before, check = (2**63 - 1,) * 2
+        if cursor is not None:
+            before, check = map(int, cursor.split("."))
+            if not (0 < before < 2**63 and 0 <= check < 2**63):
+                raise ValueError
+    except (ValueError, OverflowError):
+        raise ValueError("Проверьте отчётную дату, время с часовым поясом и страницу истории.") from None
+    rows = db.execute("""SELECT e.id AS edition_id, e.rule_id, e.report_date, e.valid_from, e.valid_to,
+        e.recorded_at, e.superseded_at, e.revision, e.op, e.threshold, e.standard, e.kind, e.candidate,
+        e.evidence, e.archive_reason, e.effective_on, e.notice, e.successor_id,
+        x.status, x.checked_at, coalesce(x.rowid,0) AS result_id,
+        (SELECT json_object('effective_on',r.effective_on,'recorded_at',r.recorded_at,'notice',json(r.notice))
+         FROM rule_repeals r WHERE r.connection_id=e.connection_id AND r.family=e.family
+         AND (:at IS NULL OR r.recorded_at<=:at) AND (e.superseded_at IS NULL OR r.recorded_at<=e.superseded_at)
+         ORDER BY r.effective_on LIMIT 1) AS repeal
+        FROM rule_editions e JOIN connections c ON c.id=e.connection_id
+        LEFT JOIN rule_results x ON x.edition=e.id AND (:at IS NULL OR x.checked_at<=:at)
+        WHERE c.user_id=:user AND (:day IS NULL OR e.report_date=:day)
+         AND (:at IS NULL OR e.recorded_at<=:at)
+         AND (NOT :archive OR (e.superseded_at IS NOT NULL AND (:at IS NULL OR e.superseded_at<=:at)))
+         AND (e.id<:before OR (e.id=:before AND coalesce(x.rowid,0)<:check))
+        ORDER BY e.id DESC,x.rowid DESC LIMIT 201""",
+        dict(user=user, at=known_at, day=day, archive=archived, before=before, check=check)).fetchall()
+    items = []
+    for row in rows[:200]:
+        item = dict(row)
+        if known_at and (item["superseded_at"] or "") > known_at:
+            for field in ("superseded_at", "archive_reason", "effective_on", "notice", "successor_id"):
+                item[field] = None
+        for field in ("evidence", "notice", "repeal"):
+            if item[field]:
+                item[field] = json.loads(item[field])
+        items.append(item)
+    following = f'{items[-1]["edition_id"]}.{items[-1]["result_id"]}' if len(rows) > 200 else None
+    return {"items": items, "next_cursor": following}

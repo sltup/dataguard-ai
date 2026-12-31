@@ -174,7 +174,7 @@ def describe_observation(evidence):
     return [f'Строк в витрине {evidence["rows"]}.']
 
 
-def transition(db, owner, connection_id, table, at, before, conditions, snapshot):
+def transition(db, owner, connection_id, table, at, before, conditions, snapshot, *, closing_status="resolved"):
     active = set(before.get("active_issues", ()))
     for code, detected in conditions.items():
         if detected == (code in active):
@@ -199,7 +199,7 @@ def transition(db, owner, connection_id, table, at, before, conditions, snapshot
                  source_id, source_label)
             SELECT ?, ?, ?, ?, ?, ?, ?, ?, id, json_extract(profile, '$.label')
             FROM connections WHERE id=? AND user_id=?
-        """, (owner, connection_id, table, at, code, "opened" if detected else "resolved",
+        """, (owner, connection_id, table, at, code, "opened" if detected else closing_status,
               incident_id, json.dumps(evidence, ensure_ascii=False), connection_id, owner))
         if incident_id is None:
             db.execute("UPDATE monitor_incidents SET incident_id = id WHERE id = ?", (event.lastrowid,))

@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .custom_rules import extract, interpret
 from . import finance_controls as finance,reporting_scope
-from . import regulatory_corpus as corpus, rule_graph, rule_timeline as timeline, support
+from . import regulatory_corpus as corpus, rule_graph, rule_repeal, rule_timeline as timeline, support
 from .table_source import MAX_DISTRIBUTED_FIELDS, read_columns, rule_columns, source_cursor
 from .monitoring import MAX_INTERVAL, MIN_INTERVAL, credential_key
 
@@ -24,8 +24,6 @@ from .monitoring import MAX_INTERVAL, MIN_INTERVAL, credential_key
 def setup_rules(state):
     with state.transaction() as db:
         db.executescript(timeline.DDL+support.DDL)
-        if "standard" not in {r[1] for r in db.execute("PRAGMA table_info(rule_editions)")}:
-            db.execute("ALTER TABLE rule_editions ADD COLUMN standard TEXT")
         db.executescript("""
             CREATE TABLE IF NOT EXISTS rule_schemas (
                 connection_id INTEGER NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
@@ -45,6 +43,7 @@ def setup_rules(state):
 
         if "confirmed_input" not in {row[1] for row in db.execute("PRAGMA table_info(custom_rules)")}:
             db.execute("ALTER TABLE custom_rules ADD COLUMN confirmed_input TEXT")
+        timeline.migrate(db)
 
 
 def remember_schema(state, owner, profile, table, report, password):
@@ -138,6 +137,21 @@ class Token(Body):
     token: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
+class NoticeSearch(Body):
+    rule_id: int = Field(ge=1, lt=2**63)
+    query: str = Field(default="", max_length=160)
+
+
+class RepealPreview(Body):
+    rule_id: int = Field(ge=1, lt=2**63)
+    notice: str = Field(max_length=90)
+    effective_on: str = Field(max_length=10)
+
+
+class RepealApproval(Token):
+    confirmed: bool
+
+
 class Confirmation(Token):
     confirmed: bool
     boundary_ok: bool
@@ -203,18 +217,44 @@ def install_rule_routes(app, server, owner, error):
     support.install(app,state,owner,error)
 
     @app.get("/api/rules/history")
-    def history(request: Request):
+    def history(request: Request, day: str | None = None, known_at: str | None = None,
+                archived: bool = False, cursor: str | None = None):
         user=owner(request)
         with state.transaction() as db:
             db.row_factory=sqlite3.Row
-            items=[dict(r) for r in db.execute("""SELECT e.rule_id,e.report_date,e.valid_from,e.valid_to,
-                e.recorded_at,e.superseded_at,e.revision,e.op,e.threshold,e.standard,x.status,x.checked_at
-                FROM rule_editions e JOIN connections c ON c.id=e.connection_id
-                LEFT JOIN rule_results x ON x.edition=e.id WHERE c.user_id=?
-                ORDER BY e.id DESC,x.checked_at DESC LIMIT 200""",(user,))]
+            result = timeline.history(db,user,day,known_at,archived,cursor)
         if owner(request)!=user:
             raise error(403,"Доступ изменился.")
-        return {"items":items}
+        return result
+
+    @app.post("/api/rules/notices")
+    def notices(request: Request, body: NoticeSearch):
+        user = owner(request)
+        with state.transaction() as db:
+            db.row_factory = sqlite3.Row
+            _, _, spec = rule_repeal.anchor(db, user, body.rule_id, error)
+        items = rule_repeal.notices(spec["evidence"]["authority"], query=body.query)
+        if owner(request) != user:
+            raise error(403, "Доступ изменился.")
+        return {"items": [r for r in items if r["digest"] != spec["evidence"]["digest"]]}
+
+    def repeal(request, body, operation):
+        user = owner(request)
+        with state.transaction() as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN IMMEDIATE")
+            result = operation(db, user, body, error)
+            if owner(request) != user:
+                raise error(403, "Доступ изменился.")
+        return result
+
+    @app.post("/api/rules/repeal/preview")
+    def repeal_preview(request: Request, body: RepealPreview):
+        return repeal(request, body, rule_repeal.preview)
+
+    @app.post("/api/rules/repeal/confirm")
+    def repeal_confirm(request: Request, body: RepealApproval):
+        return repeal(request, body, rule_repeal.confirm)
 
     @app.get("/api/rules/graph")
     def graph(request: Request, product: str | None = None, day: str | None = None,standard: str | None = None):
@@ -226,7 +266,8 @@ def install_rule_routes(app, server, owner, error):
                     json_extract(r.spec,'$.kind'),json_extract(r.spec,'$.evidence'),
                     json_extract(r.spec,'$.report_date'),json_extract(r.spec,'$.valid_from'),json_extract(r.spec,'$.valid_to')
                     FROM custom_rules r JOIN connections c ON c.id=r.connection_id
-                    WHERE c.user_id=? AND r.interval_seconds IS NOT NULL AND json_extract(r.spec,'$.evidence') IS NOT NULL""",
+                    WHERE c.user_id=? AND r.interval_seconds IS NOT NULL AND r.status!='archived'
+                      AND json_extract(r.spec,'$.evidence') IS NOT NULL""",
                     (user,)).fetchall()
             seen = set()
             for number,source,table,enabled,method,raw,stamp,start,end in rows:
@@ -413,6 +454,9 @@ def install_rule_routes(app, server, owner, error):
         from .monitoring import confirmed_import
         version = confirmed_import(state.source_profile(user, profile))
         for entry in plan:
+            if entry["paused"]:
+                # The input will be read afresh only after the owner resumes this slice.
+                continue
             previous = db.execute("""SELECT confirmed_input FROM custom_rules
                 WHERE rowid=? AND connection_id=? AND enabled=1""", (entry["id"], connection)).fetchone()
             if not version or not previous or previous[0] != version:
@@ -432,13 +476,15 @@ def install_rule_routes(app, server, owner, error):
             if not db.execute("SELECT 1 FROM connections WHERE id=? AND user_id=? AND profile=?",
                               (body.id,user,stored)).fetchone():
                 raise error(409, "Источник изменился. Открой профиль ещё раз.")
+            if timeline.barred(db,body.id,body.table,spec):
+                raise error(409,"Редакция отменена или заменена для этого среза. Выберите действующую.")
             others=timeline.active(db,body.id,body.table)
             if getattr(body,"replaces",None):
                 spec["replaces"]=body.replaces
-                spec["plan"]=timeline.replacement(spec,body.replaces,others)
+                spec["plan"]=timeline.replacement(db,body.id,body.table,spec)
                 verify_import(db,user,profile,body.id,spec["plan"])
                 for entry in spec["plan"]:
-                    others.pop(entry["id"])
+                    others.pop(entry["id"],None)
             conflict=timeline.conflict_text(spec,others.values())
             saved = db.execute("""INSERT INTO custom_rules(token,connection_id,table_name,spec,expires,secret_key)
                 SELECT ?,id,?,?,?,? FROM connections WHERE id=? AND user_id=? AND profile=?""",
@@ -447,6 +493,7 @@ def install_rule_routes(app, server, owner, error):
                 raise error(409, "Источник изменился. Открой профиль ещё раз.")
         plan = spec.pop("plan", [])
         return {**spec, "token": token, "affected":[x["day"] for x in plan],
+                "paused":[x["day"] for x in plan if x["paused"]],
                 "conflict":conflict, "source": f'{profile["label"]} · {profile["schema"]}.{body.table}',
                 "credential_env": key if key and not os.getenv(key) else None}
 
@@ -663,6 +710,8 @@ def install_rule_routes(app, server, owner, error):
                               WHERE r.token=? AND c.user_id=?""", (body.token, user)).fetchone()
             if not rule:
                 raise error(404, "Правило не найдено.")
+            if rule["status"] == "archived":
+                raise error(409, "Основание утратило силу. Эта редакция осталась в архиве.")
             spec = json.loads(rule["spec"])
             interval = rule["interval_seconds"]
             if action == "confirm":
@@ -675,6 +724,8 @@ def install_rule_routes(app, server, owner, error):
                 raise error(409, "Состояние правила изменилось. Обнови список.")
             enabled = action != "pause"
             if enabled:
+                if timeline.barred(db,rule["connection_id"],rule["table_name"],spec):
+                    raise error(409,"Редакция отменена или заменена для этого среза.")
                 ref=spec.get("evidence")
                 if ref and corpus.citation(corpus.ROOT,ref["id"])!=ref:
                     raise error(409,"Источник изменился. Сверьте редакцию и создайте новый черновик.")
@@ -683,23 +734,33 @@ def install_rule_routes(app, server, owner, error):
                     raise error(409, "Для фоновой проверки задай переменную сервера " + key)
                 connection,table=rule["connection_id"],rule["table_name"]
                 if action=="confirm" and spec.get("plan"):
-                    active=timeline.active(db,connection,table)
-                    plan=timeline.replacement(spec,spec["replaces"],active)
+                    plan=timeline.replacement(db,connection,table,spec)
                     verify_import(db,user,json.loads(rule["profile"]),connection,plan)
                     if plan!=spec["plan"]:
                         raise error(409,"Набор срезов изменился. Повторите предпросмотр.")
+                    accepted = datetime.now(timezone.utc).isoformat()
                     for entry in plan:
                         i=entry["id"]
                         replacement=timeline.for_slice(spec,entry["day"])
-                        db.execute("""UPDATE custom_rules SET spec=?,secret_key=?,interval_seconds=?,next_at=?,
-                            confirmed_input=NULL,status='pending',checked_at=NULL,failures=0,detail=''
+                        if timeline.barred(db,connection,table,replacement):
+                            raise error(409, "Основание утратило силу для одного из срезов.")
+                        rule_repeal.close_incidents(db,user,connection,table,i,accepted,"amended",spec["valid_from"])
+                        db.execute("""UPDATE custom_rules SET spec=?,secret_key=?,interval_seconds=?,
+                            next_at=CASE WHEN enabled THEN ? END,
+                            confirmed_input=NULL,status=CASE WHEN enabled THEN 'pending' ELSE 'paused' END,
+                            checked_at=NULL,failures=0,detail=''
                             WHERE rowid=? AND connection_id=?""",
                             (json.dumps(replacement,ensure_ascii=False),key,interval,time.time(),i,connection))
-                        timeline.edition(db,connection,i,replacement)
+                        timeline.edition(db,connection,i,replacement,accepted)
                     for entry in plan:
-                        support.register(db,connection,table,entry["id"],timeline.for_slice(spec,entry["day"]))
+                        if not entry["paused"]:
+                            support.register(db,connection,table,entry["id"],timeline.for_slice(spec,entry["day"]))
                     db.execute("DELETE FROM custom_rules WHERE token=?",(body.token,))
-                    return {"enabled":True,"queued":[x["day"] for x in plan]}
+                    if owner(request) != user:
+                        raise error(403,"Доступ изменился.")
+                    scheduled = [x["day"] for x in plan if not x["paused"]]
+                    return {"enabled":bool(scheduled),"queued":scheduled,
+                            "paused":[x["day"] for x in plan if x["paused"]]}
                 count = db.execute("""SELECT count(*) FROM custom_rules r JOIN connections c ON c.id=r.connection_id
                                     WHERE c.user_id=? AND r.enabled=1""", (user,)).fetchone()[0]
                 if count >= 32:
@@ -736,12 +797,17 @@ def install_rule_routes(app, server, owner, error):
         with state.transaction() as db:
             db.row_factory = sqlite3.Row
             rows = db.execute("""SELECT r.rowid AS rule_id, token, connection_id AS id, table_name AS 'table',
+                    (SELECT min(a.effective_on) FROM rule_repeals a JOIN rule_editions e
+                        ON e.connection_id=a.connection_id AND e.family=a.family
+                        WHERE e.rule_id=r.rowid AND e.connection_id=r.connection_id AND e.superseded_at IS NULL)
+                        AS repealed_from,
                     json_extract(spec,'$.report_date') AS report_date,json_extract(spec,'$.valid_from') AS valid_from,
-                    json_extract(spec,'$.valid_to') AS valid_to,
+                    json_extract(spec,'$.valid_to') AS valid_to, json_extract(spec,'$.evidence.id') AS candidate,
                     json_extract(profile,'$.label') AS label, json_extract(spec,'$.summary') AS summary,
                     json_extract(spec,'$.standard') AS standard, json_extract(spec,'$.form') AS form,
                     json_extract(spec,'$.scope') AS scope, status, detail, checked_at, failures, interval_seconds,
                     CASE WHEN enabled THEN next_at END AS next_at FROM custom_rules r
                     JOIN connections c ON c.id=r.connection_id
-                    WHERE c.user_id=? AND interval_seconds IS NOT NULL ORDER BY enabled DESC, r.rowid DESC""", (user,))
+                    WHERE c.user_id=? AND interval_seconds IS NOT NULL AND r.status!='archived'
+                    ORDER BY enabled DESC, r.rowid DESC""", (user,))
             return [dict(row) for row in rows]

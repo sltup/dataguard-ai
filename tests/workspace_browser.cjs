@@ -17,6 +17,18 @@ with tempfile.TemporaryDirectory() as root:
     try:
         print(server.server_port,flush=True)
         for line in sys.stdin:
+            if line.strip()=="archive-fixture":
+                from dataguard import regulatory_corpus as corpus
+                from dataguard.source_markdown import markdown
+                corpus.ROOT=Path(root)/"knowledge"
+                corpus.build(corpus.ROOT,[
+                    ("cbr","Учебный акт № 1","a"*64,markdown("a"*64,[
+                        "Резервирование должно соответствовать условиям демонстрационной проверки."])),
+                    ("cbr","Учебный акт № 2","b"*64,markdown("b"*64,[
+                        "Признать утратившим силу пункт о резервировании с 28 февраля 2026 года.",
+                        "Пункт 7 о списании признать утратившим силу. <b>Тест</b>"]))
+                ])
+                print("ok",flush=True)
             if line.strip() in ("grant","grant-case","revoke"):
                 if line.strip()=="grant-case":
                     from dataguard.support import ticket

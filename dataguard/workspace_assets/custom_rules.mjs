@@ -1,4 +1,5 @@
 import {referenceLabel,sourceURL,reviewPanel,searchVerdict} from "./discovery.mjs";
+import {setupArchive} from "./rule_archive.mjs";
 export {referenceLabel,sourceURL};
 
 export function confirmation(draft, answer, seconds) {
@@ -101,18 +102,7 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
     }
   }
   el("reload").onclick=tickets;
-  el("archive").ontoggle=async()=>{
-    const current=session, panel=el("history");
-    panel.replaceChildren();
-    if (!el("archive").open) return;
-    try {
-      const {items}=await api("rules/history");
-      if (session!==current || !el("archive").open) return;
-      for (const x of items) append(panel,"p","#"+x.rule_id+" · "+(x.report_date||"вся витрина")+
-        " · "+(x.op||"")+" "+(x.threshold||"")+" · "+reading(x).split(" · ")[0]+
-        " · редакция от "+monitorTime(x.recorded_at)+(x.superseded_at?" · заменена "+monitorTime(x.superseded_at):""));
-    } catch { if (session===current) panel.textContent="История недоступна."; }
-  };
+  const archive = setupArchive({api, monitorTime, reading, refreshMonitorList, message});
 
   function choose(item) {
     invalidate();
@@ -246,7 +236,7 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
     source = { id: mart.id, table: mart.table };
     const selector=el("edit");
     selector.add(new Option("Новое правило",""));
-    for (const m of monitors) if (m.id===mart.id && m.table===mart.table && m.report_date && m.next_at)
+    for (const m of monitors) if (m.id===mart.id && m.table===mart.table && m.report_date && (m.next_at || m.status==="paused"))
       selector.add(new Option("#"+m.rule_id+" · "+m.report_date+" · "+m.summary,m.rule_id));
     el("edit-label").hidden=selector.options.length<2;
     selector.onchange=()=>{
@@ -334,7 +324,10 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
       if (result.evidence) el("target").textContent += " · " + referenceLabel(result.evidence);
       el("meaning").textContent = result.summary;
       el("policy").textContent = result.policy;
-      if (result.affected?.length) el("policy").textContent+=" После подтверждения пересчитаем срезы "+result.affected.join(", ")+".";
+      if (result.affected?.length) el("policy").textContent+=" Прежняя редакция останется в архиве. Срезы для замены — "+result.affected.join(", ")+".";
+      if (result.paused?.length) el("policy").textContent+=" Останутся на паузе — "+result.paused.join(", ")+".";
+      verify.querySelector("button").textContent = result.affected?.length
+        ? "Подтвердить новую редакцию" : "Подтвердить и включить мониторинг";
       if (result.conflict) el("policy").textContent+=" "+result.conflict+" Проверки продолжат работу. Создадим заявку в поддержку.";
       el("example").textContent = result.examples;
       el("boundary").textContent = "При значении " + result.boundary + " всё в порядке?";
@@ -357,10 +350,11 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
     try {
       const body = confirmation(draft, el("answer").value, el("interval").value);
       verify.querySelector("button").disabled = true;
-      await api("rules/confirm", body);
+      const approval = await api("rules/confirm", body);
       if (version !== revision) return;
       invalidate();
-      status("Мониторинг включён. Первая проверка поставлена в очередь. ");
+      status(approval.queued ? "Редакция сохранена. На пересчёт поставлено " + approval.queued.length +
+        ", на паузе " + approval.paused.length + ". " : "Мониторинг включён. Первая проверка поставлена в очередь. ");
       const link = document.createElement("a");
       link.href = "#rule-list-panel";
       link.textContent = "Мои правила ↗";
@@ -378,6 +372,7 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
     if (signature === rendered) return;
     rendered = signature;
     monitors=items;
+    archive.refresh();
     if (items.length) tickets();
     const list = el("list");
     list.replaceChildren();
@@ -393,7 +388,8 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
         return node;
       };
       cell(sourceLink(item.id, item.table, item.label), item.label);
-      cell("#"+item.rule_id+" · "+item.summary, item.scope);
+      cell("#"+item.rule_id+" · "+item.summary, item.scope +
+        (item.repealed_from ? " · отменено с " + item.repealed_from + ", этот срез сохранён" : ""));
       cell(reading(item), item.checked_at ? monitorTime(item.checked_at) : "").dataset.status = item.status;
       cell(item.interval_seconds + " с", item.next_at ? "Далее " + monitorTime(item.next_at * 1000) : "");
       const action = document.createElement("button");
@@ -410,14 +406,22 @@ export function setupRules({ api, sourceLink, monitorTime, refreshMonitorList, m
           if (current === session) message(e.message, true);
         } finally { action.disabled = false; }
       });
-      row.insertCell().append(action);
+      const actions = row.insertCell();
+      actions.append(action);
+      if (item.report_date && item.candidate) {
+        const repeal = document.createElement("button");
+        repeal.className = "repeal-action";
+        repeal.textContent = "Отмена по акту";
+        repeal.onclick = () => archive.open(item);
+        actions.append(repeal);
+      }
     }
   }
 
   return { open, reset, render, tickets, clear() {
     session++; ticketVersion++; reset(); render([]);
     el("support").hidden=el("support-link").hidden=el("personal").hidden=true;
-    el("archive").open=false;
+    archive.clear();
     for (const id of ["queue","tickets","history"]) el(id).replaceChildren();
   } };
 }

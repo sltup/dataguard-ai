@@ -2,6 +2,24 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { overviewStats, groupHours, historyLabel } from "../dataguard/workspace_assets/monitor_dashboard.mjs";
 
+test("withdrawal and amendment are never counted as a data recovery", async () => {
+  const {incidentStatus} = await import("../dataguard/workspace_assets/monitor_dashboard.mjs");
+  const bars = groupHours([{at:0,opened:2,resolved:1,withdrawn:1},{at:1,opened:1,resolved:0,amended:1}]);
+  assert.deepEqual(bars,[{at:0,opened:3,resolved:1,retired:2}]);
+  assert.equal(incidentStatus("withdrawn"),"Основание утратило силу");
+  assert.equal(incidentStatus("amended"),"Изменена редакция");
+  assert.doesNotMatch(incidentStatus("unknown"),/устран|исправ|восстанов/i);
+});
+
+test("archive preview explains the exact count and never calls zero incidents a fix", async () => {
+  const {withdrawalCount} = await import("../dataguard/workspace_assets/rule_archive.mjs");
+  assert.equal(withdrawalCount(0),"Открытых инцидентов нет");
+  for (const [n, noun] of [[1,"инцидент"], [2,"инцидента"], [5,"инцидентов"],
+      [11,"инцидентов"], [21,"инцидент"], [24,"инцидента"]]) {
+    assert.equal(withdrawalCount(n),"Снять с контроля " + n + " " + noun);
+  }
+});
+
 test("paused and missing credentials are distinct from clean scheduled checks", () => {
   const item = (status, issues = []) => ({ status, issues });
   assert.deepEqual(overviewStats([item("paused"), item("needs_secret"), item("scheduled"), item("scheduled", ["a","b"])]),

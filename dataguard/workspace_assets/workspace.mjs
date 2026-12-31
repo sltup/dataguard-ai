@@ -11,7 +11,7 @@ import { setupAtlas } from "./atlas.mjs";
 import { setupBasel } from "./basel.mjs";
 import { setupSheetGuide, problem as fileProblem } from "./sheet_guide.mjs";
 import { setupInvestigations } from "./investigations.mjs";
-import { incidentCategory, attemptLabel, condition, historyStrip, renderBudget, renderDebt, renderSales, renderOverview, overviewStats, tip } from "./monitor_dashboard.mjs";
+import { incidentCategory, incidentStatus, attemptLabel, condition, historyStrip, renderBudget, renderDebt, renderSales, renderOverview, overviewStats, tip } from "./monitor_dashboard.mjs";
 import { setupAgentPanel } from "./agent_panel.mjs";
 
 const el = (id) => document.getElementById(id);
@@ -460,12 +460,12 @@ el("monitor-edit-close").addEventListener("click", closeMonitorSettings);
 function addIncident(event, live) {
   latestIncident = Math.max(latestIncident, event.id);
   const rows = el("monitor-incidents-rows");
-  const status = event.status === "opened" ? "Открыт" : "Устранён";
+  const status = incidentStatus(event.status);
   const row = rows.insertRow(0);
   for (const cell of [event.table_name, event.label, status, new Date(event.observed_at).toLocaleString("ru")]) {
     row.insertCell().textContent = cell;
   }
-  row.cells[2].className = event.status === "opened" ? "attention" : "positive";
+  row.cells[2].className = event.status === "opened" ? "attention" : event.status === "resolved" ? "positive" : "retired";
   if (event.source_id) row.cells[0].replaceChildren(sourceLink(event.source_id, event.table_name, event.source_label));
   const subtitle = document.createElement("small");
   subtitle.textContent = event.source_label || "Архив";
@@ -506,7 +506,8 @@ function addIncident(event, live) {
         });
       }
       el("demo-stage-note").textContent = event.status === "opened"
-        ? "Инцидент получен. Опубликуй исправленную книгу." : "Мониторинг подтвердил исправление.";
+        ? "Инцидент получен. Опубликуй исправленную книгу." : event.status === "resolved"
+        ? "Мониторинг подтвердил исправление." : status;
     }
     if (selectedIncident === event.incident_id) void openIncidentDetails(event.incident_id, false);
   }
@@ -553,14 +554,15 @@ async function openIncidentDetails(id, focus = true) {
     summary.replaceChildren(detail.source_id ? sourceLink(detail.source_id, detail.table_name, detail.source_label)
       : detail.table_name);
     summary.append(" · " + (detail.source_label || "Архив") + " · Инцидент " + detail.id);
-    status.textContent = detail.status === "opened" ? "Открыт" : "Устранён · подтверждено повторной проверкой";
+    status.textContent = detail.status === "resolved" ? "Устранён · подтверждено повторной проверкой" : incidentStatus(detail.status);
     timeline.replaceChildren();
     for (const event of detail.timeline) {
       const item = document.createElement("li");
       item.id = "incident-event-" + event.id;
       item.tabIndex = -1;
       const stage = document.createElement("strong");
-      stage.textContent = (event.status === "opened" ? "Обнаружение" : "Проверка восстановления")
+      stage.textContent = (event.status === "opened" ? "Обнаружение" :
+        event.status === "resolved" ? "Проверка восстановления" : "Снятие с контроля")
         + " · " + new Date(event.observed_at).toLocaleString("ru");
       item.append(stage);
       for (const text of event.summary?.length ? event.summary : ["Для этого события сохранены время и статус."]) {

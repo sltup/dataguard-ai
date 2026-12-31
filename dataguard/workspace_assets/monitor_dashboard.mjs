@@ -27,9 +27,16 @@ export function groupHours(hours) {
   const bars = [];
   for (let i = 0; i < hours.length; i += 2) {
     const a = hours[i], b = hours[i + 1];
-    bars.push({ at: a.at, opened: a.opened + (b?.opened ?? 0), resolved: a.resolved + (b?.resolved ?? 0) });
+    const retired = (a.withdrawn || 0) + (a.amended || 0) + (b?.withdrawn || 0) + (b?.amended || 0);
+    bars.push({ at: a.at, opened: a.opened + (b?.opened ?? 0), resolved: a.resolved + (b?.resolved ?? 0),
+      ...(retired ? {retired} : {}) });
   }
   return bars;
+}
+
+export function incidentStatus(status) {
+  return {opened:"Открыт", resolved:"Устранён", withdrawn:"Основание утратило силу",
+    amended:"Изменена редакция"}[status] || "Статус уточняется";
 }
 
 const plural = new Intl.PluralRules("ru");
@@ -133,15 +140,20 @@ function coverage(items) {
 
 function activity(hours) {
   const bars = groupHours(hours);
-  const peak = Math.max(1, ...bars.flatMap(b => [b.opened, b.resolved]));
+  const keys = ["opened", "resolved"];
+  const showRetired = bars.some(b => b.retired);
+  if (showRetired) keys.push("retired");
+  document.getElementById("monitor-retired").parentElement.hidden = !showRetired;
+  const peak = Math.max(1, ...bars.flatMap(b => keys.map(k => b[k] || 0)));
   const chart = document.getElementById("monitor-activity");
   chart.replaceChildren();
   for (const [index, bar] of bars.entries()) {
     const end = new Date(Date.parse(bar.at) + 7200000);
-    const label = local(bar.at).slice(0, -3) + " – " + hour(end) + "\nОткрыто " + bar.opened + " · устранено " + bar.resolved;
+    const label = local(bar.at).slice(0, -3) + " – " + hour(end) + "\nОткрыто " + bar.opened + " · устранено " + bar.resolved
+      + (bar.retired ? " · снято по акту или новой редакции " + bar.retired : "");
     const slot = tip(node("div", "activity-slot"), label);
     const columns = node("div", "activity-columns");
-    for (const key of ["opened", "resolved"]) {
+    for (const key of keys) {
       const column = node("i", key);
       column.style.height = bar[key] ? (bar[key] / peak * 100) + "%" : "2px";
       if (!bar[key]) column.classList.add("zero");
@@ -150,14 +162,14 @@ function activity(hours) {
     slot.append(columns, node("span", index % 2 ? "minor" : "", hour(bar.at)));
     chart.append(slot);
   }
-  for (const key of ["opened", "resolved"]) {
-    document.getElementById("monitor-" + key).textContent = hours.reduce((n, point) => n + point[key], 0);
+  for (const key of keys) {
+    document.getElementById("monitor-" + key).textContent = bars.reduce((n, point) => n + (point[key] || 0), 0);
   }
 }
 
 export function renderOverview({ monitors, hours }) {
   document.getElementById("monitor-tip").hidden = true;
-  document.getElementById("monitor-charts").hidden = !monitors.length && !hours.some(h => h.opened || h.resolved);
+  document.getElementById("monitor-charts").hidden = !monitors.length && !hours.some(h => h.opened || h.resolved || h.withdrawn || h.amended);
   coverage(monitors);
   activity(hours);
 }
