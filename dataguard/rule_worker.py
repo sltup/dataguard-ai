@@ -7,7 +7,7 @@ import time
 from datetime import datetime, timezone
 from threading import Thread
 
-from . import custom_rules
+from . import custom_rules, regulatory_approval
 from .monitoring import confirmed_import, transition
 from .relational import SourceInputError
 from .table_source import SourceError
@@ -63,14 +63,16 @@ class RuleWorker:
         if profile["engine"] == "duckdb":
             version = confirmed_import(self.state.source_profile(group[0]["user_id"], profile))
         if version:
-            from .internal_calculations import method_current
+            from .finance_controls import method_current
             pending = []
             with self.state.transaction() as db:
                 db.execute("BEGIN IMMEDIATE")
                 for task in group:
                     if not self.current(db, task):
                         continue
-                    if task["confirmed_input"] == version and method_current(json.loads(task["spec"])):
+                    spec = json.loads(task["spec"])
+                    if (task["confirmed_input"] == version and method_current(spec)
+                            and regulatory_approval.current(db, spec)):
                         db.execute("UPDATE custom_rules SET next_at=? WHERE token=?",
                                    (time.time()+task["interval_seconds"], task["token"]))
                     else:
@@ -109,8 +111,11 @@ class RuleWorker:
             db.execute("BEGIN IMMEDIATE")
             for task, spec, result in zip(group, specs, results, strict=True):
                 if self.current(db, task):
+                    if not regulatory_approval.current(db, spec):
+                        result = dict(status="unknown", incomplete=True,
+                                      detail="Утверждена новая редакция. Проверьте условия и подтвердите замену.")
                     self.save(db, task, spec, result, finished)
-                    marker = version if result["status"] in ("pass", "breach") and not result.get("incomplete") else None
+                    marker = version if result["status"] in ("pass", "breach", "review") and not result.get("incomplete") else None
                     db.execute("UPDATE custom_rules SET confirmed_input=? WHERE token=?", (marker,task["token"]))
 
     @staticmethod
@@ -123,7 +128,14 @@ class RuleWorker:
             delay = min(86400, delay * 2 ** min(failures, 5))
         unknown = result["status"] in ("unknown", "error")
         conditions = {"rule_unavailable:" + token: unknown or result.get("incomplete",False)}
-        if spec.get("engine")=="finance" and spec.get("form") in ("links","reporting","internal"):
+        if spec.get("engine") == "finance" and spec.get("form") == "regulatory":
+            from .regulatory_monitor import SIGNALS
+            # A missing value or preliminary quarter cannot demonstrate recovery.
+            for code in SIGNALS:
+                detected = code in result.get("signals", ())
+                if detected or not (conditions["rule_unavailable:" + token] or result["status"] == "review"):
+                    conditions[code+":"+token] = detected
+        elif spec.get("engine")=="finance" and spec.get("form") in ("links","reporting","internal"):
             # Missing inputs cannot close an earlier discrepancy, including a one-unit difference.
             for key,code in (("rounding","report_rounding:"),("differences","report_difference:")):
                 if result.get(key) or not conditions["rule_unavailable:" + token]:

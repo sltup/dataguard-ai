@@ -11,8 +11,12 @@ export function confirmation(draft, answer, seconds) {
 
 export function reading(item) {
   const labels = {pass: "Соблюдено", breach: "Нарушение", error: "Ошибка чтения", paused: "На паузе",
-    pending: "Ожидает проверки", unknown: "Нет данных"};
-  if (item.form==="internal"||item.method?.revision) {
+    pending: "Ожидает проверки", review: "Нужна сверка", unknown: "Нет данных"};
+  if (item.form==="regulatory" || item.method?.authority) {
+    labels.pass="Условие выполнено";
+    labels.breach="Отклонение";
+    labels.unknown="Без оценки";
+  } else if (item.form==="internal"||item.method?.revision) {
     labels.pass="Расчёт подтверждён";
     labels.breach="Расхождение в расчёте";
     labels.unknown="Расчёт не подтверждён";

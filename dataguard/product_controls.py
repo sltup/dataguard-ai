@@ -158,7 +158,7 @@ def mpl_checks(db, raw, day, scope):
             pct = format(Decimal(100) * part / total, ".4f").rstrip("0").rstrip(".")
             summary = ("Предварительно. " if provisional else "") + (
                 f"Доля ≈ {pct}% при лимите {cap}%. " + ("Выше порога." if above else "В пределах порога."))
-        checks.append(dict(signal=signal, control_status=status, title=SEGMENTS[segment]+" · "+group[rule],
+        checks.append(dict(signal=signal, segment=segment, control_status=status, title=SEGMENTS[segment]+" · "+group[rule],
                            summary=summary, document="Решение ЦБ от 24.07.2026", clause="п. 1",
                            url=MPL_URL, next_step="Сверь состав группы и объёмы по 6993-У."))
     return checks, None

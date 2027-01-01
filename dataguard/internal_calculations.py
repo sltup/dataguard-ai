@@ -733,10 +733,18 @@ def forecast(profile,plans):
     for _,table,raw in plans:
         spec=json.loads(raw)
         case=spec["link"]
-        row=dict(case=case,day=spec["day"],summary=TITLES[case])
+        regulatory=spec.get("form")=="regulatory"
+        row=dict(case=case,day=spec["day"],summary=spec["summary"] if regulatory else TITLES[case])
         try:
-            result=run(profile,table,spec)
-            row.update({k:result[k] for k in ("status","incomplete","differences","detail")})
+            if regulatory:
+                from . import regulatory_monitor
+                result=regulatory_monitor.run(profile,table,spec)
+                row["regulatory"]=True
+                row["differences"]=result.get("differences",int(result["status"]=="breach"))
+            else:
+                result=run(profile,table,spec)
+                row["differences"]=result["differences"]
+            row.update({k:result[k] for k in ("status","incomplete","detail")})
         except Exception:
             row.update(status="unknown",incomplete=True,differences=0,
                        detail="Не удалось выполнить пробный расчёт. Проверьте состав листов.")

@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .custom_rules import extract, interpret
 from . import finance_controls as finance,reporting_scope
+from . import regulatory_approval, regulatory_archive, regulatory_policy
 from . import regulatory_corpus as corpus, rule_graph, rule_repeal, rule_timeline as timeline, support
 from .table_source import MAX_DISTRIBUTED_FIELDS, read_columns, rule_columns, source_cursor
 from .monitoring import MAX_INTERVAL, MIN_INTERVAL, credential_key
@@ -101,6 +102,12 @@ class ReportMap(Body):
     limit: int = Field(default=10,ge=1,le=25)
     offset: int = Field(default=0,ge=0,le=200000)
     snapshot: str | None = Field(default=None,pattern=r"^[a-f0-9]{64}$",repr=False)
+
+
+class RegulatoryReport(Source):
+    key: str = Field(min_length=1, max_length=280)
+    day: str = Field(min_length=10, max_length=10)
+    organization: str | None = Field(default=None, max_length=32)
 
 
 class FinancialReport(Source):
@@ -216,6 +223,7 @@ def install_rule_routes(app, server, owner, error):
     state = server.state
     setup_rules(state)
     support.install(app,state,owner,error)
+    regulatory_approval.install(app,state,owner,error)
 
     @app.get("/api/rules/history")
     def history(request: Request, day: str | None = None, known_at: str | None = None,
@@ -665,6 +673,44 @@ def install_rule_routes(app, server, owner, error):
         check_finance_source(request,user,body,stored)
         return result
 
+    @app.get("/api/rules/regulatory")
+    def regulatory_catalog(request: Request):
+        from . import regulatory_monitor
+        owner(request)
+        with state.transaction() as db:
+            additions = [card for card, _ in regulatory_approval.active(db)]
+        return regulatory_monitor.cards() + additions
+
+    @app.post("/api/rules/regulatory")
+    def regulatory_preview(request: Request, body: RegulatoryReport):
+        from . import regulatory_monitor
+        from .monitoring import confirmed_import
+        user, stored, profile = finance_source(request, body)
+        if body.key.startswith(regulatory_policy.PREFIX):
+            with state.transaction() as db:
+                item = regulatory_approval.lookup(db, body.key, body.day)
+            if not item or body.organization is not None:
+                raise error(409, "Нет утверждённой редакции на выбранную дату.")
+            spec = regulatory_policy.plan(item, body.day)
+        else:
+            spec = regulatory_monitor.plan(body.key, body.day, body.organization)
+        version = confirmed_import(profile)
+        if not version:
+            raise error(400, "Выберите локальный файл с подтверждаемой версией.")
+        with server.jobs.monitor_slot(user, profile, body.id) as acquired:
+            if not acquired:
+                raise error(409, "Подключение занято. Повторите проверку позже.")
+            result = finance.run(profile, body.table, spec)
+        check_finance_source(request, user, body, stored)
+        if version != confirmed_import(profile):
+            raise error(409, "Версия файла изменилась. Повторите проверку.")
+        spec.update(baseline=result.pop("baseline"), preview_input=version)
+        draft = {}
+        if result["checks"] and not result["incomplete"]:
+            draft = create_draft(user, body, stored, spec)
+        return dict(result=result, method=spec["method"], summary=spec["summary"], scope=spec["scope"],
+                    token=draft.get("token"), replacement=draft.get("replacement"))
+
     @app.post("/api/rules/finance")
     def finance_preview(request: Request, body: FinancialReport):
         user,stored,profile=finance_source(request,body)
@@ -753,8 +799,15 @@ def install_rule_routes(app, server, owner, error):
                 if key and not os.getenv(key):
                     raise error(409, "Для фоновой проверки задай переменную сервера " + key)
                 connection,table=rule["connection_id"],rule["table_name"]
-                if spec.get("engine")=="finance" and spec.get("form")=="internal":
-                    from .internal_calculations import method_current
+                if spec.get("engine")=="finance" and spec.get("form") in ("internal", "regulatory"):
+                    from .finance_controls import method_current
+                    if not regulatory_approval.current(db, spec):
+                        raise error(409, "Администратор обновил условие. Проверьте новую редакцию.")
+                    if action == "confirm" and spec["form"] == "regulatory":
+                        from .monitoring import confirmed_import
+                        version = confirmed_import(state.source_profile(user, json.loads(rule["profile"])))
+                        if not version or version != spec.get("preview_input"):
+                            raise error(409, "Файл изменился после предпросмотра. Сверьте результат заново.")
                     if not method_current(spec):
                         raise error(409,"Методика изменилась. Сравните редакции перед подтверждением.")
                     if action=="confirm":
@@ -808,6 +861,7 @@ def install_rule_routes(app, server, owner, error):
                        (enabled, interval, time.time(), "pending" if enabled else "paused", body.token))
             if action=="confirm":
                 timeline.edition(db,connection,rule["rid"],spec)
+                regulatory_archive.request(state, db)
             if enabled:
                 support.register(db,connection,table,rule["rid"],spec)
         return {"enabled": enabled}

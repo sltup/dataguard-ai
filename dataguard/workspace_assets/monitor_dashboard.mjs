@@ -385,6 +385,8 @@ export function incidentCategory(code) {
     accounting_findings: "Бухгалтерская сверка", budget_variance: "План-факт",
     source_unavailable: "Доступность", rule_unavailable: "Доступность",
     rule_breach: "Правило пользователя",
+    cbr_threshold: "Порог ЦБ РФ", cbr_review: "Сверка ЦБ РФ",
+    basel_advisory: "Ориентир Basel", regulatory_quality: "Качество данных",
     report_rounding: "Возможное округление", report_difference: "Сверка отчётности",
   })[String(code).split(":")[0]] || "Мониторинг";
 }

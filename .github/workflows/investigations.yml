@@ -11,6 +11,8 @@ permissions:
 jobs:
   reproduce:
     runs-on: ubuntu-latest
+    env:
+      DATAGUARD_ARCHIVE_OFFLINE: "1"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -37,6 +39,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_catalog_archive.py
       - run: python -m unittest discover -s tests -p test_knowledge.py
       - run: python -m unittest discover -s tests -p test_minfin_archive.py
+      - run: python -m unittest discover -s tests -p test_minfin_catalog.py
       - run: python -m unittest discover -s tests -p test_relations.py
       - run: python -m unittest discover -s tests -p test_act_search.py
       - run: python -m unittest discover -s tests -p test_property_search.py
@@ -74,6 +77,9 @@ jobs:
       - run: python -m unittest discover -s tests -p test_cbr.py
       - run: python -m unittest discover -s tests -p test_cbr_notes.py
       - run: python -m unittest discover -s tests -p test_regulations.py
+      - run: python -m unittest discover -s tests -p 'test_regulatory_*.py'
+      - run: python -m unittest discover -s tests -p test_budget_reference.py
+      - run: node --test tests/regulatory_monitor.test.mjs
       - run: python -m unittest discover -s tests -p test_finance_library.py
       - run: python -m unittest discover -s tests -p test_document_reader.py
       - run: python -m unittest discover -s tests -p test_product_controls.py

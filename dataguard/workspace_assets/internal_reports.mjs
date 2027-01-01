@@ -1,3 +1,4 @@
+import { sourceURL } from "./discovery.mjs";
 // The only locally generated files are server-provided synthetic examples.
 // Real ledgers stay in the authenticated sandbox and are never copied to the demo endpoint.
 const roles = {
@@ -41,10 +42,11 @@ export function showStoredMethod(parent,method,add) {
   }
   if (method.source) {
     const ref=add(details,"div","","edition-links");
-    const trusted=method.source.url===ov1Source;
+    const trusted=method.source.url===ov1Source ? ov1Source :
+      (method.authority ? sourceURL({url:method.source.url}) : null);
     const source=add(ref,trusted?"a":"span",method.source.locator);
     if (trusted) {
-      source.href=ov1Source;
+      source.href=trusted;
       source.target="_blank";
       source.rel="noopener noreferrer";
     }

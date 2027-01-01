@@ -61,6 +61,31 @@ def expand(key):
     return url
 
 
+def storage_key(url):
+    """Keep distinct publications when the ministry reuses a filename across months."""
+    if not public_file(url):
+        raise ValueError("Untrusted attachment")
+    location=url.removeprefix(SITE+"/common/")
+    if location.startswith("upload/library/"):
+        key=location.removeprefix("upload/library/").replace("/main/","/")
+    else:
+        key="legacy/"+location.removeprefix("img/uploaded/library/")
+    if expand(key)!=url:
+        raise ValueError("Noncanonical attachment")
+    return key
+
+
+def stored_path(folder,url):
+    """A URL-specific directory for new files, with no change to the original inbox."""
+    storage_key(url)
+    objects=folder/"objects"
+    parent=objects/hashlib.sha256(url.encode()).hexdigest()
+    path=parent/url.rsplit("/",1)[1]
+    if objects.is_symlink() or parent.is_symlink() or path.is_symlink():
+        raise ValueError("Unsafe object location")
+    return path
+
+
 def inventory(folder):
     inbox=folder/"inbox"
     listing=folder/"links.txt"
@@ -77,9 +102,12 @@ def inventory(folder):
         for key in bits[1:]:
             url=expand(key)
             name=url.rsplit("/",1)[1]
-            path=inbox/name
-            if (names.setdefault(name.casefold(),url)!=url or path.is_symlink()
-                    or not path.is_file() or not 1<=path.stat().st_size<=32*1024**2):
+            path=stored_path(folder,url)
+            if not path.exists():
+                path=inbox/name
+                if names.setdefault(name.casefold(),url)!=url:
+                    raise ValueError("Missing, ambiguous or unsafe attachment")
+            if (path.is_symlink() or not path.is_file() or not 1<=path.stat().st_size<=32*1024**2):
                 raise ValueError("Missing, ambiguous or unsafe attachment")
             yield CARD+bits[0],url,path
 

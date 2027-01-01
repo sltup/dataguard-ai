@@ -3,6 +3,8 @@ import { showPreview } from "./file_preview.mjs";
 import { setupOneCFiles } from "./one_c_files.mjs";
 import { setupOneC } from "./one_c_demo.mjs";
 import { openSchema, setupRules, setupCashXML } from "./custom_rules.mjs";
+import { setupRegulatory } from "./regulatory_monitor.mjs";
+import { setupUpdates } from "./regulatory_updates.mjs";
 import { setupFinance } from "./finance.mjs";
 import { setupInternalReports } from "./internal_reports.mjs";
 import { setupReportMap } from "./report_map.mjs";
@@ -65,6 +67,7 @@ const oneCFiles = setupOneCFiles(api);
 const atlas=setupAtlas({api,message});
 const basel=setupBasel(api);
 const rules = setupRules({ api, sourceLink, monitorTime, refreshMonitorList, message,atlas });
+const updates = setupUpdates({ view:document, api, monitorTime });
 const cashXML = setupCashXML(el("cash-xml"), el("cash-xml-result"), api);
 const investigations = setupInvestigations({ api, perform, message, submitAnalysis });
 const agentPanel = setupAgentPanel({
@@ -229,6 +232,7 @@ async function perform(task, pending = "Загружаю…") {
 
 function showAccount(username) {
   connectionRevision++;
+  updates.clear();
   atlas.clear();
   basel.clear();
   el("basel-open").hidden=!username;
@@ -406,6 +410,7 @@ function renderMonitorList(items) {
 
 async function refreshMonitorList() {
   if (!signedIn) return;
+  updates.refresh();
   clearTimeout(monitorListPoll);
   const revision = ++monitorListRevision;
   try {
@@ -1297,13 +1302,20 @@ function renderPsk(report) {
   }
 }
 
-const {reset:clearFinance} = setupFinance({
+const regulatory = setupRegulatory({
+  view:document, api, source:()=>activeMart, perform, refresh:refreshMonitorList
+});
+function clearFinance() {
+  regulatory.reset();
+  finance.reset();
+}
+const finance = setupFinance({
   view:document, api, source:()=>activeMart, perform, refresh:refreshMonitorList
 });
 
 function renderReport(report) {
   clearFinance();
-  el("finance-editor").hidden = selectedProfile()?.engine !== "duckdb";
+  el("reg-editor").hidden = el("finance-editor").hidden = selectedProfile()?.engine !== "duckdb";
   rules.open(activeMart, selectedProfile()?.engine, report.rule_columns ?? report.columns);
   el("report-title").textContent = report.mart.name;
   el("sample-explanation").textContent = [

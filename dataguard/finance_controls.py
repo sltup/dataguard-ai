@@ -178,7 +178,7 @@ def mapped_rows(rows, fields):
         yield projected
 
 
-def evaluate(rows, organization, form, day, *, baseline=None, fields=None):
+def evaluate(rows, organization, form, day, *, baseline=None, fields=None, selected=None):
     perimeter(organization, form, day)
     if form in reporting_scope.RUSSIAN_FORMS:
         rows=list(rows)
@@ -232,6 +232,10 @@ def evaluate(rows, organization, form, day, *, baseline=None, fields=None):
     results = {}
     failures = 0
     formulas_list = list(formulas(form))
+    if selected is not None:
+        formulas_list = [entry for entry in formulas_list if entry == selected]
+        if len(formulas_list) != 1:
+            raise ValueError("Условие больше не входит в эту редакцию формы.")
     shape = hashlib.sha256()
     # Existing previews of the cash-flow form used a different set of operands.
     if form == "flow":
@@ -330,7 +334,18 @@ def standards(profile,table):
         return dict(reporting_scope.summary(_counts(db,table,column)),marked=column is not None)
 
 
+def method_current(spec):
+    if spec.get("engine") == "finance" and spec.get("form") == "regulatory":
+        from .regulatory_monitor import current
+        return current(spec)
+    from .internal_calculations import method_current as internal_current
+    return internal_current(spec)
+
+
 def run(profile,table,spec):
+    if spec["form"]=="regulatory":
+        from .regulatory_monitor import run as regulatory_run
+        return regulatory_run(profile,table,spec)
     if spec["form"]=="internal":
         from .internal_calculations import run as reconstruct
         return reconstruct(profile,table,spec)
@@ -378,4 +393,4 @@ def _evaluate(rows,spec):
         from . import statement_monitor
         return statement_monitor.evaluate(rows,spec["organization"],spec["link"],spec["day"],baseline=spec.get("baseline"))
     return evaluate(rows,spec["organization"],spec["form"],spec["day"],
-                    baseline=spec.get("baseline"), fields=spec.get("fields"))
+                    baseline=spec.get("baseline"), fields=spec.get("fields"), selected=spec.get("selected"))

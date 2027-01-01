@@ -1,0 +1,1138 @@
+{
+  "BCP01": {
+    "changed": [],
+    "effective": "2024-04-25",
+    "page": 1341,
+    "paragraphs": 5,
+    "supplement_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "text_sha256": "7fc29476acaf3b85b53aca9ce1fa92379d5839ea09df9dee62db4ee0595d11a9",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/bcp/01/inforce/2024-04-25/published/2024-04-25"
+  },
+  "BCP02": {
+    "changed": [],
+    "effective": "2024-04-25",
+    "page": 1343,
+    "paragraphs": 21,
+    "supplement_sha256": "ed431b239ac3b75069dd94fb47c5cf55fb574dc1942edf56276f1fd558e8079f",
+    "text_sha256": "954523d314eb5b012064113ba6d2dab72f4e6538a1796c53f1d75b525c536bab",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/bcp/02/inforce/2024-04-25/published/2024-04-25"
+  },
+  "BCP10": {
+    "changed": [],
+    "effective": "2024-04-25",
+    "page": 1349,
+    "paragraphs": 1,
+    "supplement_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "text_sha256": "5804be4d5db0ce4a7b1994dc7cd53dd02756724ff5492724962ee5d3aeecd97e",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/bcp/10/inforce/2024-04-25/published/2024-04-25"
+  },
+  "BCP20": {
+    "changed": [],
+    "effective": "2024-04-25",
+    "page": 1353,
+    "paragraphs": 21,
+    "supplement_sha256": "dc1b926648d4b5b9f5b79abd7928215278ec2fd52a3fc6223eb93db024ac456c",
+    "text_sha256": "8fc666860ff7f3affbdb8fa879c08443b6484de3f746a88c711d2d14ac7d2c1b",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/bcp/20/inforce/2024-04-25/published/2024-04-25"
+  },
+  "BCP30": {
+    "changed": [],
+    "effective": "2024-04-25",
+    "page": 1360,
+    "paragraphs": 8,
+    "supplement_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "text_sha256": "3957b34733d34c774bbae3c2243889f97b2e54f51879157f262f3562555530d9",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/bcp/30/inforce/2024-04-25/published/2024-04-25"
+  },
+  "BCP40": {
+    "changed": [],
+    "effective": "2024-04-25",
+    "page": 1364,
+    "paragraphs": 67,
+    "supplement_sha256": "30c3fe3218f3b7dcf74649caf3f698514e1afd696c648afa7eb3c2af7efd3ffd",
+    "text_sha256": "6e5fc2490e0df5a59f1b4824cc7aeff59ecb4291e46639aaaf8895b2f697453f",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/bcp/40/inforce/2024-04-25/published/2024-04-25"
+  },
+  "BCP98": {
+    "changed": [],
+    "effective": "2024-04-25",
+    "page": 1416,
+    "paragraphs": 4,
+    "supplement_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "text_sha256": "0f0c39781f59a9454259cb93d5cba101d64ed951ccfa4ea3454d8fc0b6407064",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/bcp/98/inforce/2024-04-25/published/2024-04-25"
+  },
+  "BCP99": {
+    "changed": [],
+    "effective": "2024-04-25",
+    "page": 1419,
+    "paragraphs": 22,
+    "supplement_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "text_sha256": "562e4d184f3cf536143153faa77c693507e35bb831c5d87b170c47372316e1e5",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/bcp/99/inforce/2024-04-25/published/2024-04-25"
+  },
+  "CAP10": {
+    "changed": [
+      "CAP10.11",
+      "CAP10.16"
+    ],
+    "effective": "2019-12-15",
+    "page": 73,
+    "paragraphs": 26,
+    "supplement_sha256": "32dddad586ecedbe47be0fc10c62a11c03bb47d24fcd95efa9ab3e090fb92b09",
+    "text_sha256": "5ba32f977899df0adcaa3a8ce8f8e2255a3272bccd67c34cfbbc4e3b2a26ab76",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cap/10/inforce/2019-12-15/published/2020-06-05"
+  },
+  "CAP30": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 97,
+    "paragraphs": 34,
+    "supplement_sha256": "c0fe61f155aa45776c9ffd8604283066c6fb8cd2ca53e23b49dcf59da196042c",
+    "text_sha256": "6db481f245d4e0cd568a98d87d7bbf1fa0ee709b791d7482c17edb13709d4c11",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cap/30/inforce/2019-12-15/published/2019-12-15"
+  },
+  "CAP50": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 116,
+    "paragraphs": 14,
+    "supplement_sha256": "fd491f8bf81a3fec7d00fce75c261de3ded450f9da7d23a8ea9bfc4873f24cbc",
+    "text_sha256": "01a82d746053dad5d6ab1e669968eca90bdb3f060f6bbef35688f194c73f580e",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cap/50/inforce/2019-12-15/published/2019-12-15"
+  },
+  "CAP90": {
+    "changed": [],
+    "effective": "2020-04-03",
+    "page": 121,
+    "paragraphs": 19,
+    "supplement_sha256": "eb5a5294d194d8545d27a0d247cf2d68c231744d253cb26bafe6a2a273e0447e",
+    "text_sha256": "752d58455c8f3202c6d4e6dc94e76648368fb16bee2b5f47e962703dd133b474",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cap/90/inforce/2020-04-03/published/2020-04-03"
+  },
+  "CAP99": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 129,
+    "paragraphs": 14,
+    "supplement_sha256": "079cf8e7942d17d07556cd85354906d26cf37db908f22b13d5b46e1b0eebe57d",
+    "text_sha256": "bbdddc9ad54dc7ce359bb264ea24658ecc92cd9631bfc4009fc1f47e3e058818",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cap/99/inforce/2019-12-15/published/2019-12-15"
+  },
+  "CRE20": {
+    "changed": [],
+    "effective": "2026-11-30",
+    "page": 179,
+    "paragraphs": 110,
+    "supplement_sha256": "7f3f2973ab5b6cbe531edbfe547c1d85b1d4b47bae96f4a848826fe670bbd8e7",
+    "text_sha256": "419800be77c734cfa5ed942d457933a2a000d4933d901547d002d0d2a713de41",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/20/inforce/2026-11-30/published/2026-11-30"
+  },
+  "CRE21": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 218,
+    "paragraphs": 21,
+    "supplement_sha256": "d1c1adc2a10764a5a2d09b00c7abb3643e0a1908b4d2383370f033f98a226e71",
+    "text_sha256": "3e6dbd7faf9d4a95f408a212bb8efd81be150d7f1fb31f3a1e9bdbfa003f3c3b",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/21/inforce/2023-01-01/published/2020-03-27"
+  },
+  "CRE22": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 225,
+    "paragraphs": 84,
+    "supplement_sha256": "f1522a3d4bddd9ee0f436ca8230a3c62ba2199e121ba626479728bde5b7c60ef",
+    "text_sha256": "11a3174f8c34ed918e8ba995d8ba3a1a37cdafc39509bdb899da98ab2a3aa845",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/22/inforce/2023-01-01/published/2020-11-26"
+  },
+  "CRE30": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 250,
+    "paragraphs": 52,
+    "supplement_sha256": "5ca880b4998c7cfd4ac0fd705c05cb15258b27c40733b7247a8f5762cc8da8ba",
+    "text_sha256": "3a9ff85e8a6641f456f1e36c3e6d6fd00ad2fc4357316778adc4f34cee2e4b43",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/30/inforce/2023-01-01/published/2020-03-27"
+  },
+  "CRE31": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 263,
+    "paragraphs": 16,
+    "supplement_sha256": "495e628652befe604bb023ca88059ebc4ad2437373847e8f439a896da72853eb",
+    "text_sha256": "5569e531d98749db3de6737fa4f929ab6617d0c69c336bfeb961f6cc39b46209",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/31/inforce/2023-01-01/published/2020-03-27"
+  },
+  "CRE32": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 269,
+    "paragraphs": 67,
+    "supplement_sha256": "61ccbd4e966c5bb20eae7cab13318b8663c52b5ad842ec8fff9546cf80cec959",
+    "text_sha256": "c0d57eaa7a33d1c52844e4385de5e51cdd4dd711a7f0d2d15b730e60a6a75c14",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/32/inforce/2023-01-01/published/2020-03-27"
+  },
+  "CRE33": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 285,
+    "paragraphs": 16,
+    "supplement_sha256": "0b902cb9b04124520b2df1fd7fba8cb95fe23434f65efe42c542448dfadf6041",
+    "text_sha256": "40b828a176b4a970ef6cbc583c7de8d0cd874a30a2ba84801a44c45234a1c90c",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/33/inforce/2019-12-15/published/2022-12-08"
+  },
+  "CRE34": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 301,
+    "paragraphs": 12,
+    "supplement_sha256": "fc4d5453d3f5e10c49756dd404b468e4f1a88c2028dc96b979de5717a4cbabe0",
+    "text_sha256": "3e35cc2c119aab0770ffe102b82fdc5cab22fafc8287c20c50d1de838634d9d6",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/34/inforce/2023-01-01/published/2020-11-26"
+  },
+  "CRE35": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 307,
+    "paragraphs": 9,
+    "supplement_sha256": "318a4103e2485a93c08a65f29b9f4ebc6759f8bdd905200684814de41df514b0",
+    "text_sha256": "6a3d336ab6824db424eadb5127f3c3d3708dd22ae236b8c6a801e2ad9c145ff8",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/35/inforce/2023-01-01/published/2020-03-27"
+  },
+  "CRE36": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 310,
+    "paragraphs": 148,
+    "supplement_sha256": "e6cb2bbc54c5c51a62a01b1d55d21d724c9ca7103e9ccb816ea9f14ef2fe2c15",
+    "text_sha256": "a47e26e645635476fb26dc4d50e1d30cd701095e9b266081f48bf7cb2e49ca72",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/36/inforce/2023-01-01/published/2022-12-08"
+  },
+  "CRE40": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 348,
+    "paragraphs": 165,
+    "supplement_sha256": "b30cf45b6905db5e1e2faaa08251c48414ae53e74346f897b70cfb48bd89defa",
+    "text_sha256": "0b0b661d2d95614522e60c477bb62cbc8fe4d1ea192a1237408320de10812e7b",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/40/inforce/2023-01-01/published/2020-11-26"
+  },
+  "CRE41": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 392,
+    "paragraphs": 22,
+    "supplement_sha256": "439b2f225125f3607c31d4a06883629851af212ed699c49719d02f612e1c2ebc",
+    "text_sha256": "56a1994d9563d50865b02f7d8aa3db52f847f274354efc64811587c1f709f4b4",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/41/inforce/2019-12-15/published/2019-12-15"
+  },
+  "CRE42": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 397,
+    "paragraphs": 14,
+    "supplement_sha256": "701064c2dfdf39a31534b02b6e0122cdeaff7330d9b6cc630622b11535e6849f",
+    "text_sha256": "eed69c8fa3756fb432187be2d7edcd642896903b3dd16c27d20275ff3f482c1d",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/42/inforce/2023-01-01/published/2023-01-01"
+  },
+  "CRE43": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 404,
+    "paragraphs": 4,
+    "supplement_sha256": "12fde3ff40128f269937d839dab19cc98fcb3daedf64ff860cf7fa739ce1f848",
+    "text_sha256": "1f06ae55214d67fb0d01b48f862362a2c0cc1f469583600d2b8ba046db4913a1",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/43/inforce/2019-12-15/published/2019-12-15"
+  },
+  "CRE44": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 408,
+    "paragraphs": 29,
+    "supplement_sha256": "7c39d28e182b8ff32f468e4d89782027508bfa3d7551f18e14410599591be942",
+    "text_sha256": "c515a211dd05788a39063c4846c97a27ec6ca2a36fed9d6b1e66f70aecb3286d",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/44/inforce/2023-01-01/published/2020-03-27"
+  },
+  "CRE45": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 417,
+    "paragraphs": 7,
+    "supplement_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "text_sha256": "4b4107af82e2b3b34321a34b754ede681de54555cfd019265ebcdf4f0df5962c",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/45/inforce/2023-01-01/published/2020-11-26"
+  },
+  "CRE50": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 420,
+    "paragraphs": 36,
+    "supplement_sha256": "44aea128af752e94a6999ddff2f7df26a390dc4f51eeeb79fff36916db6bf595",
+    "text_sha256": "e8a5497c90b232dd980d21822c3eacdc19df432feff40786c3a7b0c721bdeaca",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/50/inforce/2019-12-15/published/2024-07-05"
+  },
+  "CRE51": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 427,
+    "paragraphs": 17,
+    "supplement_sha256": "9a28f4cda6059c11a79fe655108b80b17608c1e221d9751610bd80a7635ed006",
+    "text_sha256": "851bb5256cf0abb3e586f866a3ce920edb53d4010656c6e3169a20df09c44e02",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/51/inforce/2023-01-01/published/2020-03-27"
+  },
+  "CRE52": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 434,
+    "paragraphs": 77,
+    "supplement_sha256": "bbf3d2a45e985ee538e142505c48a5c2261eae9a54e77234458a8866dd2a469e",
+    "text_sha256": "72fbb0121e28b726c808835c31c1a0ef0d78ce463124fbbea2803d49d9916254",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/52/inforce/2023-01-01/published/2020-06-05"
+  },
+  "CRE53": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 463,
+    "paragraphs": 71,
+    "supplement_sha256": "983e6de9f2b207ff2cada1e009e9e3268b3d3e93f53483e12f1c1244970087ad",
+    "text_sha256": "65ed8c0126d19e92489bb55b19e761e509125228ac16d08548c1b8dcb71940a8",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/53/inforce/2023-01-01/published/2020-06-05"
+  },
+  "CRE54": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 483,
+    "paragraphs": 42,
+    "supplement_sha256": "449aab3130626927cc992c4f8aaca3254ef06b8737c891cc626bfab584cc82ca",
+    "text_sha256": "d2471e0999807456b19fceedf20bcd57baf503964229f0440e37f0b0406bc91c",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/54/inforce/2023-01-01/published/2020-03-27"
+  },
+  "CRE55": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 495,
+    "paragraphs": 4,
+    "supplement_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "text_sha256": "ca3c953d0f74d544687b47dae68c821a3f2b0ac7d71d4f613fcdcc1bb6f2350c",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/55/inforce/2023-01-01/published/2023-12-14"
+  },
+  "CRE56": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 497,
+    "paragraphs": 13,
+    "supplement_sha256": "030ff815ea6908ffb1c5affa4bfd3ee21dcc83ed275e9f70008da02ffd96049a",
+    "text_sha256": "20b07fa5d64ba9eb649a9960c7a9354a82b62e671847b63263d4addefadec7d8",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/56/inforce/2023-01-01/published/2021-07-01"
+  },
+  "CRE60": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 502,
+    "paragraphs": 20,
+    "supplement_sha256": "0ca7c9236477a6d3ad4b53b7ed202c062d41f656c382e3ecda0305ffb6af9bdd",
+    "text_sha256": "7b623635cc8cbf72b47aa3d7382fd035a99431b4b4f1cd3fb96022861fd0beff",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/60/inforce/2023-01-01/published/2020-03-27"
+  },
+  "CRE70": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 509,
+    "paragraphs": 12,
+    "supplement_sha256": "01725f32f8be119bbd1e1796ec45674bd3cc60cb2915d3fb9cb1ad29219f759a",
+    "text_sha256": "b52452c3ffb8e921a5d70ea5135a4f27d59f4a52bf61a3ce99a0da8de70f9869",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/70/inforce/2019-12-15/published/2019-12-15"
+  },
+  "CRE90": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 513,
+    "paragraphs": 3,
+    "supplement_sha256": "051faf819abc31b5a7583739622897215cd474aa637fc047d4955540d420f491",
+    "text_sha256": "05afeb2e26e5f85fb4287fa2eac733d4583033a37b99c3ccba3d29a52b1b6500",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/90/inforce/2023-01-01/published/2020-03-27"
+  },
+  "CRE99": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 515,
+    "paragraphs": 133,
+    "supplement_sha256": "11490b407a8ef768e1d2e37b09e5e1391b3679c9dc8ec88ae5d7670314375feb",
+    "text_sha256": "202cf8adb03f2cb80673e9fbb68ba37dbe9e9dde75a4e1d82fe261717102a9c2",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/cre/99/inforce/2023-01-01/published/2020-03-27"
+  },
+  "DIS10": {
+    "changed": [],
+    "effective": "2027-01-01",
+    "page": 1132,
+    "paragraphs": 30,
+    "supplement_sha256": "ba9972f0c22d6902df59b765bfc3775f8797dff496cda7e8c05091611eb54d93",
+    "text_sha256": "729da4d26051bdfb3c3d8a6dff729a6a6f5c039ec17f2450e44ecd66a74bd40b",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/dis/10/inforce/2027-01-01/published/2024-07-17"
+  },
+  "DIS20": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 1139,
+    "paragraphs": 5,
+    "supplement_sha256": "a13e8bccc69aa786d9592c54f979e4d51c0f22c974e3205e6347f6e044bf0e55",
+    "text_sha256": "9a7c68d053a0df305bbc9e2db89e04986e349afc51a8a1fea4d7863bbeee3791",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/dis/20/inforce/2023-01-01/published/2020-03-27"
+  },
+  "DIS21": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 1152,
+    "paragraphs": 2,
+    "supplement_sha256": "50bd73d9eb2858273ab6d94a36b4db700539d400465b96ba14b64f08f0003537",
+    "text_sha256": "e1a72c1b4ded6675ebd22af41f23a76fc8e77cd8f07d32c8921d8c759557d4ae",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/dis/21/inforce/2023-01-01/published/2020-11-26"
+  },
+  "DIS25": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 1159,
+    "paragraphs": 5,
+    "supplement_sha256": "c9ae45c5433d39734818e8a58381721be46540d897839ca876b761535640ae0b",
+    "text_sha256": "b5bb6b3ce4156997ed04de7e85274293b94065f8fcf299fe467afdf394ce97e4",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/dis/25/inforce/2019-12-15/published/2019-12-15"
+  },
+  "DIS26": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 1193,
+    "paragraphs": 2,
+    "supplement_sha256": "701e21d4047825972cf8929cd1894b25eabb93925efa2f2061fff353108d7b02",
+    "text_sha256": "a8b18863722d754911923dd8e4dd60f179b2bb68d2be1e48b5cfed4ee71e32cc",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/dis/26/inforce/2023-01-01/published/2020-03-27"
+  },
+  "DIS30": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 1197,
+    "paragraphs": 4,
+    "supplement_sha256": "2e6b648d5d3bdf197ace950ae167d33392c92f0650ca5cce6f5fc31b45359325",
+    "text_sha256": "7c3ca4ea18675c4c96063dbd2e9cdab745daf3eb974b2ce3cd869e56fe2bcc8d",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/dis/30/inforce/2019-12-15/published/2019-12-15"
+  },
+  "DIS31": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 1207,
+    "paragraphs": 3,
+    "supplement_sha256": "8469cee6fb1bac7030308763e5ab397b2545b483038fe1110cd0150a7af70764",
+    "text_sha256": "7a1eb75f1e16f370e872b796973f093c893bd627a45d5abf965225bce85d69fa",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/dis/31/inforce/2023-01-01/published/2020-03-27"
+  },
+  "DIS35": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 1210,
+    "paragraphs": 4,
+    "supplement_sha256": "30fb39f2c79ce88012e6194d69209a781ab697635d36cb6b51fea09b1299b371",
+    "text_sha256": "7868373ded2df8dbad43470e124a4e6e1d79a55203c81483de393ca9a9b41865",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/dis/35/inforce/2019-12-15/published/2019-12-15"
+  },
+  "DIS40": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 1217,
+    "paragraphs": 2,
+    "supplement_sha256": "15a6774c6c5e9b9fc94733cf18008ac95c82cc592c048886644f14d24cbb2367",
+    "text_sha256": "2bec1935c35bc618d06e19e98a8b16d5c7769f5828eeae9dddf2a479a08a7966",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/dis/40/inforce/2023-01-01/published/2020-03-27"
+  },
+  "DIS42": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 1243,
+    "paragraphs": 2,
+    "supplement_sha256": "58d9f6b26801e115b5f561ed0407c3d74228c3e5e22104a43c96e6c263e97403",
+    "text_sha256": "57ca6a6d45987c02a31f911add891f73b9b57c6cb32bd998de3f552c8d2fffc5",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/dis/42/inforce/2023-01-01/published/2020-03-27"
+  },
+  "DIS43": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 1256,
+    "paragraphs": 3,
+    "supplement_sha256": "e4413c1265e34436af39ad1488220167133bc1fc10700730ec6a09491c568007",
+    "text_sha256": "8d55974fdb7ff4c8e6b3de1888dc6ccb9e167ebcb0a65da07afc0cf7b62ddca3",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/dis/43/inforce/2019-12-15/published/2019-12-15"
+  },
+  "DIS45": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 1263,
+    "paragraphs": 3,
+    "supplement_sha256": "103e2678b3cc231407d64fcffe5e283f1f21a9211df57df3397a15b6fcdd8243",
+    "text_sha256": "43f799f6d0e06dfbad68697a48b5a2eddc565f57574d85ccb328fe66ac3f7647",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/dis/45/inforce/2023-01-01/published/2021-11-11"
+  },
+  "DIS50": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 1270,
+    "paragraphs": 2,
+    "supplement_sha256": "2be080865fc5016321025f857ed58dac4732f1b99a9bbc242dd7c24db2d10a98",
+    "text_sha256": "563a77781ef39ba68265b6720c1b57e49d97cf74823e7c0272791e4899571e1c",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/dis/50/inforce/2023-01-01/published/2021-11-11"
+  },
+  "DIS51": {
+    "changed": [],
+    "effective": "2027-01-01",
+    "page": 1279,
+    "paragraphs": 1,
+    "supplement_sha256": "5481ac5683ddd99dfc0b73330c5eda71a60f2c1e57c4b057f8bd4877a0e2d667",
+    "text_sha256": "6ff0cc92c3011dc3eea0f10f2a1bf343c68e4827f00679f493c01981a22e3df2",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/dis/51/inforce/2027-01-01/published/2023-11-08"
+  },
+  "DIS55": {
+    "changed": [],
+    "effective": "2026-01-01",
+    "page": 1285,
+    "paragraphs": 1,
+    "supplement_sha256": "6d8791b81b5c0a2f46236e6ab56987a66f79ea4f9a213e6a4a122ded6c03809f",
+    "text_sha256": "8e612ead7257a4b987ee29260d183892b33e07c3cfb207b0bba3fc45b6e9411b",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/dis/55/inforce/2026-01-01/published/2024-07-17"
+  },
+  "DIS60": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 1291,
+    "paragraphs": 1,
+    "supplement_sha256": "60b816afa3a01d7e854d8e9b61ddbe2789aeff1684140e24e636e5bdbaa8a81f",
+    "text_sha256": "72a6939f26c7da975a1a9d75aa975f143e46973c98ecc28a30df28a11ef111ce",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/dis/60/inforce/2023-01-01/published/2020-03-27"
+  },
+  "DIS70": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 1299,
+    "paragraphs": 6,
+    "supplement_sha256": "71171dbcb3cef1a6746cf227baf043ca8f2a28ab4a98d121c8e1dff691de1858",
+    "text_sha256": "f7702496a579f72f738f395392e1c2f4aebadb7595417f150b9c1b2b2bd67e47",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/dis/70/inforce/2019-12-15/published/2019-12-15"
+  },
+  "DIS75": {
+    "changed": [],
+    "effective": "2027-01-01",
+    "page": 1304,
+    "paragraphs": 3,
+    "supplement_sha256": "97c9638bb02b81f540f96e3b0cb243986d828f3d0315467ba7248b70abcc2297",
+    "text_sha256": "1928ee5c340ce3bd8050e20bc30c64d7ebdc6d6fbbff3d59ba5116b25e70afa2",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/dis/75/inforce/2027-01-01/published/2023-11-08"
+  },
+  "DIS80": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 1310,
+    "paragraphs": 2,
+    "supplement_sha256": "9060a0b9b94c48c7a21a77e9063e8dafbc6eec71f1a53c28d2504557395ac1cb",
+    "text_sha256": "41c247dc7f20cf19a11a6f2f48474a61b1c138f4300f0f4bcd3e113f5c2d8037",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/dis/80/inforce/2023-01-01/published/2020-03-27"
+  },
+  "DIS85": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 1321,
+    "paragraphs": 2,
+    "supplement_sha256": "d9f389df9b83ef2380bb74daa8c7a865c8d08bdf1a9f74070955cb258803ed8a",
+    "text_sha256": "7a3c9bcaaa3471206c375f47d315c4d0abd465073b2bba903c36967878320415",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/dis/85/inforce/2019-12-15/published/2019-12-15"
+  },
+  "DIS99": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 1334,
+    "paragraphs": 5,
+    "supplement_sha256": "96f01ef2e0730afd80a7e860010ae5446c88a2d07b4f628af4b9af14fd9a8368",
+    "text_sha256": "99322c15e1760f5cd788ff7870e1e36b8b8ef107aa01ed41047f9a7f4f4cc78c",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/dis/99/inforce/2023-01-01/published/2021-11-11"
+  },
+  "LCR10": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 817,
+    "paragraphs": 9,
+    "supplement_sha256": "aa04d68cdd965913d35befbf3566e503d64c5bc32b49fafde9424b7bacf4fe54",
+    "text_sha256": "52e9df8410fd7980540ca909dfd70f025fe26254bf509db5e04fbe7ad7bd0c1d",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/lcr/10/inforce/2019-12-15/published/2019-12-15"
+  },
+  "LCR20": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 821,
+    "paragraphs": 8,
+    "supplement_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "text_sha256": "32320a517290f20569fd0d656e912fae651584d2866fdf034087d91e533af752",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/lcr/20/inforce/2019-12-15/published/2022-12-08"
+  },
+  "LCR30": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 825,
+    "paragraphs": 47,
+    "supplement_sha256": "0736206b6dadf711ea6f28d544df064745ceff9cb56c9c2ba61bdf4fd4f7e9cd",
+    "text_sha256": "6bfce9c2f0e559fa11ca76446d7c65c1312ec8d62f9a5378cb276d03368398a1",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/lcr/30/inforce/2019-12-15/published/2020-06-05"
+  },
+  "LCR31": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 843,
+    "paragraphs": 61,
+    "supplement_sha256": "cdd97df6dd6b3dbd4cca450394143679cb8767bdada383d5a0b1dda9ad6bfc22",
+    "text_sha256": "72b4b7f97f8c9611c1b9940225833ea632629ebd4dc8ba29f3e5b7853634c555",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/lcr/31/inforce/2019-12-15/published/2019-12-15"
+  },
+  "LCR40": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 863,
+    "paragraphs": 93,
+    "supplement_sha256": "9eb84c7f28de0142f2ce0fc2e54f25d9e5a02bd15ffcae9936fc5c0639fd49fe",
+    "text_sha256": "faf44eaac23feadb580c08ecdc63e275903078ab020e2f932137a8a629072cd9",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/lcr/40/inforce/2019-12-15/published/2023-03-30"
+  },
+  "LCR90": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 899,
+    "paragraphs": 2,
+    "supplement_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "text_sha256": "c88c0e824c09cac80a1c7774a55657c689fceed80e206bcdee8bf66237f3590d",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/lcr/90/inforce/2019-12-15/published/2019-12-15"
+  },
+  "LCR99": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 901,
+    "paragraphs": 1,
+    "supplement_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "text_sha256": "5e11ab6aa27a4bed9e0270236a39fe2511d5dd8bb424f33f2bb9f41ca7a7dd58",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/lcr/99/inforce/2019-12-15/published/2019-12-15"
+  },
+  "LEV10": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 785,
+    "paragraphs": 2,
+    "supplement_sha256": "146a23312a4bacf25e1e410b21d6600ad4181bd351420bad263f66475716d794",
+    "text_sha256": "aed040aa7803e1a128886fb9a803249324fa1771c4da1c75bb3ad4e9cbd4b651",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/lev/10/inforce/2023-01-01/published/2020-03-27"
+  },
+  "LEV20": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 787,
+    "paragraphs": 7,
+    "supplement_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "text_sha256": "15cb84066d9648436f86b4ae4b586a8d3c18c72192945e98044aaed52e8f5088",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/lev/20/inforce/2023-01-01/published/2020-03-27"
+  },
+  "LEV30": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 790,
+    "paragraphs": 56,
+    "supplement_sha256": "3a5eaa158fe2afde66fd509698c82c768b42ff590a29f202a401bb0b777d4696",
+    "text_sha256": "310a67edba61b371484856105d475ccb3a875efd2a8b5967ded2fac3f0ffedce",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/lev/30/inforce/2023-01-01/published/2020-03-27"
+  },
+  "LEV40": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 811,
+    "paragraphs": 5,
+    "supplement_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "text_sha256": "39b2a27ccdc59e052e0f8c48df9500743f35c2d94024731dd342f6a075f73d59",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/lev/40/inforce/2023-01-01/published/2020-03-27"
+  },
+  "LEV90": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 814,
+    "paragraphs": 2,
+    "supplement_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "text_sha256": "a6c56232162ac43f7ea23c7cb2dd24e41c205d36b97c9c4078776b473b6192f4",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/lev/90/inforce/2023-01-01/published/2020-03-27"
+  },
+  "LEX10": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 937,
+    "paragraphs": 18,
+    "supplement_sha256": "a1e53bec9ce5101efd896853381b363337cf5a77073bc83ab335a9447c7c82ef",
+    "text_sha256": "521b5f95c1a3bf2433ac11256bffaf319ca351adebfc0715a079242ed119801b",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/lex/10/inforce/2023-01-01/published/2020-03-27"
+  },
+  "LEX20": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 942,
+    "paragraphs": 4,
+    "supplement_sha256": "78b851122ad4051212db9be924bbfdfbd6145091b78ba5dcf5b9d8b74ae7dee3",
+    "text_sha256": "a94e808ce946b8d8d6e53e407c4832ea5c1b78772f3b4ef27e9694ef8157d4b5",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/lex/20/inforce/2019-12-15/published/2019-12-15"
+  },
+  "LEX30": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 944,
+    "paragraphs": 59,
+    "supplement_sha256": "f986d5dbc870f99867a799255ed51a74c83656db3f5b9fdac1f615d6db9232c9",
+    "text_sha256": "b9fa3c719d8af27377bc63f1848a57f5bc03f84a15b5a442062c8cfa3feca066",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/lex/30/inforce/2023-01-01/published/2020-03-27"
+  },
+  "LEX40": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 957,
+    "paragraphs": 3,
+    "supplement_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "text_sha256": "1d66329421bd5e067f1d28bff7511cb033de451971080b4489bbdd685fdce511",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/lex/40/inforce/2019-12-15/published/2019-12-15"
+  },
+  "MAR10": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 549,
+    "paragraphs": 35,
+    "supplement_sha256": "0f1af1e4202b4a150b60013e6f535ed436eb754c2713f4434a471f3c76cbbdde",
+    "text_sha256": "809037982705bdb74480c84157e67acebcb21f798de98f55f093b251cc3d7b1f",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/mar/10/inforce/2023-01-01/published/2020-03-27"
+  },
+  "MAR11": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 555,
+    "paragraphs": 9,
+    "supplement_sha256": "186db00a355beed88c0831032d1f8a50f3f8230b7f1b9c003282dbe1e0afd92b",
+    "text_sha256": "d3295ece07ada348e7cc2b41342eeb72d69f33e3fa31310e99d12f21011e927f",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/mar/11/inforce/2023-01-01/published/2020-03-27"
+  },
+  "MAR12": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 560,
+    "paragraphs": 6,
+    "supplement_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "text_sha256": "ba1f9b621f41354a1733233ca455682651a1e36ff59e8fd9e059cf59a8e5dc3b",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/mar/12/inforce/2023-01-01/published/2020-03-27"
+  },
+  "MAR20": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 564,
+    "paragraphs": 5,
+    "supplement_sha256": "a6a8cb8b1d2652b8c139fff174f033c74493b48ce5f614501540fbbf6836071e",
+    "text_sha256": "49dcddc9d406cefb299eca89e75a7c9fedf37fc79d5ef4823d97b94203c352d2",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/mar/20/inforce/2023-01-01/published/2020-03-27"
+  },
+  "MAR21": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 567,
+    "paragraphs": 101,
+    "supplement_sha256": "e1429a8734b6ecc963ad198be42d1fab2d750739ef2ccf5200c3deadb8ecc4cc",
+    "text_sha256": "af2c69293c398028ca018911723bce1e18366186a0770b022b850b07e6293416",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/mar/21/inforce/2023-01-01/published/2026-03-23"
+  },
+  "MAR22": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 619,
+    "paragraphs": 45,
+    "supplement_sha256": "d41d30ddaded9fcd529c314e002d56ad1cb4a6eff0c551afa8908bde627be0a7",
+    "text_sha256": "81defbdac1e9ac02596ee2d4114b9a7f053fa25dab26edc62d21128788e26d92",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/mar/22/inforce/2023-01-01/published/2020-03-27"
+  },
+  "MAR23": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 634,
+    "paragraphs": 8,
+    "supplement_sha256": "ce1a7e17ad5eb2db9684626d1c2e6b966fbafc08e8012706bdb51b6d36606543",
+    "text_sha256": "31bbfbb02e024b4b4259cd41cc9073f6aa39fa05e5aefec8f161cf6ea8cac3d8",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/mar/23/inforce/2023-01-01/published/2020-03-27"
+  },
+  "MAR30": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 638,
+    "paragraphs": 23,
+    "supplement_sha256": "50b26aeb3703c52b2db25ab48ac9a9e316e7e28fd147671b0f70f669e6b41d6b",
+    "text_sha256": "d60dde85281539a0e4bc94c781b33d7030947054cf2d1024ed36ce589e0e461f",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/mar/30/inforce/2023-01-01/published/2024-07-05"
+  },
+  "MAR31": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 646,
+    "paragraphs": 26,
+    "supplement_sha256": "caa19fffe58af897cbbe00a682211b515369ce1558a2f879458cde476220a6fb",
+    "text_sha256": "d912290558d7d9ceedd8464df5f5158ae6f4f40a3a6a834cd5d46890c6a2cc26",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/mar/31/inforce/2023-01-01/published/2020-06-05"
+  },
+  "MAR32": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 658,
+    "paragraphs": 45,
+    "supplement_sha256": "df6f8f5ceed5d70828ea257c34df50fdd14bc12e5d98427b561e9e8e94ad146f",
+    "text_sha256": "336e9011b6d12d53663e9153170f328e732004a90eddff26f256d2ad19cf3885",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/mar/32/inforce/2023-01-01/published/2020-03-27"
+  },
+  "MAR33": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 669,
+    "paragraphs": 46,
+    "supplement_sha256": "f4198c70217bb3e981c40386bd278b0e5960f3e48f23089ea404a369905441b5",
+    "text_sha256": "e40c17de82f7bff69841946eac71dd80c8bb5f84173c473ae1fc64bacb4d9113",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/mar/33/inforce/2023-01-01/published/2020-06-05"
+  },
+  "MAR40": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 687,
+    "paragraphs": 86,
+    "supplement_sha256": "6a94eaf1ec00f155240ca32e3881865feea9b7694e0d60447fc8e86f1a2b9fbf",
+    "text_sha256": "088d8c30cd2197eb2f6a2d3154e9adc8bd5424043cbec05713adf68badc42f92",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/mar/40/inforce/2023-01-01/published/2024-07-05"
+  },
+  "MAR50": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 722,
+    "paragraphs": 77,
+    "supplement_sha256": "858bc6344da7bb93737a2eb77e6aa6ffaca3a5493fa2f21bef54a646ea2750f1",
+    "text_sha256": "2454773f55fad3013a795c49dafadb893f3198022d3f0cec3b72b08df0f05d26",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/mar/50/inforce/2023-01-01/published/2020-07-08"
+  },
+  "MAR90": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 751,
+    "paragraphs": 1,
+    "supplement_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "text_sha256": "1435844d5f14b10e77c6aa633e87ce41f0e65454180fc8ef8ab6011d89cdd66c",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/mar/90/inforce/2023-01-01/published/2020-03-27"
+  },
+  "MAR99": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 753,
+    "paragraphs": 22,
+    "supplement_sha256": "7958f8a3cf0a27bc58c3795b54a48942c7ee1eeeba12f5a06e2984ce059b3edd",
+    "text_sha256": "abc4dfe58e9f061e558968b803e43239a00828062a85866dfaa950d53181745f",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/mar/99/inforce/2023-01-01/published/2020-03-27"
+  },
+  "MGN10": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 960,
+    "paragraphs": 16,
+    "supplement_sha256": "f8464acaeeae350f793c9da2f66b8405652edff313b6c703c25e492a71bccb20",
+    "text_sha256": "2587f67a680df9cf6f4a79687c434eec12a20be8e08071e7433599958dd9707f",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/mgn/10/inforce/2019-12-15/published/2019-12-15"
+  },
+  "MGN20": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 966,
+    "paragraphs": 44,
+    "supplement_sha256": "b701766ccbbd98e5b204ab0676c3c1cec45806e4180c2fc3f1d34e6b99d8b679",
+    "text_sha256": "19a5a8cf9fe1a16e83736ec62743b2b785985f62308baeb28e3fb985d2eb79f6",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/mgn/20/inforce/2019-12-15/published/2019-12-15"
+  },
+  "MGN90": {
+    "changed": [],
+    "effective": "2020-04-03",
+    "page": 980,
+    "paragraphs": 7,
+    "supplement_sha256": "4d778b1b6876e9cd8a7a1d30b9eba30941c739c7d0e2e5bb5378b5903d6b5640",
+    "text_sha256": "ee6ef372df25e79171f642328be8a655c76e75dbb40a9964f28e10cc34be43ed",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/mgn/90/inforce/2020-04-03/published/2020-04-03"
+  },
+  "NSF10": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 908,
+    "paragraphs": 6,
+    "supplement_sha256": "a4117519447633ac0a10171cf64618c58c1386d601340bd5b022d151403074ad",
+    "text_sha256": "5f30b6de8604fb9c4c71a0846e8a0bc1b14c6f294be35b47af078b55c9d1723b",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/nsf/10/inforce/2019-12-15/published/2019-12-15"
+  },
+  "NSF20": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 911,
+    "paragraphs": 3,
+    "supplement_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "text_sha256": "12197bc5070a1f12fdbf89af766d089a57f9f69798baa6d13837c64ce2ccee00",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/nsf/20/inforce/2019-12-15/published/2019-12-15"
+  },
+  "NSF30": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 913,
+    "paragraphs": 37,
+    "supplement_sha256": "3ec403902112be124ffa41bb4b67d99b99ddd8afb0a5539b060610fb70c2e704",
+    "text_sha256": "feff1cae5d872a147ed2f20242790c9a5b816991962f400606e687b1862b0d5b",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/nsf/30/inforce/2019-12-15/published/2024-07-05"
+  },
+  "NSF99": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 931,
+    "paragraphs": 6,
+    "supplement_sha256": "6dd0086e2a1cd1cc8855081b40119be1fb36ba2c9637fe865386ed3a4d420ee6",
+    "text_sha256": "5ee7e7f70fc481a3a15fda7c2d5c59560d981e210e06de78dd46cfcc3fd3efc9",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/nsf/99/inforce/2019-12-15/published/2019-12-15"
+  },
+  "OPE10": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 763,
+    "paragraphs": 6,
+    "supplement_sha256": "eb1313054141e00c775ac7f9de2e24eaf2f476064dcbe3f057aab0f9d2960a5a",
+    "text_sha256": "37624bbfd3d18fa52c713272314b6a8419729f62147260a398beefb9156d173c",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/ope/10/inforce/2023-01-01/published/2024-07-05"
+  },
+  "OPE25": {
+    "changed": [
+      "OPE25.10",
+      "OPE25.26",
+      "OPE25.28"
+    ],
+    "effective": "2027-01-01",
+    "page": 769,
+    "paragraphs": 35,
+    "supplement_sha256": "4fdf3559986c8455895157effec126aa0cdded716fe39a0a8938d4908b1b597d",
+    "text_sha256": "90f55f023e43783fdc9d7edab8fb155a6e941faf754c362243aaae5bf5f290b1",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/ope/25/inforce/2027-01-01/published/2024-07-05"
+  },
+  "RBC20": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 138,
+    "paragraphs": 14,
+    "supplement_sha256": "69274d0a9c28110899234bc3c55276f38485c99384ef914448a5183ae53671a2",
+    "text_sha256": "ff7470cbb2afb7ed3d397416671567be623d96394315f6d4b82696f02546fda8",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/rbc/20/inforce/2023-01-01/published/2020-11-26"
+  },
+  "RBC25": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 144,
+    "paragraphs": 34,
+    "supplement_sha256": "cb9891d3e03504682036ded95514d7b16876b6baf53ca9f00cfffd4cb134b209",
+    "text_sha256": "c9f38dc3d984598685a34825805d300c280939864d848fc9e135506cdedbdd86",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/rbc/25/inforce/2023-01-01/published/2020-03-27"
+  },
+  "RBC30": {
+    "changed": [
+      "RBC30.13",
+      "RBC30.15"
+    ],
+    "effective": "2027-01-01",
+    "page": 156,
+    "paragraphs": 23,
+    "supplement_sha256": "a4a96a260ee2c442cfcb05f3d844bef79df2c975c698921f9db9f9d2ed8b38ee",
+    "text_sha256": "ee7f239b4e04c1f6665a5667a6401fca927c6861b1b1474c6db6f08a53aa698f",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/rbc/30/inforce/2027-01-01/published/2023-11-08"
+  },
+  "RBC40": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 169,
+    "paragraphs": 23,
+    "supplement_sha256": "ebcd2717ca8d8574b55a405e15dfca021c15607ea7b3d1c229b746f595bf2f64",
+    "text_sha256": "60b6c173f6f65a169d161a921cc7db46f23978dd9bb851874c7ee1baf143da31",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/rbc/40/inforce/2019-12-15/published/2019-12-15"
+  },
+  "RBC90": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 176,
+    "paragraphs": 2,
+    "supplement_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "text_sha256": "4ca4dd5e4cb5017d6fc580893dc81fe1a7765c907539cc6b825bb38c83420e27",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/rbc/90/inforce/2023-01-01/published/2020-03-27"
+  },
+  "SCO10": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 8,
+    "paragraphs": 5,
+    "supplement_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "text_sha256": "f43745ea5a7638e0ec8aaa0f9f84bd95d4787fd45392f213cb86ee6e92adbcd0",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/sco/10/inforce/2019-12-15/published/2019-12-15"
+  },
+  "SCO30": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 11,
+    "paragraphs": 7,
+    "supplement_sha256": "6f3a2640ca550ad0e83b2e05922995adb87c4154d04142dcabd52649daa6f4b9",
+    "text_sha256": "5d4b9663c4899793aed137484862ba480c1831f8f1f3bd67a277af03fc3eb111",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/sco/30/inforce/2019-12-15/published/2019-12-15"
+  },
+  "SCO40": {
+    "changed": [
+      "SCO40.10",
+      "SCO40.19",
+      "SCO40.21",
+      "SCO40.23",
+      "SCO40.25",
+      "SCO40.27",
+      "SCO40.32",
+      "SCO40.33",
+      "SCO40.35"
+    ],
+    "effective": "2027-01-01",
+    "page": 15,
+    "paragraphs": 35,
+    "supplement_sha256": "ea4f1e957a188997374b5f39477f7b35809ce65288c8509e33a82442a812aa65",
+    "text_sha256": "48853cd0cb07168b852f78861346b5070c87586bb877f83a80d285b02aab5648",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/sco/40/inforce/2027-01-01/published/2026-10-16"
+  },
+  "SCO50": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 26,
+    "paragraphs": 20,
+    "supplement_sha256": "f9f84372bd297e52fec6db68d67975864be68f87a3a724b0a182292a3012a62d",
+    "text_sha256": "b0cf8846ecad2edb5d076d9757efe14e40cb8f989e0f6d7f3f1d997111e27b4a",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/sco/50/inforce/2019-12-15/published/2019-12-15"
+  },
+  "SCO60": {
+    "changed": [],
+    "effective": "2026-01-01",
+    "page": 32,
+    "paragraphs": 128,
+    "supplement_sha256": "3ef841dcc9f1a7c51913f8701b2330106780745216622e5012bb1a961822ff26",
+    "text_sha256": "72059b6d3a1a009631d1fb0ca518e01e750305125d33ac48ac4c14c4c7a6f08d",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/sco/60/inforce/2026-01-01/published/2024-11-27"
+  },
+  "SCO95": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 70,
+    "paragraphs": 0,
+    "supplement_sha256": "5ea9e5840e69d7b0449721cb48c137d816f91d840414da72b44b3ea9b18daf13",
+    "text_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/sco/95/inforce/2023-01-01/published/2020-03-27"
+  },
+  "SRP10": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 984,
+    "paragraphs": 5,
+    "supplement_sha256": "f761d7e1109824b4262760b6db28929e13df67d76d47c43b646ee7201b66077a",
+    "text_sha256": "32816df61b805e18792fc1190ea476857b0eed98323f0b43149b7a069327d7aa",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/srp/10/inforce/2019-12-15/published/2019-12-15"
+  },
+  "SRP20": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 986,
+    "paragraphs": 45,
+    "supplement_sha256": "df49b388d63db57a54bbaebd78676a5a894d1d1ede060ef8f28bd7e73fd031f9",
+    "text_sha256": "752b71fea840cde0f57b857f725a9a907701563cf0fd7c5969696199b52971aa",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/srp/20/inforce/2019-12-15/published/2019-12-15"
+  },
+  "SRP30": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 996,
+    "paragraphs": 52,
+    "supplement_sha256": "ac376a03be41739d5facd44b207cb363f7bf269eb1fd59afd1280246cd2f38b0",
+    "text_sha256": "da2ef0108aa156e8ea4e1336f3e9cd2e0e8fb1ba75199f337803280cd0125f54",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/srp/30/inforce/2019-12-15/published/2019-12-15"
+  },
+  "SRP31": {
+    "changed": [],
+    "effective": "2026-01-01",
+    "page": 1010,
+    "paragraphs": 129,
+    "supplement_sha256": "49c18f744a2fc13ea3dff15c6694be14549fb9115510cb2d4e80b6da1c6a42d1",
+    "text_sha256": "d27036c9cb54c57d09b5edbbe13071f4ec568e7ceb02b0b8ede40c6f461c3e94",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/srp/31/inforce/2026-01-01/published/2024-07-16"
+  },
+  "SRP32": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 1044,
+    "paragraphs": 59,
+    "supplement_sha256": "3db69d27a063af23cf614276b40853a5ecdca1580075a8a184dbe23e8b16bb65",
+    "text_sha256": "016dfdeb59b87a7eaaff4a4d45c5f688b250c9191b2aa023ab182f2e87bd17bf",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/srp/32/inforce/2023-01-01/published/2020-03-27"
+  },
+  "SRP33": {
+    "changed": [],
+    "effective": "2023-01-01",
+    "page": 1057,
+    "paragraphs": 9,
+    "supplement_sha256": "0b228ab7d66f26822f1e6845d85283278ec25dac572fa399db28772e4ec34b9c",
+    "text_sha256": "e93fac19ebb62cc22788db67d9a4384443767fae343db610f10a195c69240d94",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/srp/33/inforce/2023-01-01/published/2020-03-27"
+  },
+  "SRP35": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 1062,
+    "paragraphs": 9,
+    "supplement_sha256": "6a7778429d6b0a71c7119c74ba80537a3e7b1376ac0e509d606db96ad56d20b2",
+    "text_sha256": "5ea8afa041adff319e7d844cbd3ca860122dfd01f0a2710b0485a5e5008042be",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/srp/35/inforce/2019-12-15/published/2019-12-15"
+  },
+  "SRP36": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 1065,
+    "paragraphs": 74,
+    "supplement_sha256": "9894f05ffd486e647a175e369e0508889533698526413e978bb433fb48b2542c",
+    "text_sha256": "a8ffca71f1329a87cd09e5e0987ca21e06980719caf743abbf04b47e9a6331cf",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/srp/36/inforce/2019-12-15/published/2019-12-15"
+  },
+  "SRP50": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 1081,
+    "paragraphs": 92,
+    "supplement_sha256": "702f19a14623933105f155d33bf8c5abaa16537b6a81669d6efdadc88c22804b",
+    "text_sha256": "7b1ce09f1768c581dd03fd55f9b0ac8b2a5db3692f92ac500e96e602f0109612",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/srp/50/inforce/2019-12-15/published/2019-12-15"
+  },
+  "SRP90": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 1109,
+    "paragraphs": 2,
+    "supplement_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "text_sha256": "c50d682997104a4d0f192f0ba4410ca113341f658f3219148ce94d516c77ecbc",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/srp/90/inforce/2019-12-15/published/2019-12-15"
+  },
+  "SRP98": {
+    "changed": [],
+    "effective": "2026-01-01",
+    "page": 1111,
+    "paragraphs": 63,
+    "supplement_sha256": "b37249b80408088d9732ff4128983bc83bedce6272009b7c24e79fd73cf72187",
+    "text_sha256": "53106217e2614240433af61da2534953e3185740bf87b646ce294a195148cee4",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/srp/98/inforce/2026-01-01/published/2024-07-16"
+  },
+  "SRP99": {
+    "changed": [],
+    "effective": "2019-12-15",
+    "page": 1127,
+    "paragraphs": 10,
+    "supplement_sha256": "bfc4204ac46c175a6f731f76fe0b28fb6b723ad0ae934f72aea85448f9987235",
+    "text_sha256": "fc183d9b36a10a28a02f31e92d779c5c250190a1dbdcf8729616841729999973",
+    "url": "https://www.bis.org/committees/bcbs/basel-framework/standard/srp/99/inforce/2019-12-15/published/2019-12-15"
+  }
+}

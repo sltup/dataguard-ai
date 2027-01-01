@@ -212,12 +212,16 @@ def verified_dimensions(raw):
 
 
 def pdf_images(titles, export=None):
+    return _placements(basel.snapshot_bytes(), titles, export)
+
+
+def _placements(verified_pdf, titles, export=None):
     """Traverse placed objects, including images reused within a page. Shared resources are not placements."""
     import pypdfium2 as p
     start = {page:chapter for chapter,(page,_) in titles.items()}
     mapping = defaultdict(list)
     current = None
-    with closing(p.PdfDocument(basel.snapshot_bytes())) as pdf:
+    with closing(p.PdfDocument(verified_pdf)) as pdf:
         if len(pdf)!=1430:
             raise ValueError("Unexpected physical page count")
         for number in range(1,len(pdf)+1):

@@ -22,6 +22,7 @@ import uvicorn
 from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from .analysis_jobs import AnalysisJobError, AnalysisJobs
+from . import regulatory_archive
 from .agent_memory import AgentMemory
 from .dbt_lineage import HISTORY_LIMIT, build_history, import_artifacts, mart_lineage
 from .structured_source import TYPES as RECORD_MIME, import_records
@@ -172,6 +173,8 @@ def analyze_job(profile, password, request, *, parquet_folder=None, state=None, 
 
 class State:
     def __init__(self, path):
+        self.archive_wake = Event()
+        self.archive_online = False
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.touch(mode=0o600, exist_ok=True)
@@ -273,6 +276,7 @@ class State:
                     PRIMARY KEY (connection_id, invocation_id)
                 );
             """)
+            db.executescript(regulatory_archive.DDL)
             migrate_incidents(db)
             history_fields = {row[1] for row in db.execute("PRAGMA table_info(repair_history)")}
             for name, definition in (("filled", "INTEGER NOT NULL DEFAULT 0"), ("currency", "TEXT"),
@@ -384,6 +388,10 @@ class State:
             """, (table, observations, observed, json.dumps(snapshot, ensure_ascii=False), connection_id, owner))
             if not updated.rowcount:
                 raise RequestError(404, "Подключение не найдено.")
+            if register and (previous is None or interval is not None and not db.execute(
+                    "SELECT 1 FROM mart_watch_settings WHERE connection_id=? AND table_name=?",
+                    (connection_id, table)).fetchone()):
+                regulatory_archive.request(self, db)
             if interval is not None:
                 db.execute("""
                     INSERT INTO mart_watch_settings
@@ -805,7 +813,7 @@ class State:
                 raise RequestError(409,"Подключение изменилось. Открой сравнение заново.")
             return db.execute("""SELECT rowid,table_name,spec FROM custom_rules WHERE connection_id=?
                 AND enabled=1 AND interval_seconds IS NOT NULL AND json_extract(spec,'$.engine')='finance'
-                AND json_extract(spec,'$.form')='internal' ORDER BY rowid""",(connection,)).fetchall()
+                AND json_extract(spec,'$.form') IN ('internal','regulatory') ORDER BY rowid""",(connection,)).fetchall()
 
     def import_excel(self, owner, filename, content, *, demo_scenario=None, project="Личное", replace=None,
                      preview=False, repair_token=None, session=None):
@@ -955,6 +963,8 @@ FILES = {
     "/": (STATIC / "index.html", "text/html; charset=utf-8"),
     "/file_preview.mjs": (STATIC / "file_preview.mjs", "text/javascript; charset=utf-8"),
     "/workspace.mjs": (STATIC / "workspace.mjs", "text/javascript; charset=utf-8"),
+    "/regulatory_monitor.mjs": (STATIC / "regulatory_monitor.mjs", "text/javascript; charset=utf-8"),
+    "/regulatory_updates.mjs": (STATIC / "regulatory_updates.mjs", "text/javascript; charset=utf-8"),
     "/finance.mjs": (STATIC / "finance.mjs", "text/javascript; charset=utf-8"),
     "/internal_reports.mjs": (STATIC / "internal_reports.mjs", "text/javascript; charset=utf-8"),
     "/report_map.mjs": (STATIC / "report_map.mjs", "text/javascript; charset=utf-8"),
@@ -1448,6 +1458,7 @@ class WorkspaceServer:
     state_lock = None
     monitor_worker = None
     rule_worker = None
+    archive_worker = None
     http = None
 
     def __init__(self):
@@ -1475,6 +1486,8 @@ class WorkspaceServer:
 
     def shutdown(self):
         self.monitor_stop.set()
+        if self.archive_worker is not None:
+            self.state.archive_wake.set()
         if self.http:
             self.http.should_exit = True
         self.stopped.wait()
@@ -1483,6 +1496,9 @@ class WorkspaceServer:
         self.shutdown()
         self.socket.close()
         try:
+            if self.archive_worker is not None:
+                self.archive_worker.join()
+                self.archive_worker = None
             if self.monitor_worker is not None:
                 self.monitor_worker.join()
                 self.monitor_worker = None
@@ -1540,7 +1556,8 @@ def normalize_public_origin(origin):
     return f"https://{host}" if port in (None, 443) else f"https://{host}:{port}"
 
 
-def create_server(port, state_path, *, public_origin=None, signup_code=None):
+def create_server(port, state_path, *, public_origin=None, signup_code=None, archive_transport=None,
+                  archive_online=None):
     public = normalize_public_origin(public_origin)
     server = WorkspaceServer()
     try:
@@ -1571,6 +1588,11 @@ def create_server(port, state_path, *, public_origin=None, signup_code=None):
         server.monitor_worker = MonitorWorker(server.state, server.monitor_stop, server.jobs)
         from .rule_worker import RuleWorker
         server.rule_worker = RuleWorker(server.state, server.monitor_stop, server.jobs)
+        if archive_online is None:
+            archive_online = os.environ.get("DATAGUARD_ARCHIVE_OFFLINE", "") != "1"
+        server.state.archive_online = archive_online
+        if archive_online:
+            server.archive_worker = regulatory_archive.ArchiveWorker(server.state, server.monitor_stop, archive_transport)
         try:
             server.agent_memory = AgentMemory(server.state)
         except ImportError:

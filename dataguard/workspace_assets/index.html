@@ -330,6 +330,34 @@
             </details>
           </section>
 
+          <details id="publication-panel" class="card" hidden>
+            <summary>Обновления нормативов <span id="publication-status" role="status"></span></summary>
+            <p class="hint">При создании мониторинга DataGuard проверяет публичные источники. Внешним сайтам не передаются данные витрин. Новые условия попадут в каталог только после проверки администратором.</p>
+            <div id="publication-feeds"></div>
+            <form id="publication-search">
+              <label>Поиск в обновлённых документах<input type="search" id="publication-query" placeholder="Например, CET1 или резерв" required minlength="2" maxlength="160"></label>
+              <button type="submit" class="secondary">Найти в архиве</button>
+            </form>
+            <div id="publication-results" aria-live="polite"></div>
+            <section id="publication-admin" aria-label="Согласование правил" hidden>
+              <div class="publication-filters">
+                <h2>Очередь администратора</h2>
+                <label>Источник<select id="publication-authority">
+                  <option value="">Все источники</option><option value="basel">Basel</option>
+                  <option value="cbr">Банк России</option><option value="minfin">Минфин</option>
+                </select></label>
+                <label>Решение<select id="publication-filter">
+                  <option value="pending">Ожидают проверки</option><option value="approved">Утверждены</option>
+                  <option value="acknowledged">Проверены без выпуска</option>
+                  <option value="rejected">Отклонены</option><option value="superseded">Заменены</option>
+                </select></label>
+                <button type="button" class="secondary" id="publication-reload">Обновить список</button>
+              </div>
+              <p id="publication-note" role="status"></p>
+              <div id="publication-queue"></div>
+              <button type="button" id="publication-more" class="secondary" hidden>Показать ещё</button>
+            </section>
+          </details>
           <section id="rule-support" class="card table-panel" hidden>
             <div class="panel-header"><div><h2>Кабинет поддержки</h2>
               <p>Совместимость правил · решение увидит владелец, мониторинг продолжит работу.</p></div>
@@ -983,6 +1011,40 @@
                   <tbody id="accounting-months"></tbody></table>
               </div>
             </article>
+            <details id="reg-editor" class="card table-panel setup-panel" hidden>
+              <summary>Мониторинг по правилам Basel, Банка России и Минфина</summary>
+              <p class="hint">Выберите одно условие для этой витрины. Перед запуском сверьте дату, единицы и применимость редакции.</p>
+              <div class="finance-choices" role="group" aria-label="Источник проверки">
+                <button type="button" id="reg-basel" aria-pressed="false"><strong>Ориентиры Basel</strong><small id="reg-basel-count"></small></button>
+                <button type="button" id="reg-cbr" aria-pressed="false"><strong>ЦБ РФ</strong><small id="reg-cbr-count"></small></button>
+                <button type="button" id="reg-minfin" aria-pressed="false"><strong>Минфин России</strong><small id="reg-minfin-count"></small></button>
+              </div>
+              <div id="reg-controls" hidden>
+                <label>Поиск по названию, пункту или полю<input type="search" id="reg-search" placeholder="Например, SRP36.19 или CET1" maxlength="120"></label>
+                <div class="finance-fields">
+                  <label>Периметр<select id="reg-scope"></select></label>
+                  <label>Правило<select id="reg-key"></select></label>
+                  <label id="reg-organization" hidden>Организация<select id="reg-org"></select></label>
+                  <label>Отчётная дата<input type="date" id="reg-day" required></label>
+                </div>
+                <div id="reg-policy" hidden>
+                  <strong id="reg-expression"></strong>
+                  <p id="reg-review"></p>
+                  <a id="reg-reference" target="_blank" rel="noopener noreferrer"></a>
+                  <p id="reg-inputs"></p><p id="reg-period"></p>
+                  <button type="button" class="secondary" id="reg-preview" disabled>Проверить срез</button>
+                </div>
+              </div>
+              <div id="reg-result" hidden>
+                <strong id="reg-outcome"></strong><p id="reg-detail"></p>
+                <div id="reg-checks"></div><div id="reg-replacement"></div>
+                <div class="finance-fields">
+                  <label>Интервал в секундах<input id="reg-interval" type="number" min="5" max="86400" value="3600" required></label>
+                  <button type="button" id="reg-confirm" class="primary" disabled>Включить мониторинг</button>
+                </div>
+              </div>
+              <p id="reg-note" role="status" class="hint"></p>
+            </details>
             <details id="finance-editor" class="card table-panel setup-panel" hidden>
               <summary>Финансовая отчётность · РСБУ, МСФО, бюджет и налоги</summary>
               <div class="finance-overview">

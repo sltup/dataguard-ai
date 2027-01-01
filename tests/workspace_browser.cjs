@@ -11,12 +11,24 @@ import sys,threading,tempfile
 from pathlib import Path
 from dataguard.workspace import create_server
 with tempfile.TemporaryDirectory() as root:
-    server=create_server(0,Path(root)/"demo.sqlite3")
+    options={"archive_online":False}
+    if "with-archive" in sys.argv:
+        import httpx
+        sys.path.insert(0,"tests")
+        from test_regulatory_updates import Feed,convert
+        from dataguard import publications, regulatory_archive, regulatory_approval
+        regulatory_archive.BATCH["basel"]=1
+        publications.convert_public=convert
+        options={"archive_online":True,"archive_transport":httpx.MockTransport(Feed())}
+    server=create_server(0,Path(root)/"demo.sqlite3",**options)
     thread=threading.Thread(target=server.serve_forever,daemon=True)
     thread.start()
     try:
         print(server.server_port,flush=True)
         for line in sys.stdin:
+            if line.strip()=="regulatory-admin":
+                regulatory_approval.role(server.state.path,"grant",1)
+                print("ok",flush=True)
             if line.strip()=="catalog-fixture":
                 sys.path.insert(0,"tests")
                 from test_catalog_archive import versions
@@ -63,10 +75,10 @@ with tempfile.TemporaryDirectory() as root:
         thread.join(timeout=5)
         server.server_close()
 `;
-module.exports=async function run(check){
+module.exports=async function run(check, options={}){
   const env=Object.fromEntries(["PATH","HOME","TMPDIR","LANG","LC_ALL","SYSTEMROOT"].filter(k=>process.env[k])
     .map(k=>[k,process.env[k]]));
-  const child=spawn("python",["-c",serverScript],{env,stdio:["pipe","pipe","inherit"]});
+  const child=spawn("python",["-c",serverScript,...(options.archive?["with-archive"]:[])],{env,stdio:["pipe","pipe","inherit"]});
   let browser;
   try {
     const lines=createInterface({input:child.stdout});

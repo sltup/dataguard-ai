@@ -11,7 +11,7 @@ import sys,threading,tempfile
 from pathlib import Path
 from dataguard.workspace import create_server
 with tempfile.TemporaryDirectory() as root:
-    server=create_server(0,Path(root)/"demo.sqlite3")
+    server=create_server(0,Path(root)/"demo.sqlite3",archive_online=False)
     thread=threading.Thread(target=server.serve_forever,daemon=True)
     thread.start()
     try:

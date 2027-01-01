@@ -193,6 +193,11 @@ def _lookup(question, **options):
     domestic = bool(re.search(r"\b(?:ЦБР?|Банк(?:а|ом)? России)\b", question, re.I))
     international = bool(re.search(r"\b(?:BIS|BCBS|Basel|Базел\w*)\b", question, re.I))
     only_cbr = domestic and not international
+    if (not only_cbr and re.search(r"\b2027\b",question) and
+            (REFERENCE.search(question) or re.search(r"\b(?:Basel|Базел\w*)\b",question,re.I)
+             and not re.search(r"\b(?:изменени|изменил|обнов)",question,re.I))):
+        from . import basel_edition
+        return basel_edition.search(question, **options)
     if re.fullmatch(r"(?:обновления|изменения) ЦБ(?: РФ)?[?]?", question.strip(), re.I):
         return cbr.search(question, **options)
     if re.search(r"\b(?:изменени|изменил|обновил|обновлен|обновлён)", question, re.I) and re.search(r"\b(?:BIS|Basel|Базел\w*)\b", question, re.I):

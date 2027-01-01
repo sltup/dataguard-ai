@@ -145,8 +145,12 @@ _RU = (
     ("<=", r"до (?=(?:\d+|одн\w*|двух|тр[её]х|четыр[её]х|пяти|шести|семи|восьми|девяти|десяти|двенадцати) (?:рабочих |календарных )?(?:месяц\w*|дн\w*|лет|год\w*))"),
     (">=", r"неснижаем\w*|минимальн\w+"),
     ("<=", r"максимальн\w+"),
-    (">=",r"не (?:менее|меньше|ниже)|как минимум|минимум|не должен быть ниже"),
+    (">=",r"не (?:менее|меньше|ниже)|как минимум|по крайней мере|минимум|не должен быть ниже"),
     ("<=",r"не (?:более|больше|выше)|не (?:долж\w+ )?превыш\w*|максимум"),
+    ("larger_of",r"бо[́]?льш(?:ая|ей|ую|ее|его|ему|им) из"),
+    ("smaller_of",r"меньш(?:ая|ей|ую|ее|его|ему|им) из"),
+    ("higher",r"более высок\w*(?!\w| чем)"), ("lower",r"более низк\w*(?!\w| чем)"),
+    ("wider",r"более широк\w*(?!\w| чем)"), ("longer",r"более (?:длительн|долг)\w*(?!\w| чем)"),
     (">",r"более|больше|выше|превышает"), ("<",r"менее|меньше|ниже"),
     ("-",r"не|нет|ни|без|нельзя|запрещ\w+|отсутств\w+|недоступн\w*"),
     ("1k",r"тыс|тысяч\w*"), ("1m",r"млн|миллион\w*"), ("1b",r"млрд|миллиард\w*"),
@@ -154,11 +158,13 @@ _RU = (
 _EN = (
     ("exception",r"unless(?: otherwise)?|except(?: for)?|excluding|with the exception of"),
     ("shorter",r"shorter"),
-    (">=",r"(?:not|no) (?:less|lower) than|at least|minimum|not below"),
-    ("<=",r"(?:not|no) (?:more|greater|higher) than|at most|up to|maximum|not exceed\w*|not above"),
-    (">",r"more than|above|higher than|greater than|exceeds"), ("<",r"less than|lower than|below"),
+    (">=",r"(?:not|no) (?:less|lower|fewer) than|(?:greater|higher) than or equal to|at least|minimum|not below"),
+    ("<=",r"(?:not|no) (?:more|greater|higher) than|(?:less|lower) than or equal to|at most|up to|maximum|not exceed\w*|not above"),
+    (">",r"more than|above|higher than|greater than|exceeds"), ("<",r"less than|fewer than|lower than|below"),
+    ("larger_of",r"(?:higher|larger|greater) of"), ("smaller_of",r"(?:lower|smaller|lesser) of"),
+    ("higher",r"higher"), ("lower",r"lower"), ("wider",r"wider|broader"), ("longer",r"longer"),
     ("-",r"not|no|never|cannot|without|neither|prohibited|forbidden|absen\w*|lack\w*"),
-    ("1k",r"thousands?"), ("1m",r"millions?"), ("1b",r"billions?"),
+    ("1k",r"thousands?"), ("1m",r"millions?"), ("1b",r"billions?|bn"),
 )
 
 
@@ -167,6 +173,7 @@ def _operators(text, rules):
     text = " ".join(text.lower().split())
     if rules is _EN:
         text = re.sub(r"\bno\.\s*(?=\d)", " ",text)
+        text = re.sub(r"(?<=\d)bn\b", " bn",text)
     for name, expression in rules:
         def remember(match):
             result.append((match.start(),name))
@@ -181,7 +188,7 @@ _CONDITIONS = (
     (r"евро|eur",r"euros?|eur"),
     (r"рабоч\w+ (?:дн\w*|день)",r"(?:working|business) days?"),
     (r"календарн\w+ (?:дн\w*|день)",r"calendar days?"),
-    (r"долж(?:ен|на|но|ны)|обязан\w*",r"shall|must|(?:is|are) required to"),
+    (r"долж(?:ен|на|но|ны)|обязан(?:а|ы|о)?",r"shall|must|(?:is|are|will be) required to"),
 )
 _PERIODS = (
     ("два|две|двух","two"),("три|тр[её]х","three"),("четыре|четыр[её]х","four"),

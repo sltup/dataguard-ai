@@ -94,9 +94,10 @@ def method_plan(db,connection,table,spec,version,*,confirming=False):
         FROM custom_rules r JOIN rule_editions e ON r.rowid=e.rule_id AND e.connection_id=r.connection_id
         WHERE r.connection_id=? AND r.table_name=? AND r.interval_seconds IS NOT NULL
           AND e.superseded_at IS NULL AND (r.enabled OR r.status='paused')
-          AND json_extract(r.spec,'$.engine')='finance' AND json_extract(r.spec,'$.form')='internal'
-          AND json_extract(r.spec,'$.link')=? AND e.report_date=?""",
-        (connection,table,spec["link"],spec["day"])).fetchall()
+          AND json_extract(r.spec,'$.engine')='finance' AND json_extract(r.spec,'$.form')=?
+          AND json_extract(r.spec,'$.link')=? AND e.report_date=?
+          AND json_extract(r.spec,'$.organization') IS ?""",
+        (connection,table,spec["form"],spec["link"],spec["day"],spec.get("organization"))).fetchall()
     if not rows:
         return []
     if len(rows)!=1:

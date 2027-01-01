@@ -58,6 +58,9 @@ export function calculationLines(estimate) {
   if (estimate.incomplete||estimate.status==="unknown") {
     lines.push("Недостаточно данных. Пропуски не закроют прежнее расхождение.");
     if (estimate.differences) lines.push("Обнаружено расхождений в доступной части — "+estimate.differences+".");
+  } else if (estimate.regulatory) {
+    lines.push(estimate.status==="pass" ? "Условие выполнено." :
+      estimate.status==="review" ? "Требуется сверка с источником." : "Обнаружено отклонение от выбранного условия.");
   } else {
     lines.push("Расхождений после пересчёта — "+estimate.differences+".");
   }
