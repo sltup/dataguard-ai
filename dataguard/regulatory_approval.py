@@ -122,13 +122,14 @@ def affected(item, approved):
     field = item["suggestion"].get("field")
     clause = source["clause"]
     agency = source["authority"]
+    reference = clause.partition(archive.FRAGMENT)[0] if agency=="basel" else clause
     results = {}
     for key, (authority,title,place,code,url) in methods.items():
         if agency!=authority:
             continue
-        if agency=="basel" and key in direct.get(clause, ()):
+        if agency=="basel" and key in direct.get(reference, ()):
             cause="clause"
-        elif agency=="basel" and key in related.get(clause, ()):
+        elif agency=="basel" and key in related.get(reference, ()):
             cause="dependency"
         elif url.split("#")[0]==source["url"].split("#")[0]:
             cause="document"

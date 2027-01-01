@@ -109,6 +109,21 @@ class ParallelLibrary(unittest.TestCase):
                        (EN,json.dumps([RU.replace("должны","могут"),RU])))
         self.assertEqual(lib.read_cache(self.folder/"cache")[2][EN],RU)
 
+    def test_inclusive_comparisons_and_loss_of_negation(self):
+        self.assertIsNone(translation.rejection("Data as at end-2026.","Данные на конец 2026 года.","en_ru"))
+        self.assertEqual(translation.rejection("The amount is -2026.","Сумма равна 2026.","en_ru"),"literal")
+        self.assertEqual(translation.rejection("A bank would also be required to report.",
+                                             "Банк также может подать отчёт.","en_ru"),"obligation")
+        for text,ru,wrong in (
+                ("A non-risk-based ratio.","Коэффициент, не основанный на риске.","Коэффициент, основанный на риске."),
+                ("Events no longer relevant.","События уже не актуальны.","События актуальны."),
+                ("Equal to or above EUR 20,000.","Равна или выше EUR 20,000.","Выше EUR 20,000."),
+                ("A limit of €1bn.","Лимит €1 млрд.","Лимит €1 млн."),
+                ("A larger value is the higher of two sums.","Значение равно большей из двух сумм.",
+                 "Значение равно меньшей из двух сумм.")):
+            self.assertIsNone(translation.rejection(text,ru,"en_ru"))
+            self.assertEqual(translation.rejection(text,wrong,"en_ru"),"operator")
+
     def test_sentence_boundaries_and_empty_or_bad_drafts(self):
         original = " " + ("Aggregate this long observation in a report. "*18)+"See SRP36.20. 1. Data: 20%."
         for split in (language.sentences, alignment.break_text):

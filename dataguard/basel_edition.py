@@ -61,6 +61,17 @@ def supplement_digest(rows):
     return sha256(json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
+def verify_chapter(key, html):
+    meta = chapters()[key]
+    rows = basel.web_passages(key, html)
+    if supplement_digest(supplements(key, html)) != meta["supplement_sha256"]:
+        raise ValueError(f"{key} table or heading mismatch")
+    body = "".join(ref + "\t" + text + "\n" for ref,text in rows)
+    if len(rows) != meta["paragraphs"] or sha256(body.encode()).hexdigest() != meta["text_sha256"]:
+        raise ValueError(f"{key} text mismatch")
+    return rows
+
+
 def verify_web(folder):
     """Match the numbered body, independently of navigation banners or download times."""
     links = basel.chapter_links((folder/"index.html").read_text(encoding="utf-8"))
@@ -73,14 +84,7 @@ def verify_web(folder):
         src = folder / (key + ".html")
         if src.is_symlink() or src.stat().st_size > 10_000_000:
             raise ValueError("Invalid chapter")
-        html = src.read_text(encoding="utf-8")
-        rows = basel.web_passages(key, html)
-        if supplement_digest(supplements(key, html)) != meta["supplement_sha256"]:
-            raise ValueError(f"{key} table or heading mismatch")
-        body = "".join(ref + "\t" + text + "\n" for ref,text in rows)
-        if len(rows) != meta["paragraphs"] or sha256(body.encode()).hexdigest() != meta["text_sha256"]:
-            raise ValueError(f"{key} text mismatch")
-        result.update(rows)
+        result.update(verify_chapter(key, src.read_text(encoding="utf-8")))
     return result
 
 

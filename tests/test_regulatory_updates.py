@@ -115,6 +115,42 @@ class ArchiveTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse(html)
 
+    def test_basel_disclosure_rows_diff_individually_without_losing_official_anchor(self):
+        ref = "DIS51"
+        row = dict(authority="basel",ref=ref,number=ref,url=basel_edition.locator(ref))
+        total = basel_edition.chapters()[ref]["paragraphs"]
+        html = fake_chapter("51",range(1,total+1))
+        table = ('<div class="framework-paragraph" id="TABLE.1"><div class="paragraph-body"><table>'
+                 '<tr><td>A</td><td>Capital must be at least 8%.</td></tr>'
+                 '<tr><td>B</td><td>Capital must be at least 9%.</td></tr></table></div></div>')
+        html = html.replace("</div></body>",table+"</div></body>")
+        root = archive.folder(self.state)
+        load = lambda s:archive.read_publication(root,row,lambda _:s.encode())
+        _,digest,_,before = load(html)
+        original,changed,_,after = load(html.replace("9%","11%"))
+        self.assertNotEqual(changed,digest)
+        self.assertEqual(len(after),total+2)
+        self.assertEqual(after[-2][1],"DIS51.TABLE.1")
+        self.assertEqual(after[-1][1],"DIS51.TABLE.1 · фрагмент 2")
+        self.assertEqual(after[-1][2],row["url"]+"#TABLE.1")
+        legacy = [(d,c.partition(archive.FRAGMENT)[0],u,h,t) for d,c,u,h,t in before]
+        self.assertEqual(list(archive.located_basel(legacy)),before)
+        self.assertEqual(list(archive.located_basel(before)),before)
+        known = {archive.fingerprint([d,c,t]) for d,c,_,_,t in before}
+        updates = list(archive.compare("basel",after,known,before,set(),row["url"],original))
+        self.assertEqual(len(updates),1)
+        update = updates[0]
+        self.assertEqual(update["change"],"modified")
+        self.assertIn("9%",update["before"]["quote"])
+        self.assertIn("11%",update["quote"])
+        self.assertEqual(update["clause"],after[-1][1])
+        bindings = ({"DIS51.TABLE.1":{"test"}},{},{"test":("basel","Title","DIS51.TABLE.1",None,row["url"])})
+        with patch.object(approvals,"references",return_value=bindings):
+            impact = approvals.affected(dict(source=update,suggestion={}),[])
+            self.assertEqual(impact["rules"][0]["match"],"clause")
+        with self.assertRaises(ValueError):
+            list(archive.compare("basel",after+[after[0]],known,before,set(),row["url"],original))
+
     def test_minfin_zip_and_workbook_must_be_indexed_together(self):
         from test_minfin_archive import CARD,LINK,word,book,zip_bytes
         xlsx = LINK.replace(".zip",".xlsx")

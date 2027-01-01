@@ -3,6 +3,7 @@
 The outbox has no foreign keys to owners or connections. The worker knows the
 three public homes but receives no profile, secret, table name, prompt or row.
 """
+from collections import Counter
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -135,6 +136,27 @@ class Interrupted(Exception):
     pass
 
 
+FRAGMENT = " · фрагмент "
+SUPPLEMENT = re.compile(r"[A-Z]{3}\d{2}\.(?:TABLE\.\d+|H\d{3,}|\d+\(3\))")
+
+
+def located_basel(pages):
+    """Keep the original BIS anchor, disambiguating rows within its unnumbered sections.
+
+    Earlier local baselines stored every row under the same table reference. Apply
+    the same numbering to them in insertion order without rewriting their evidence.
+    Never repair a duplicate numbered paragraph or a non-BIS document this way.
+    """
+    counts = Counter()
+    for document, clause, url, digest, text in pages:
+        if SUPPLEMENT.fullmatch(clause):
+            key = document, clause
+            counts[key] += 1
+            if counts[key] > 1:
+                clause += FRAGMENT + str(counts[key])
+        yield document, clause, url, digest, text
+
+
 def read_publication(root, row, fetch):
     """Read an entire edition before publishing any page or advancing a head."""
     authority, ref, number, url = (row[k] for k in ("authority", "ref", "number", "url"))
@@ -160,8 +182,8 @@ def read_publication(root, row, fetch):
         body = "".join(k + "\t" + text + "\n" for k, text in parts)
         content = fingerprint([sha256(body.encode()).hexdigest(), basel_edition.supplement_digest(extra)])
         pages.extend((number, k, url + "#" + k[3:], original, text) for k, text in parts)
-        pages.extend((number, k, url + ("#" + anchor if anchor else ""), original, text)
-                     for k, anchor, text in extra)
+        pages.extend(located_basel((number, k, url + ("#" + anchor if anchor else ""), original, text)
+                                   for k, anchor, text in extra))
         md = source_markdown.markdown(original, [p[1] + " " + p[-1] for p in pages])
         manifest.append(["markdown", store(root, md.encode(), "markdown")])
     elif authority == "cbr":
@@ -293,8 +315,10 @@ def publish(state, row, bundle):
     with state.transaction() as db:
         if previous and previous != version:
             before = db.execute("SELECT stamp,url FROM archive_versions WHERE version=?", (previous,)).fetchone()
-            earlier = db.execute("SELECT document,clause,url,digest,body FROM archive_text WHERE version=?",
+            earlier = db.execute("SELECT document,clause,url,digest,body FROM archive_text WHERE version=? ORDER BY rowid",
                                  (previous,)).fetchall()
+            if authority == "basel":
+                earlier = list(located_basel(earlier))
             for raw, in db.execute("SELECT source FROM archive_reviews WHERE version=? AND status='pending'",
                                    (previous,)):
                 source = json.loads(raw)

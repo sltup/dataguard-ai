@@ -13,7 +13,7 @@ from . import basel, basel_alignment as alignment, basel_edition as edition, bas
 from . import parallel_text as memory, translation
 
 OUTPUT = "parallel.sqlite3"
-RELEASE = "basel-en-ru-2"
+RELEASE = "basel-en-ru-3"
 SCHEMA = """
 CREATE TABLE pairs(ref TEXT PRIMARY KEY, digest TEXT NOT NULL, english TEXT NOT NULL, russian TEXT NOT NULL,
                    method TEXT NOT NULL, status TEXT NOT NULL, issues TEXT NOT NULL, proof TEXT NOT NULL);

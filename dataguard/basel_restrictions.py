@@ -1,6 +1,8 @@
 """Conditional eligibility and data restrictions in Basel. No legal inference from free text."""
 from decimal import Decimal
 from functools import lru_cache
+import json
+import re
 
 from . import basel_edition, basel_evidence, basel_quality as dq
 from .basel_arithmetic import number, require, vector
@@ -154,6 +156,132 @@ def liquidity_caps(r):
     return (allowed or b == 0) and 3*(a+b) <= 2*first and 85*b <= 15*(first+a) and 4*b <= first
 
 
+def magnitudes(r):
+    signed, observed = vector(r["annual_net"]), vector(r["annual_absolute"])
+    require(len(signed)==len(observed)==3)
+    return list(map(abs,signed))==list(observed)
+
+
+def year_codes(raw,last,window):
+    values=dq.identifiers(raw)
+    require(all(re.fullmatch(r"[0-9]{4}",s) and last-window<int(s)<=last for s in values))
+    return values
+
+
+def last_year(r):
+    year=dq.integer(r["last_financial_year"])
+    require(1909<=year<=int(str(r["date"])[:4]))
+    return year
+
+
+def eligible_history(r):
+    last=last_year(r)
+    eligible=year_codes(r["available_years"],last,10)
+    actual=year_codes(r["used_years"],last,10)
+    require(len(set(eligible))==len(eligible) and len(eligible)>=5)
+    # Short history on first adoption is exceptional. A shorter data series
+    # outside this context calls for an individual supervisory assessment.
+    initial=flag(r["initial_transition"])
+    exceptional=flag(r["exception_confirmed"])
+    require(len(eligible)==10 or initial and exceptional)
+    return len(set(actual))==len(actual) and set(eligible)==set(actual)
+
+
+def pre_use(r):
+    validation, use, now = dq.stamp(r["validated_on"]),dq.stamp(r["first_use"]),dq.stamp(str(r["date"])[:10])
+    require(max(validation,use)<=now and validation!=use)
+    return validation<use and dq.attestations(r,"procedure_documented","independent_audit")
+
+
+EVENT_TYPES={"internal_fraud","external_fraud","employment_safety","clients_products","physical_damage",
+             "disruption","execution_process"}
+
+
+def supervisory_mapping(r):
+    require(flag(r["requested"]) and r["approved_type"] in EVENT_TYPES)
+    observed=dq.code(r["reported_type"])
+    return observed==r["approved_type"] and dq.attestations(r,"documented","submitted")
+
+
+def loss_fx(r):
+    require(r["source_ccy"]!=r["report_ccy"] and all(
+        re.fullmatch(r"[A-Z]{3}",dq.code(r[k])) for k in ("source_ccy","report_ccy")))
+    statement,applied=positive(r["statement_rate"]),positive(r["applied_rate"])
+    period,conversion=dq.code(r["accounting_period"]),dq.code(r["rate_period"])
+    return statement==applied and period==conversion
+
+
+def independent_review(r):
+    collector,reviewer=dq.code(r["collector_unit"]),dq.code(r["review_unit"])
+    reviewed=dq.attestations(r,"completeness_checked","accuracy_checked")
+    return collector!=reviewer and reviewed
+
+
+def provision(r):
+    reserve,settled=positive(r["provision"]),nonnegative(r["settled_amount"])
+    first,final=nonnegative(r["loss_at_provision"]),number(r["increment_at_settlement"])
+    require(dq.stamp(r["provision_on"])<dq.stamp(r["settled_on"])<=dq.stamp(str(r["date"])[:10]))
+    require(settled>=reserve and flag(r["single_settlement"]))
+    return first==reserve and final==settled-reserve
+
+
+def damage(r):
+    method=r["treatment"]
+    require(method in ("none","partial","full"))
+    before=positive(r["book_before"])
+    after,cost,cleanup,actual=(nonnegative(r[k]) for k in (
+        "book_after","repair_or_replace","cleanup_disposal","asset_loss"))
+    if method=="full":
+        expected=cost
+    else:
+        require(after<=before and (method!="partial" or after<before))
+        require(method!="none" or cost==0)
+        expected=before-after+cost
+    return expected+cleanup==actual
+
+
+def refund(r):
+    billed,returned=dq.stamp(r["billing_period_end"]),dq.stamp(r["refund_period_end"])
+    require(billed<=returned<=dq.stamp(str(r["date"])[:10]) and flag(r["full_refund"]))
+    distortion=flag(r["accounts_distorted"])
+    require(billed!=returned or not distortion)
+    timing,netting=flag(r["timing_loss"]),flag(r["overbilling_recovery"])
+    return timing==(returned>billed) and not netting
+
+
+def gross(r):
+    require(dq.attestations(r,"impacts_disjoint","inclusion_reviewed"))
+    values=[nonnegative(r[k]) for k in ("direct","event_costs","provisions","pending","timing")]
+    return sum(values)==nonnegative(r["gross"])
+
+
+def grouped(r):
+    impact=dq.identifiers(r["impact_ids"],required=True)
+    events=dq.identifiers(r["event_ids"],required=True)
+    require(len(impact)==len(events) and len(set(impact))==len(impact))
+    return len(set(events))==1 and flag(r["grouping_policy"])
+
+
+def exclusion_date(r):
+    approved=dq.stamp(r["approved_on"])
+    first=dq.stamp(r["first_rwa_update"])
+    now=dq.stamp(str(r["date"])[:10])
+    require(approved<=first<=now and flag(r["permission_verified"]))
+    return approved==dq.stamp(r["applied_on"]) and first==dq.stamp(r["reported_on"])
+
+
+def disclosure_window(r):
+    year=last_year(r)
+    bi=nonnegative(r["bi_eur"])
+    internal=flag(r["internal_losses_used"])
+    before,after=(year_codes(r[k],year,10) for k in ("before_years","after_years"))
+    components=year_codes(r["complete_bi_years"],year,3)
+    require(bi>1_000_000_000 or internal)
+    after_recovery=flag(r["net_recoveries"])
+    return (len(before)==len(after)==len(set(before))==len(set(after))==10
+            and len(components)==len(set(components))==3 and after_recovery)
+
+
 def add(name, ref, title, test, fields, example, change, validate, pins=""):
     fields, pins = tuple(fields.split()), tuple(pins.split())
     require(name not in REGISTRY and len(set(fields)) == len(fields) == len(example))
@@ -170,6 +298,30 @@ add("floor_paths","RBC20.12","Запрещённые методы в цепоч�
     "Проверка прямых и косвенных зависимостей. method_path — полный массив JSON пар риск.метод, "
     "в том числе для CCP, вложений в фонды и секьюритизации.",
     "method_path",('["funds.LTA","credit.SA"]',),("method_path",'["funds.LTA","credit.A-IRB"]'),cross_references)
+add("absolute_first","OPE25.5","Абсолютные значения до усреднения",
+    "Для нетто-позиции BI сверяются три годовые разности и их модули до усреднения. Два массива JSON в одном порядке.",
+    "annual_net annual_absolute",("[-25,15,-5]","[25,15,5]"),("annual_absolute","[15,15,15]"),magnitudes)
+add("loss_history","OPE25.15","Полнота доступной качественной истории",
+    "Использованы все доступные годы десятилетнего окна. От пяти до девяти лет только в подтверждённом "
+    "исключительном случае начального перехода. Годы передаются массивами строк.",
+    "last_financial_year available_years used_years initial_transition exception_confirmed",
+    (2026,'["2021","2022","2023","2024","2025","2026"]','["2021","2022","2023","2024","2025","2026"]',1,1),
+    ("used_years","[]"),eligible_history,"last_financial_year available_years initial_transition exception_confirmed")
+add("prior_validation","OPE25.16","Валидация сбора потерь до применения",
+    "Документированные процедуры и независимый аудит. Валидация предшествует использованию данных. "
+    "Для событий одного дня требуется сверка времени.",
+    "validated_on first_use procedure_documented independent_audit",
+    ("2025-01-01","2025-01-02",1,1),("validated_on","2025-01-03"),pre_use,"first_use")
+add("event_mapping","OPE25.17","Сопоставление категории события с данными для надзора",
+    "При запросе надзора код первого уровня в переданных данных совпадает с утверждённой классификацией. "
+    "Сверяется наличие документированных критериев.",
+    "requested approved_type reported_type documented submitted",
+    (1,"physical_damage","physical_damage",1,1),("reported_type","disruption"),supervisory_mapping,
+    "requested approved_type")
+add("foreign_loss_rate","OPE25.18","Курс пересчёта потерь дочерней организации",
+    "Совпадают курс и период финансовой отчётности на дату отражения потери. Котировки в одном направлении.",
+    "source_ccy report_ccy statement_rate applied_rate accounting_period rate_period",
+    ("USD","EUR","0.91","0.91","2025Q4","2025Q4"),("rate_period","2026Q1"),loss_fx,"source_ccy report_ccy")
 add("lc_threshold","OPE25.18","Порог включения события в расчёт компонента потерь",
     "Два массива JSON за десять полных календарных лет, от старого года к новому. Суммы в евро по датам учёта. "
     "Порог 20 000, при подтверждённом решении надзора для BI свыше 1 млрд евро — 100 000. До одобренных исключений.",
@@ -189,11 +341,36 @@ add("loss_class","OPE25.20","Разграничение кредитных и о
     "OPE25.20–21. Для событий credit учитывается включение в кредитные RWA. События market и other относятся "
     "к операционному риску. Проверка классификации до порога и исключений.",
     "event_type in_credit_rwa operational_event",("credit",1,0),("operational_event",1),losses_by_type)
+add("independent_loss_review","OPE25.22","Независимая проверка полноты и точности потерь",
+    "По внутренней политике проверку выполнило отдельное подразделение. Охвачены точность и полнота.",
+    "collector_unit review_unit completeness_checked accuracy_checked",
+    ("OPS","AUDIT",1,1),("accuracy_checked",0),independent_review)
 add("received_recovery","OPE25.25","Расчёт чистого убытка по фактически полученным возмещениям",
     "Чистый убыток равен валовому за вычетом полученных страховых и прочих выплат. "
     "Дебиторская задолженность и налоговый эффект вычет не увеличивают.",
     "currency unit gross insurance_paid other_paid receivables tax_effect net_loss",
     ("EUR","ones",100,15,5,20,3,80),("net_loss",57),recovery,"currency unit")
+add("gross_breakdown","OPE25.26","Состав валового убытка",
+    "В одной единице суммируются непересекающиеся прямые расходы, затраты по событию, резервы, "
+    "ожидающие признания потери и временные расхождения. Критерии включения проверяются отдельно.",
+    "direct event_costs provisions pending timing impacts_disjoint inclusion_reviewed gross",
+    (100,20,50,5,7,1,1,182),("gross",170),gross)
+add("provision_delta","OPE25.26","Резерв и окончательное урегулирование без двойного счёта",
+    "Первоначальный убыток равен резерву. При единственном урегулировании добавляется только превышение "
+    "над резервом. Для высвобождения резерва нужна отдельная сверка.",
+    "provision settled_amount loss_at_provision increment_at_settlement provision_on settled_on single_settlement",
+    (1000000,1200000,1000000,200000,"2024-12-01","2025-02-01",1),
+    ("increment_at_settlement",1200000),provision)
+add("asset_damage","OPE25.26","Ремонт, замена или выбытие повреждённого актива",
+    "none — снижение стоимости, full — замена или полный ремонт, partial — затраты на ремонт и остаточное "
+    "снижение стоимости. В каждой ветви учтены расходы на очистку или утилизацию. Только прямой ущерб.",
+    "treatment book_before book_after repair_or_replace cleanup_disposal asset_loss",
+    ("partial",100,80,40,5,65),("asset_loss",45),damage)
+add("refund_timing","OPE25.26","Возврат клиенту суммы завышенного списания",
+    "При полном возврате в том же периоде без искажения отчётности временной потери нет. В более позднем "
+    "периоде фиксируется временная потеря. Исходная переплата не является возмещением. До проверки порога.",
+    "billing_period_end refund_period_end full_refund accounts_distorted timing_loss overbilling_recovery",
+    ("2025-09-30","2025-12-31",1,1,1,0),("overbilling_recovery",1),refund)
 add("gross_exclusions","OPE25.27","Расходы, исключаемые из валовых потерь",
     "Включённые расходы по общему обслуживанию, улучшениям после события и страховым премиям равны нулю.",
     "maintenance_included enhancements_included premiums_included",(0,0,0),("premiums_included",1),
@@ -206,6 +383,17 @@ add("year_allocation","OPE25.29","Распределение последств�
     "Массивы JSON лет учёта, проводок и распределённых сумм выровнены по году и сверяются по каждому году.",
     "accounting_years posted allocated",("[2024,2025]","[500,200]","[500,200]"),("allocated","[0,700]"),
     allocation,"accounting_years")
+add("common_trigger","OPE25.29","Одно событие для последствий с общей первопричиной",
+    "Одна строка на подтверждённую первопричину. Последствия и возмещения имеют единый код события. "
+    "Массивы JSON идентификаторов последствий и событий выровнены по позиции.",
+    "impact_ids event_ids grouping_policy",('["L1","L2","R1"]','["A","A","A"]',1),
+    ("event_ids",'["A","A","B"]'),grouped)
+add("exclusion_update","OPE25.30","Дата применения одобренного исключения",
+    "После одобрения надзором исключение применяется сразу. Изменённые RWA отражены при первом обновлении "
+    "совокупных RWA. Проверка после этой даты, по календарю банка.",
+    "approved_on first_rwa_update permission_verified applied_on reported_on",
+    ("2025-10-12","2025-12-31",1,"2025-10-12","2025-12-31"),("applied_on","2025-12-31"),exclusion_date,
+    "approved_on first_rwa_update")
 add("loss_exclusion","OPE25.30","Предпосылки исключения убытка из расчёта",
     "OPE25.30–32. Только для исключаемых событий. Проверьте согласие надзора, обоснование, существенность и срок "
     "хранения по установленным условиям. Для выбывшей деятельности срок не применяется. Учтена реформа ставок.",
@@ -225,6 +413,13 @@ add("merged_history","OPE25.34","Полнота истории присоеди�
     "loss_years и bi_years — массивы JSON с годами в виде строк.",
     "last_financial_year loss_years bi_years",(2026,'["2017","2018","2019","2020","2021","2022","2023","2024","2025","2026"]',
     '["2024","2025","2026"]'),("bi_years",'["2025","2026"]'),included_history,"last_financial_year")
+YEARS=json.dumps([str(i) for i in range(2017,2027)])
+add("loss_disclosure_window","OPE25.35","Годы раскрытия чистых потерь и компонентов BI",
+    "Для BI свыше 1 млрд евро либо при использовании внутренних потерь. Десять лет данных о потерях за вычетом "
+    "возмещений до и после исключений. Три года всех составляющих BI. Полные годовые ряды, массивы строк.",
+    "last_financial_year bi_eur internal_losses_used before_years after_years complete_bi_years net_recoveries",
+    (2026,1_000_000_001,0,YEARS,YEARS,'["2024","2025","2026"]',1),("after_years","[]"),
+    disclosure_window,"last_financial_year internal_losses_used")
 add("lex_report","LEX20.4","Отчётность о крупных требованиях до и после снижения риска",
     "Контроль порога 10% до и после снижения риска, освобождённых крупных требований и 20 крупнейших в периметре. "
     "Укажите проверенное место по LEX30 или 0 для освобождённых требований. Суммы в общей единице.",
@@ -260,11 +455,13 @@ def sample(card, day):
     record.update(zip(rule.fields, rule.example, strict=True))
     if card["code"] == "lc_threshold":
         record["window_first_year"] = int(day[:4])-9
-    if card["code"] == "merged_history":
+    if card["code"] in ("merged_history","loss_history","loss_disclosure_window"):
         year = int(day[:4])-1
-        import json
-        record.update(last_financial_year=year,loss_years=json.dumps([str(i) for i in range(year-9,year+1)]),
-                      bi_years=json.dumps([str(i) for i in range(year-2,year+1)]))
+        record["last_financial_year"]=year
+        for field in ("available_years","used_years","before_years","after_years","complete_bi_years","loss_years","bi_years"):
+            if field in record:
+                n=len(json.loads(record[field]))
+                record[field]=json.dumps([str(i) for i in range(year-n+1,year+1)])
     return record
 
 
